@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.0" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.0" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.0" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.0" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="application-name" content="Shelf v3" />
+    <meta name="apple-mobile-web-app-title" content="Shelf v3" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0e0b09" id="theme-color-meta" />
+
+    <!-- Fallback Geometric Sans for Non-Apple Platforms; Apple Devices Resolve SF Pro First -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap"
+      rel="stylesheet"
+    />
+
+    <title>Shelf v3</title>
+
+    <script>
+      (function () {
+        var ua = (window.navigator && window.navigator.userAgent) || '';
+        var isAndroid = /Android/i.test(ua);
+        var isIOS =
+          !isAndroid &&
+          (/iPad|iPhone|iPod/.test(ua) ||
+            (window.navigator &&
+              window.navigator.platform === 'MacIntel' &&
+              window.navigator.maxTouchPoints > 1) ||
+            window.navigator.standalone === true);
+
+        // On Android, omit viewport-fit=cover so Android 15/16 Edge-to-Edge never draws bottom buttons
+        // underneath the system 3-button / gesture navigation bar; keep viewport-fit=cover intact on iOS!
+        if (isAndroid) {
+          var vpMeta = document.querySelector('meta[name="viewport"]');
+          if (vpMeta) {
+            vpMeta.setAttribute(
+              'content',
+              'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'
+            );
+          }
+        }
+
+        function isIOSStandaloneMode() {
+          var isStandalone =
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+            window.navigator.standalone === true;
+          return isIOS && isStandalone;
+        }
+
+        function computeShelfViewportHeight() {
+          var innerH = window.innerHeight || document.documentElement.clientHeight || 844;
+          var innerW = window.innerWidth || document.documentElement.clientWidth || 390;
+
+          if (isIOSStandaloneMode() && window.screen) {
+            var scrW = window.screen.width || 0;
+            var scrH = window.screen.height || 0;
+            var isLandscape = innerW > innerH;
+            var fullLogicalH = isLandscape ? Math.min(scrW, scrH) : Math.max(scrW, scrH);
+            if (fullLogicalH > innerH && fullLogicalH - innerH <= 120) {
+              return fullLogicalH;
+            }
+          }
+
+          var visibleH = innerH;
+          var clientH = (document.documentElement && document.documentElement.clientHeight) || 0;
+          if (!isIOS && clientH > 200 && clientH < visibleH) {
+            visibleH = clientH;
+          }
+          var vv = window.visualViewport;
+          if (!isIOS && vv && (!vv.scale || vv.scale <= 1.05)) {
+            var vvH = Math.round(vv.height);
+            if (vvH > 200 && vvH < visibleH && innerH - vvH <= 160) {
+              visibleH = vvH;
+            }
+          }
+          return visibleH;
+        }
+
+        function syncShelfViewportHeight() {
+          var activeTag = document.activeElement && document.activeElement.tagName;
+          if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+          var iosStandalone = isIOSStandaloneMode();
+          var h = computeShelfViewportHeight();
+          document.documentElement.style.setProperty('--app-height', h + 'px');
+
+          if (iosStandalone) {
+            document.documentElement.classList.add('ios-standalone');
+            document.documentElement.style.height = h + 'px';
+            if (document.body) document.body.style.height = h + 'px';
+            var rootEl = document.getElementById('root');
+            if (rootEl) rootEl.style.height = h + 'px';
+          } else {
+            document.documentElement.classList.remove('ios-standalone');
+            document.documentElement.style.height = '';
+            if (document.body) document.body.style.height = '';
+            var rootNormal = document.getElementById('root');
+            if (rootNormal) rootNormal.style.height = '';
+          }
+
+          if (window.scrollY !== 0 || window.scrollX !== 0) {
+            window.scrollTo(0, 0);
+          }
+        }
+
+        syncShelfViewportHeight();
+        window.addEventListener('load', function () {
+          syncShelfViewportHeight();
+          setTimeout(syncShelfViewportHeight, 120);
+          setTimeout(syncShelfViewportHeight, 350);
+        });
+        window.addEventListener('resize', syncShelfViewportHeight);
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', syncShelfViewportHeight);
+          window.visualViewport.addEventListener('scroll', syncShelfViewportHeight);
+        }
+        window.addEventListener('orientationchange', function () {
+          syncShelfViewportHeight();
+          setTimeout(syncShelfViewportHeight, 150);
+        });
+        window.addEventListener('pageshow', syncShelfViewportHeight);
+      })();
+    </script>
+
+    <style>
+      :root {
+        --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Plus Jakarta Sans', system-ui, sans-serif;
+        --font-serif: ui-serif, 'New York', 'Iowan Old Style', 'Charter', Georgia, serif;
+        --hig-ease: cubic-bezier(0.32, 0.72, 0, 1);
+        --app-height: 100dvh;
+        --vv-bottom-offset: 0px;
+      }
+      * {
+        box-sizing: border-box;
+        font-family: var(--font-ui);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html, body {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background-color: #0e0b09;
+        font-family: var(--font-ui);
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #root {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+      html.ios-standalone,
+      html.ios-standalone body,
+      html.ios-standalone #root {
+        position: relative;
+        top: auto;
+        left: auto;
+        right: auto;
+        bottom: auto;
+        height: var(--app-height, 100dvh);
+        min-height: var(--app-height, 100dvh);
+      }
+      #initial-loader {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        height: 100%;
+        background: #0e0b09;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        z-index: 999999;
+      }
+      #initial-loader-icon {
+        width: 76px;
+        height: 76px;
+        border-radius: 17px;
+        object-fit: cover;
+        background: #f7f7f4;
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 250, 242, 0.14);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="initial-loader">
+        <img
+          id="initial-loader-icon"
+          src="./app-logo.png?v=3.0.0"
+          alt="Shelf"
+          width="76"
+          height="76"
+        />
+        <div
+          style="
+            color: #f5f0e8;
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 0.22em;
+            text-transform: uppercase;
+          "
+        >
+          Shelf
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

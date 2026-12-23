@@ -1,0 +1,133 @@
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-serif: ui-serif, 'New York', 'Iowan Old Style', 'Charter', Georgia, serif;
+  --hig-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --hig-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  position: relative;
+  width: 100%;
+  height: var(--app-height, 100dvh);
+  min-height: var(--app-height, 100dvh);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: #0e0b09;
+  font-family: var(--font-ui);
+}
+
+#root {
+  position: relative;
+  width: 100%;
+  height: var(--app-height, 100dvh);
+  min-height: var(--app-height, 100dvh);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #0e0b09;
+  font-family: var(--font-ui);
+}
+
+button, input, select, textarea {
+  font-family: var(--font-ui);
+}
+
+/* Tactile Apple HIG Interactive Feedback & Focus Accessibility */
+.hig-press {
+  transition:
+    transform 0.18s var(--hig-ease),
+    background-color 0.2s var(--hig-ease),
+    border-color 0.2s var(--hig-ease),
+    box-shadow 0.2s var(--hig-ease),
+    opacity 0.18s var(--hig-ease);
+}
+
+.hig-press:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.hig-card-press {
+  transition:
+    transform 0.22s var(--hig-ease),
+    border-color 0.22s var(--hig-ease),
+    box-shadow 0.22s var(--hig-ease);
+}
+
+.hig-card-press:active {
+  transform: scale(0.985);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(116, 168, 128, 0.85);
+  outline-offset: 2px;
+}
+
+/* Smooth Apple Sheet & Popover Entrance Animations */
+@keyframes higSheetPop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes higBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.hig-popover-enter {
+  animation: higSheetPop 0.24s var(--hig-ease) both;
+}
+
+.hig-backdrop-enter {
+  animation: higBackdropFade 0.22s ease both;
+}
+
+/* Native-style Select Dropdown with Custom Chevron */
+select.hig-select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 12px 12px;
+  padding-right: 30px !important;
+}
+
+select.hig-select-dark {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23bfb5a8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+select.hig-select-light {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235c4e3e' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hig-press,
+  .hig-card-press,
+  .hig-popover-enter,
+  .hig-backdrop-enter {
+    animation: none !important;
+    transition: none !important;
+  }
+}
