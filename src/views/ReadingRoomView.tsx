@@ -1,4 +1,12 @@
-import { useState, useMemo, useEffect, type CSSProperties } from 'react';
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type UIEvent
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { BookPageEntry, BookReadingSession, ReadingStatus, SavedBook } from '../db';
 import {
@@ -103,7 +111,8 @@ export function ReadingRoomView({
   onOpenBookReader,
   onStartBookTimer,
   onAddManualReadingTime,
-  onAddBookClick
+  onAddBookClick,
+  onScrollCompactChange
 }: {
   books: SavedBook[];
   entries: BookPageEntry[];
@@ -128,7 +137,24 @@ export function ReadingRoomView({
   onStartBookTimer: (bookId: number) => void;
   onAddManualReadingTime: (bookId: number, durationMinutes: number, dateKey: string) => void;
   onAddBookClick: () => void;
+  onScrollCompactChange?: (compact: boolean) => void;
 }) {
+  const lastScrollTopRef = useRef(0);
+  const handleContentScroll = (e: UIEvent<HTMLDivElement>) => {
+    const st = e.currentTarget.scrollTop;
+    const delta = st - lastScrollTopRef.current;
+    if (st < 24) {
+      onScrollCompactChange?.(false);
+      lastScrollTopRef.current = st;
+    } else if (Math.abs(delta) > 6) {
+      onScrollCompactChange?.(delta > 0);
+      lastScrollTopRef.current = st;
+    }
+  };
+
+  // Segmented control selection droplet (glides between segments)
+  const segBarRef = useRef<HTMLDivElement>(null);
+  const [segDroplet, setSegDroplet] = useState<{ x: number; w: number } | null>(null);
   const [subView, setSubView] = useState<SubViewMode>(() => initialFocus?.subView ?? 'covers');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
@@ -149,6 +175,22 @@ export function ReadingRoomView({
   } | null>(null);
 
   const hig = useMemo(() => getHigThemeTokens(isLight, isFestive), [isLight, isFestive]);
+
+  useLayoutEffect(() => {
+    const bar = segBarRef.current;
+    if (!bar) return;
+    const measure = () => {
+      const btn = bar.querySelector<HTMLElement>(`[data-seg="${subView}"]`);
+      if (!btn) return;
+      const next = { x: btn.offsetLeft, w: btn.offsetWidth };
+      setSegDroplet((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [subView, isMobile, unseenSavedCount]);
 
   useEffect(() => {
     if (!initialFocus) return;
@@ -366,6 +408,7 @@ export function ReadingRoomView({
   return (
     <div
       className="seamless-glass-scroll"
+      onScroll={handleContentScroll}
       style={{
         position: 'absolute',
         inset: 0,
@@ -389,17 +432,16 @@ export function ReadingRoomView({
     >
       {isFestive && <FestiveTabBackdrop isLight={isLight} />}
 
-      {/* Top Scroll Fade Backdrop */}
+      {/* Scroll Edge Effect: soft progressive blur under the floating glass nav */}
       <div
+        className="lg-scroll-edge"
         style={{
           position: 'fixed',
           top: 0,
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight
-            ? 'linear-gradient(180deg, rgba(240, 233, 222, 0.96) 58%, rgba(240, 233, 222, 0) 100%)'
-            : 'linear-gradient(180deg, rgba(18, 15, 13, 0.96) 58%, rgba(18, 15, 13, 0) 100%)',
+          background: isLight ? 'rgba(240, 233, 222, 0.55)' : 'rgba(18, 15, 13, 0.55)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -480,9 +522,11 @@ export function ReadingRoomView({
         >
           {/* Apple iOS Segmented Control (44pt outer height) */}
           <div
+            ref={segBarRef}
             role="tablist"
             aria-label="Reading Room Views"
             style={{
+              position: 'relative',
               display: 'flex',
               gap: 4,
               padding: 4,
@@ -493,6 +537,27 @@ export function ReadingRoomView({
               boxSizing: 'border-box'
             }}
           >
+            {segDroplet && (
+              <span
+                aria-hidden="true"
+                className="lg-droplet"
+                style={{
+                  width: segDroplet.w,
+                  translate: `${segDroplet.x}px 0`,
+                  borderRadius: 9.5,
+                  background: hig.activeSegmentBg,
+                  border:
+                    isFestive
+                      ? '1px solid rgba(223, 180, 106, 0.44)'
+                      : isLight
+                      ? '1px solid rgba(96, 80, 62, 0.12)'
+                      : '1px solid rgba(255, 248, 240, 0.12)',
+                  boxShadow: isLight
+                    ? '0 2px 8px rgba(42, 31, 20, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
+                    : 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.25)'
+                }}
+              />
+            )}
             {(
               [
                 { id: 'covers', label: 'Cover Table' },
@@ -506,6 +571,7 @@ export function ReadingRoomView({
                   key={tab.id}
                   type="button"
                   role="tab"
+                  data-seg={tab.id}
                   aria-selected={active}
                   onClick={() => {
                     audioManager.playButtonHum();
@@ -520,22 +586,16 @@ export function ReadingRoomView({
                     minHeight: 36,
                     padding: isMobile ? '0 10px' : '0 16px',
                     borderRadius: 9.5,
-                    border:
-                      active && isFestive
-                        ? '1px solid rgba(223, 180, 106, 0.44)'
-                        : active && isLight
-                        ? '1px solid rgba(96, 80, 62, 0.12)'
-                        : '1px solid transparent',
+                    border: '1px solid transparent',
+                    position: 'relative',
+                    zIndex: 1,
                     cursor: 'pointer',
                     fontSize: 13,
                     fontWeight: 600,
                     letterSpacing: '-0.01em',
-                    background: active ? hig.activeSegmentBg : 'transparent',
+                    background: 'transparent',
                     color: active ? hig.activeSegmentText : secondaryText,
-                    boxShadow:
-                      active && isLight && !isFestive
-                        ? '0 2px 8px rgba(42, 31, 20, 0.09)'
-                        : 'none',
+                    transition: 'color 0.25s ease',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -792,8 +852,6 @@ export function ReadingRoomView({
                   className="hig-card-press"
                   style={{
                     background: cardBg,
-                    backdropFilter: 'blur(16px)',
-                    WebkitBackdropFilter: 'blur(16px)',
                     border: cardBorder,
                     borderRadius: 20,
                     padding: isMobile ? 13 : 16,
@@ -2465,8 +2523,8 @@ export function ReadingRoomView({
                   maxWidth: 548,
                   maxHeight: '100%',
                   background: hig.sheetGlassBg,
-                  backdropFilter: 'blur(32px) saturate(190%)',
-                  WebkitBackdropFilter: 'blur(32px) saturate(190%)',
+                  backdropFilter: 'var(--lg-backdrop-strong)',
+                  WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                   border: hig.glassBorder,
                   borderRadius: 24,
                   padding: isMobile ? 18 : 24,

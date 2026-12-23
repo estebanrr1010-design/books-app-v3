@@ -54,9 +54,9 @@ export function getHigThemeTokens(
   if (isLight) {
     return {
       isLight: true,
-      navGlassBg: isLowGlass ? 'rgba(247, 243, 236, 0.96)' : 'rgba(248, 244, 237, 0.82)',
-      sheetGlassBg: 'rgba(249, 245, 238, 0.95)',
-      popoverGlassBg: 'rgba(250, 247, 241, 0.94)',
+      navGlassBg: isLowGlass ? 'rgba(247, 243, 236, 0.96)' : 'var(--lg-glass)',
+      sheetGlassBg: 'var(--lg-glass-thick)',
+      popoverGlassBg: 'var(--lg-glass-thick)',
       cardBg: 'rgba(250, 246, 239, 0.92)',
       groupedSectionBg: 'rgba(110, 95, 79, 0.065)',
       groupedRowBg: 'rgba(255, 253, 249, 0.76)',
@@ -65,9 +65,7 @@ export function getHigThemeTokens(
       activeSegmentBg: isFestive ? '#1f422b' : '#ffffff',
       activeSegmentText: isFestive ? '#f7f5f0' : '#1c1815',
 
-      glassBorder: isFestive
-        ? '1px solid rgba(52, 102, 66, 0.26)'
-        : '1px solid rgba(84, 68, 50, 0.15)',
+      glassBorder: isFestive ? '1px solid rgba(52, 102, 66, 0.26)' : 'var(--lg-border)',
       cardBorder: isFestive
         ? '1px solid rgba(52, 102, 66, 0.24)'
         : '1px solid rgba(98, 78, 56, 0.16)',
@@ -93,8 +91,7 @@ export function getHigThemeTokens(
 
       pillShadow:
         '0 8px 24px rgba(42, 31, 20, 0.13), 0 1px 3px rgba(42, 31, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72)',
-      sheetShadow:
-        '0 24px 56px rgba(36, 26, 16, 0.22), 0 4px 14px rgba(36, 26, 16, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.78)',
+      sheetShadow: 'var(--lg-shadow-float)',
       cardShadow: '0 8px 22px rgba(62, 46, 28, 0.07), 0 1px 2px rgba(62, 46, 28, 0.04)',
       scrimBg: 'rgba(24, 19, 15, 0.42)'
     };
@@ -102,9 +99,9 @@ export function getHigThemeTokens(
 
   return {
     isLight: false,
-    navGlassBg: isLowGlass ? 'rgba(26, 22, 19, 0.92)' : 'rgba(28, 24, 21, 0.74)',
-    sheetGlassBg: 'rgba(26, 22, 19, 0.95)',
-    popoverGlassBg: 'rgba(26, 22, 19, 0.94)',
+    navGlassBg: isLowGlass ? 'rgba(26, 22, 19, 0.92)' : 'var(--lg-glass)',
+    sheetGlassBg: 'var(--lg-glass-thick)',
+    popoverGlassBg: 'var(--lg-glass-thick)',
     cardBg: 'rgba(28, 24, 21, 0.86)',
     groupedSectionBg: 'rgba(255, 248, 240, 0.055)',
     groupedRowBg: 'rgba(255, 248, 240, 0.05)',
@@ -113,9 +110,7 @@ export function getHigThemeTokens(
     activeSegmentBg: isFestive ? 'rgba(42, 86, 54, 0.72)' : 'rgba(255, 249, 240, 0.18)',
     activeSegmentText: '#faf6ef',
 
-    glassBorder: isFestive
-      ? '1px solid rgba(223, 180, 106, 0.32)'
-      : '1px solid rgba(255, 248, 240, 0.16)',
+    glassBorder: isFestive ? '1px solid rgba(223, 180, 106, 0.32)' : 'var(--lg-border)',
     cardBorder: isFestive
       ? '1px solid rgba(223, 180, 106, 0.22)'
       : '1px solid rgba(255, 248, 240, 0.11)',
@@ -141,8 +136,7 @@ export function getHigThemeTokens(
 
     pillShadow:
       '0 12px 28px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 248, 240, 0.18)',
-    sheetShadow:
-      '0 28px 64px rgba(0, 0, 0, 0.80), inset 0 1px 0 rgba(255, 248, 240, 0.14)',
+    sheetShadow: 'var(--lg-shadow-float)',
     cardShadow: '0 12px 28px rgba(0, 0, 0, 0.44)',
     scrimBg: 'rgba(8, 6, 5, 0.66)'
   };

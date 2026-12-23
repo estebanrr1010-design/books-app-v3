@@ -131,3 +131,288 @@ select.hig-select-light {
     transition: none !important;
   }
 }
+
+/* ============================================================================
+   LIQUID GLASS MATERIAL SYSTEM  (Apple HIG Materials + WWDC25 "Meet Liquid Glass")
+   ----------------------------------------------------------------------------
+   - Liquid Glass is reserved for the floating CONTROLS & NAVIGATION layer.
+   - Content layer (cards, lists, pages) keeps standard materials (higTheme.ts).
+   - Regular variant: adaptive blur + luminosity lift for legible glyphs.
+   - Clear variant: more transparent, paired with a dimming layer over rich media
+     (the 3D shelf scene).
+   - Glass adapts light/dark via :root[data-lg-theme], reacts to device tilt
+     (specular rim highlights) and illuminates from within at the touch point.
+   ============================================================================ */
+
+:root,
+:root[data-lg-theme='dark'] {
+  /* Foreground "ink" (RGB triplet) used for hairlines & fills ON glass */
+  --lg-ink: 255, 248, 240;
+  --lg-label: #f8f4ee;
+  --lg-label-2: rgba(248, 244, 238, 0.72);
+  --lg-label-3: rgba(248, 244, 238, 0.5);
+  --lg-label-inv: #17130f;
+  --lg-accent-label: #c3e6cc;
+  --lg-warm-label: #f3d6a4;
+  --lg-destructive: #ff8a80;
+  --lg-destructive-rgb: 255, 99, 89;
+
+  /* Glass tints (luminosity layer sitting on top of the lensed backdrop) */
+  --lg-glass: rgba(34, 29, 25, 0.42);
+  --lg-glass-clear: rgba(20, 16, 13, 0.2);
+  --lg-glass-thick: rgba(30, 26, 22, 0.7);
+  --lg-glass-solid: rgba(28, 24, 21, 0.97);
+  --lg-selected: rgba(255, 249, 240, 0.2);
+  --lg-selected-solid: rgba(255, 249, 240, 0.24);
+  --lg-scrim: rgba(8, 6, 5, 0.42);
+
+  --lg-border: 1px solid rgba(255, 255, 255, 0.13);
+  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.42);
+
+  /* Lensing approximation: light blur + saturation + luminosity lift */
+  --lg-backdrop: blur(14px) saturate(190%) brightness(1.06) contrast(1.03);
+  --lg-backdrop-clear: blur(5px) saturate(160%) brightness(0.96);
+  --lg-backdrop-strong: blur(26px) saturate(190%) brightness(1.04);
+
+  --lg-rim-hi: rgba(255, 255, 255, 0.34);
+  --lg-rim-lo: rgba(255, 255, 255, 0.1);
+  --lg-drop: rgba(0, 0, 0, 0.42);
+
+  --lg-tilt-x: 0;
+  --lg-tilt-y: 0;
+}
+
+:root[data-lg-theme='light'] {
+  --lg-ink: 40, 32, 24;
+  --lg-label: #1b1714;
+  --lg-label-2: rgba(27, 23, 20, 0.68);
+  --lg-label-3: rgba(27, 23, 20, 0.46);
+  --lg-label-inv: #fbf8f3;
+  --lg-accent-label: #1f5a33;
+  --lg-warm-label: #7a4e0e;
+  --lg-destructive: #c8312a;
+  --lg-destructive-rgb: 214, 52, 44;
+
+  --lg-glass: rgba(255, 253, 249, 0.46);
+  --lg-glass-clear: rgba(255, 252, 246, 0.24);
+  --lg-glass-thick: rgba(253, 250, 245, 0.78);
+  --lg-glass-solid: rgba(252, 249, 244, 0.98);
+  --lg-selected: rgba(40, 32, 24, 0.1);
+  --lg-selected-solid: rgba(255, 255, 255, 0.82);
+  --lg-scrim: rgba(36, 28, 20, 0.22);
+
+  --lg-border: 1px solid rgba(255, 255, 255, 0.62);
+  --lg-border-selected: 1px solid rgba(40, 32, 24, 0.22);
+
+  --lg-backdrop: blur(14px) saturate(180%) brightness(1.08);
+  --lg-backdrop-clear: blur(5px) saturate(150%) brightness(1.04);
+  --lg-backdrop-strong: blur(26px) saturate(180%) brightness(1.06);
+
+  --lg-rim-hi: rgba(255, 255, 255, 0.95);
+  --lg-rim-lo: rgba(255, 255, 255, 0.42);
+  --lg-drop: rgba(60, 44, 28, 0.2);
+}
+
+/* Specular rim (moves with device tilt / pointer) + adaptive drop shadow */
+:root {
+  --lg-shadow:
+    inset calc(var(--lg-tilt-x) * 1.4px) calc(1px + var(--lg-tilt-y) * 1px) 0.5px -0.5px var(--lg-rim-hi),
+    inset calc(var(--lg-tilt-x) * -1px) calc(-1px + var(--lg-tilt-y) * -0.6px) 1px -0.5px var(--lg-rim-lo),
+    inset 0 0 0 0.5px var(--lg-rim-lo),
+    inset 0 0 14px rgba(255, 255, 255, 0.05),
+    calc(var(--lg-tilt-x) * -3px) calc(10px - var(--lg-tilt-y) * 2px) 28px -6px var(--lg-drop),
+    0 2px 6px -2px var(--lg-drop);
+  --lg-shadow-float:
+    inset calc(var(--lg-tilt-x) * 1.4px) calc(1px + var(--lg-tilt-y) * 1px) 0.5px -0.5px var(--lg-rim-hi),
+    inset 0 0 0 0.5px var(--lg-rim-lo),
+    calc(var(--lg-tilt-x) * -4px) calc(22px - var(--lg-tilt-y) * 3px) 48px -10px var(--lg-drop),
+    0 4px 12px -4px var(--lg-drop);
+  --lg-shadow-selected:
+    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
+    inset 0 0 0 1px var(--lg-rim-lo),
+    inset 0 0 18px rgba(255, 255, 255, 0.12),
+    0 8px 22px -6px var(--lg-drop);
+
+  /* Fluid spring curves (approximated with CSS linear()) */
+  --lg-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --lg-spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --lg-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --lg-spring: linear(
+      0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%,
+      0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%,
+      1.001
+    );
+    --lg-spring-bouncy: linear(
+      0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017,
+      1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%,
+      1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%,
+      0.997 69.8%, 1.003 76.9%, 1
+    );
+  }
+}
+
+/* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque */
+:root[data-lg-low='1'],
+:root[data-lg-reduce-transparency='1'] {
+  --lg-backdrop: none;
+  --lg-backdrop-clear: none;
+  --lg-backdrop-strong: none;
+  --lg-glass: var(--lg-glass-solid);
+  --lg-glass-clear: var(--lg-glass-solid);
+  --lg-glass-thick: var(--lg-glass-solid);
+}
+
+/* Increase Contrast → crisp borders & stronger separation */
+:root[data-lg-contrast='1'] {
+  --lg-border: 1.5px solid rgba(var(--lg-ink), 0.55);
+  --lg-border-selected: 2px solid rgba(var(--lg-ink), 0.85);
+  --lg-label-2: var(--lg-label);
+  --lg-glass: var(--lg-glass-thick);
+}
+
+/* ---------------------------------------------------------------------------
+   Touch: glass illuminates from within at the contact point and flexes
+   (gel-like scale up, springy release). Uses the independent `scale`
+   property so inline `transform` (e.g. translateX(-50%)) is preserved.
+   --------------------------------------------------------------------------- */
+.lg-touch {
+  position: relative;
+  animation: lgPressIn 0.34s var(--lg-spring) forwards;
+}
+.lg-touch.lg-touch-self {
+  animation-name: lgPressInGrow;
+}
+.lg-touch::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--lg-px, 50%) var(--lg-py, 50%),
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.12) 38%,
+    rgba(255, 255, 255, 0) 70%
+  );
+  mix-blend-mode: plus-lighter;
+  animation: lgGlowIn 0.22s ease-out both;
+}
+.lg-release {
+  animation: lgPressOut 0.62s var(--lg-spring-bouncy) both;
+}
+.lg-release.lg-touch-self {
+  animation-name: lgPressOutGrow;
+}
+
+@keyframes lgPressIn {
+  to { scale: 0.97; }
+}
+@keyframes lgPressInGrow {
+  to { scale: 1.09; }
+}
+@keyframes lgPressOut {
+  from { scale: 0.97; }
+  to { scale: 1; }
+}
+@keyframes lgPressOutGrow {
+  from { scale: 1.09; }
+  to { scale: 1; }
+}
+@keyframes lgGlowIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Content-layer buttons keep the subtle HIG press-down, unless glass engine owns it */
+.hig-press:active:not(.lg-touch) {
+  transform: none;
+  scale: 0.97;
+}
+
+/* ---------------------------------------------------------------------------
+   Materialize: glass appears by modulating light (lens blur + luminosity),
+   scaling out of its source with a fluid spring — not a flat fade.
+   --------------------------------------------------------------------------- */
+.lg-materialize {
+  animation: lgMaterialize 0.52s var(--lg-spring) both;
+}
+@keyframes lgMaterialize {
+  0% {
+    opacity: 0;
+    scale: 0.78;
+    filter: blur(10px) brightness(1.35) saturate(1.4);
+  }
+  55% {
+    opacity: 1;
+    filter: blur(0) brightness(1.04) saturate(1.05);
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+    filter: none;
+  }
+}
+
+/* Morphing selection "droplet" that glides between segments */
+.lg-droplet {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background: var(--lg-selected);
+  box-shadow: var(--lg-shadow-selected);
+  transition:
+    translate 0.55s var(--lg-spring-bouncy),
+    width 0.55s var(--lg-spring),
+    background-color 0.3s ease;
+  will-change: translate, width;
+}
+.lg-droplet.lg-droplet-moving {
+  animation: lgDropletStretch 0.55s var(--lg-spring);
+}
+@keyframes lgDropletStretch {
+  0% { scale: 1 1; }
+  35% { scale: 1.12 0.86; }
+  70% { scale: 0.97 1.04; }
+  100% { scale: 1 1; }
+}
+
+/* Scroll edge effect: soft progressive blur instead of a hard bar */
+.lg-scroll-edge {
+  backdrop-filter: blur(10px) saturate(150%);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 45%, transparent 100%);
+}
+
+/* Navigation layer minimizes on scroll to prioritize content */
+.lg-nav {
+  transition:
+    opacity 0.32s var(--lg-ease),
+    transform 0.42s var(--lg-spring),
+    scale 0.5s var(--lg-spring),
+    filter 0.32s ease;
+  transform-origin: 50% 0%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-touch,
+  .lg-release,
+  .lg-materialize,
+  .lg-droplet.lg-droplet-moving {
+    animation: none !important;
+  }
+  .lg-touch::after {
+    animation: none !important;
+  }
+  .lg-droplet,
+  .lg-nav {
+    transition-duration: 0.01s !important;
+  }
+}

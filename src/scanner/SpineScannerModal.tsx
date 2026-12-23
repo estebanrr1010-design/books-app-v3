@@ -337,8 +337,8 @@ export function SpineScannerModal({
         className="hig-popover-enter"
         style={{
           background: hig.sheetGlassBg,
-          backdropFilter: 'blur(32px) saturate(190%)',
-          WebkitBackdropFilter: 'blur(32px) saturate(190%)',
+          backdropFilter: 'var(--lg-backdrop-strong)',
+          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
           border: hig.glassBorder,
           borderRadius: 24,
           padding: '20px 22px',

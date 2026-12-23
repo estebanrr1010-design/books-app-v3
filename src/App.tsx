@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -94,7 +94,6 @@ import {
   loadPersistedReadingSession,
   savePersistedReadingSession
 } from './notifications/liveReadingActivity';
-import { getHigThemeTokens } from './styles/higTheme';
 import {
   AppLogoBadge,
   HigCloseButton,
@@ -214,7 +213,6 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
   book,
   entryCount,
   isHighlighted,
-  isLight = false,
   onHover,
   onLeave,
   onClick
@@ -222,14 +220,12 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
   book: SavedBook;
   entryCount: number;
   isHighlighted: boolean;
-  isLight?: boolean;
   onHover: () => void;
   onLeave: () => void;
   onClick: () => void;
 }) {
   const [asyncColor, setAsyncColor] = useState<string | null>(null);
   const spineColor = book.extractedColor || asyncColor || book.color || '#3d3028';
-  const hig = useMemo(() => getHigThemeTokens(isLight), [isLight]);
 
   useEffect(() => {
     if (book.extractedColor || !book.coverUrl) return;
@@ -256,17 +252,9 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
         padding: '9px 12px',
         borderRadius: 12,
         cursor: 'pointer',
-        background: isHighlighted
-          ? isLight
-            ? 'rgba(96, 80, 62, 0.12)'
-            : 'rgba(255, 248, 240, 0.13)'
-          : hig.groupedRowBg,
+        background: isHighlighted ? 'rgba(var(--lg-ink), 0.12)' : 'rgba(var(--lg-ink), 0.04)',
         border: '1px solid',
-        borderColor: isHighlighted
-          ? isLight
-            ? 'rgba(96, 80, 62, 0.22)'
-            : 'rgba(255, 248, 240, 0.20)'
-          : 'transparent',
+        borderColor: isHighlighted ? 'rgba(var(--lg-ink), 0.18)' : 'transparent',
         marginBottom: 4
       }}
     >
@@ -284,7 +272,7 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
       <div style={{ overflow: 'hidden', flex: 1 }}>
         <div
           style={{
-            color: hig.labelPrimary,
+            color: 'var(--lg-label)',
             fontSize: 13.5,
             fontWeight: 600,
             letterSpacing: '-0.01em',
@@ -297,7 +285,7 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
         </div>
         <div
           style={{
-            color: hig.labelSecondary,
+            color: 'var(--lg-label-2)',
             fontSize: 12,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -311,7 +299,7 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
       <span
         style={{
           fontSize: 12,
-          color: hig.accentWarm,
+          color: 'var(--lg-warm-label)',
           fontWeight: 600,
           fontVariantNumeric: 'tabular-nums',
           flexShrink: 0
@@ -425,6 +413,11 @@ function MainShelfApp() {
   const [isPageModalExpanded, setIsPageModalExpanded] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('shelf');
+  // Liquid Glass: navigation layer minimizes while content scrolls (tab bar shrink)
+  const [isNavCompact, setIsNavCompact] = useState(false);
+  useEffect(() => {
+    setIsNavCompact(false);
+  }, [activeTab]);
   const [roomInitialFocus, setRoomInitialFocus] = useState<ReadingRoomFocusTarget | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [lampMood, setLampMood] = useState<LampMood>('warm');
@@ -2210,27 +2203,21 @@ function MainShelfApp() {
     }
   };
 
-  // Glossy transparent warm glass surfaces (adapts backdrop-filter cost on low-tier GPUs to prevent compositor stalls!)
+  // Liquid Glass materials: adaptive regular glass for the floating controls layer
+  // (frosted near-opaque fallback on low-tier GPUs, Reduce Transparency honored via :root attrs)
   const isLight = theme === 'light';
-  const uiBackdropFilter = qualityProfile.glassBackdropFilter;
-  const isLowGlass = uiBackdropFilter === 'none';
-  const uiPillBg = isLight
-    ? isLowGlass
-      ? 'rgba(28, 24, 21, 0.93)'
-      : 'rgba(28, 24, 21, 0.86)'
-    : isLowGlass
-    ? 'rgba(22, 19, 17, 0.88)'
-    : 'rgba(22, 19, 17, 0.66)';
-  const uiPillBorder = isFestiveSkin
-    ? isLight
-      ? '1px solid rgba(223, 180, 106, 0.36)'
-      : '1px solid rgba(223, 180, 106, 0.30)'
-    : isLight
-    ? '1px solid rgba(255, 248, 240, 0.18)'
-    : '1px solid rgba(255, 248, 240, 0.22)';
-  const uiPillShadow = isLight
-    ? '0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 248, 240, 0.22)'
-    : '0 12px 28px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 248, 240, 0.24)';
+  const isLowGlass = qualityProfile.glassBackdropFilter === 'none';
+  const uiBackdropFilter = isLowGlass ? 'none' : 'var(--lg-backdrop)';
+  const uiPillBg = 'var(--lg-glass)';
+  const uiPillBorder = isFestiveSkin ? '1px solid rgba(223, 180, 106, 0.42)' : 'var(--lg-border)';
+  const uiPillShadow = 'var(--lg-shadow)';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-lg-theme', theme);
+    if (isLowGlass) root.setAttribute('data-lg-low', '1');
+    else root.removeAttribute('data-lg-low');
+  }, [theme, isLowGlass]);
 
   const glossyRoundBtnStyle: React.CSSProperties = {
     width: 52,
@@ -2241,7 +2228,7 @@ function MainShelfApp() {
     WebkitBackdropFilter: uiBackdropFilter,
     border: uiPillBorder,
     boxShadow: uiPillShadow,
-    color: '#ffffff',
+    color: 'var(--lg-label)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2289,6 +2276,27 @@ function MainShelfApp() {
   const dialStroke = isMobile ? 3.0 : 3.2;
   const dialRadius = (dialSize - dialStroke * 2 - 4) / 2;
   const dialCircumference = 2 * Math.PI * dialRadius;
+
+  // Liquid Glass tab bar: a glass "droplet" glides & morphs between segments
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  const [tabDroplet, setTabDroplet] = useState<{ x: number; w: number } | null>(null);
+  const [isDropletMoving, setIsDropletMoving] = useState(false);
+  useLayoutEffect(() => {
+    const bar = tabBarRef.current;
+    if (!bar) return;
+    const btn = bar.querySelector<HTMLElement>(`[data-tab="${activeTab}"]`);
+    if (!btn) return;
+    const next = { x: btn.offsetLeft, w: btn.offsetWidth };
+    setTabDroplet((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
+  }, [activeTab, isMobile, isNavCompact, windowWidth, unseenSavedCount]);
+  const prevDropletTabRef = useRef<AppTab>(activeTab);
+  useEffect(() => {
+    if (prevDropletTabRef.current === activeTab) return;
+    prevDropletTabRef.current = activeTab;
+    setIsDropletMoving(true);
+    const t = window.setTimeout(() => setIsDropletMoving(false), 560);
+    return () => window.clearTimeout(t);
+  }, [activeTab]);
 
   return (
     <div
@@ -2363,7 +2371,7 @@ function MainShelfApp() {
         }
         .seamless-glass-scroll {
           scrollbar-width: thin;
-          scrollbar-color: rgba(255, 248, 240, 0.16) transparent;
+          scrollbar-color: rgba(var(--lg-ink), 0.16) transparent;
         }
         .seamless-glass-scroll::-webkit-scrollbar {
           width: 4px;
@@ -2373,13 +2381,13 @@ function MainShelfApp() {
           background: transparent;
         }
         .seamless-glass-scroll::-webkit-scrollbar-thumb {
-          background: rgba(255, 248, 240, 0.16);
+          background: rgba(var(--lg-ink), 0.16);
           border-radius: 9999px;
         }
         input[type=range].browse-slider {
           -webkit-appearance: none;
           appearance: none;
-          background: rgba(255, 248, 240, 0.16);
+          background: rgba(var(--lg-ink), 0.16);
           height: 6px;
           border-radius: 999px;
           outline: none;
@@ -2388,13 +2396,38 @@ function MainShelfApp() {
         input[type=range].browse-slider::-webkit-slider-thumb {
           -webkit-appearance: none;
           appearance: none;
-          width: 24px;
-          height: 24px;
+          width: 26px;
+          height: 26px;
           border-radius: 50%;
           background: #ffffff;
-          box-shadow: 0 2px 10px rgba(0,0,0,0.55);
+          box-shadow: 0 2px 8px rgba(0,0,0,0.28), 0 0 0 0.5px rgba(0,0,0,0.12);
           cursor: pointer;
-          border: 2px solid rgba(0, 0, 0, 0.2);
+          border: none;
+          transition: transform 0.45s var(--lg-spring-bouncy), background-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        /* Liquid Glass: the knob lifts into glass while dragging */
+        input[type=range].browse-slider:active::-webkit-slider-thumb {
+          transform: scale(1.5);
+          background: rgba(255, 255, 255, 0.28);
+          box-shadow:
+            inset 0 1px 1px rgba(255, 255, 255, 0.95),
+            inset 0 -1px 2px rgba(255, 255, 255, 0.35),
+            inset 0 0 0 0.5px rgba(255, 255, 255, 0.7),
+            0 6px 16px rgba(0, 0, 0, 0.22);
+        }
+        input[type=range].browse-slider::-moz-range-thumb {
+          width: 26px;
+          height: 26px;
+          border-radius: 50%;
+          background: #ffffff;
+          border: none;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+          transition: transform 0.45s var(--lg-spring-bouncy), background-color 0.25s ease;
+        }
+        input[type=range].browse-slider:active::-moz-range-thumb {
+          transform: scale(1.5);
+          background: rgba(255, 255, 255, 0.28);
+          box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.95), 0 6px 16px rgba(0, 0, 0, 0.22);
         }
         @media (max-width: 680px) {
           input[type="text"],
@@ -2512,7 +2545,7 @@ function MainShelfApp() {
             </svg>
             <div
               style={{
-                color: '#f5f0e8',
+                color: '#f7f3ec',
                 fontSize: 13,
                 fontWeight: 600,
                 letterSpacing: '0.22em',
@@ -2527,6 +2560,7 @@ function MainShelfApp() {
 
       {/* TOP BAR (Hidden & Locked while a book is displayed in Spotlight or Placement!) */}
       <div
+        className="lg-nav"
         onPointerEnter={() => {
           if (isTopBarLocked) return;
           setHoveredBookId(null);
@@ -2543,9 +2577,10 @@ function MainShelfApp() {
           alignItems: 'center',
           zIndex: 65,
           opacity: isTopBarLocked ? 0 : 1,
-          transform: isTopBarLocked ? 'translateY(-12px)' : 'translateY(0)',
-          pointerEvents: isTopBarLocked ? 'none' : 'auto',
-          transition: 'opacity 0.24s ease, transform 0.24s ease'
+          transform: isTopBarLocked ? 'translateY(-14px)' : 'translateY(0)',
+          scale: isTopBarLocked ? '0.92' : isNavCompact ? '0.88' : '1',
+          filter: isTopBarLocked ? 'blur(6px)' : 'none',
+          pointerEvents: isTopBarLocked ? 'none' : 'auto'
         }}
       >
         {/* Left: Library Search Pill */}
@@ -2572,7 +2607,7 @@ function MainShelfApp() {
               padding: '0 16px',
               borderRadius: 999,
               cursor: 'pointer',
-              color: '#f5f0e8',
+              color: 'var(--lg-label)',
               boxShadow: uiPillShadow,
               fontSize: 13.5,
               fontWeight: 600
@@ -2584,21 +2619,24 @@ function MainShelfApp() {
 
           {isDropdownOpen && !isTopBarLocked && (
             <div
+              className="lg-materialize"
               onMouseLeave={() => setHighlightedBookId(null)}
               style={{
                 position: 'absolute',
-                top: 48,
+                top: 52,
                 left: 0,
+                transformOrigin: '22px -8px',
                 width: isMobile ? Math.min(windowWidth - 28, 320) : 340,
                 maxHeight: 'min(400px, calc(var(--vv-height, 100dvh) - 86px))',
                 display: 'flex',
                 flexDirection: 'column',
-                background: 'rgba(22, 19, 17, 0.96)',
-                backdropFilter: 'blur(28px)',
+                background: 'var(--lg-glass-thick)',
+                backdropFilter: 'var(--lg-backdrop-strong)',
+                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                 border: uiPillBorder,
-                borderRadius: 20,
+                borderRadius: 24,
                 padding: '12px',
-                boxShadow: '0 24px 56px rgba(0, 0, 0, 0.82)',
+                boxShadow: 'var(--lg-shadow-float)',
                 zIndex: 90,
                 boxSizing: 'border-box'
               }}
@@ -2610,13 +2648,13 @@ function MainShelfApp() {
                   gap: 8,
                   height: 42,
                   padding: '0 12px',
-                  background: 'rgba(255, 248, 240, 0.07)',
-                  border: '1px solid rgba(255, 248, 240, 0.14)',
+                  background: 'rgba(var(--lg-ink), 0.07)',
+                  border: '1px solid rgba(var(--lg-ink), 0.14)',
                   borderRadius: 12,
                   marginBottom: 10
                 }}
               >
-                <span style={{ color: '#b5aba0', display: 'inline-flex', flexShrink: 0 }}>
+                <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex', flexShrink: 0 }}>
                   <IconSearch size={15} />
                 </span>
                 <input
@@ -2629,7 +2667,7 @@ function MainShelfApp() {
                     background: 'transparent',
                     border: 'none',
                     outline: 'none',
-                    color: '#f5f0e8',
+                    color: 'var(--lg-label)',
                     fontSize: '14px'
                   }}
                 />
@@ -2639,7 +2677,7 @@ function MainShelfApp() {
                     style={{
                       background: 'transparent',
                       border: 'none',
-                      color: '#a39a90',
+                      color: 'var(--lg-label-2)',
                       cursor: 'pointer',
                       fontSize: 14
                     }}
@@ -2654,7 +2692,7 @@ function MainShelfApp() {
                 style={{ overflowY: 'auto', maxHeight: 295, paddingRight: 3 }}
               >
                 {filteredBooks.length === 0 ? (
-                  <div style={{ padding: '20px 10px', fontSize: 12.5, color: '#787067', textAlign: 'center' }}>
+                  <div style={{ padding: '20px 10px', fontSize: 12.5, color: 'var(--lg-label-3)', textAlign: 'center' }}>
                     {books.length === 0 ? 'Empty shelf' : 'No matches'}
                   </div>
                 ) : (
@@ -2687,7 +2725,11 @@ function MainShelfApp() {
 
         {/* Center: Tab Switcher (Shelf · Room · Shelves) */}
         <div
+          ref={tabBarRef}
+          role="tablist"
+          aria-label="Sections"
           style={{
+            position: 'relative',
             display: 'flex',
             alignItems: 'center',
             gap: 3,
@@ -2700,6 +2742,22 @@ function MainShelfApp() {
             boxShadow: uiPillShadow
           }}
         >
+          {tabDroplet && (
+            <span
+              aria-hidden="true"
+              className={`lg-droplet${isDropletMoving ? ' lg-droplet-moving' : ''}`}
+              style={{
+                width: tabDroplet.w,
+                translate: `${tabDroplet.x}px 0`,
+                ...(isFestiveSkin
+                  ? {
+                      background: 'rgba(42, 86, 54, 0.66)',
+                      border: '1px solid rgba(223, 180, 106, 0.44)'
+                    }
+                  : {})
+              }}
+            />
+          )}
           <button
             onClick={() => {
               audioManager.playButtonHum();
@@ -2707,6 +2765,9 @@ function MainShelfApp() {
               setIsDropdownOpen(false);
             }}
             title="3D Shelf"
+            data-tab="shelf"
+            role="tab"
+            aria-selected={activeTab === 'shelf'}
             style={{
               height: 36,
               minWidth: 44,
@@ -2720,13 +2781,10 @@ function MainShelfApp() {
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
-              background:
-                activeTab === 'shelf'
-                  ? isFestiveSkin
-                    ? 'rgba(38, 76, 48, 0.62)'
-                    : 'rgba(245, 240, 232, 0.16)'
-                  : 'transparent',
-              color: activeTab === 'shelf' ? '#f5f0e8' : '#a39a90',
+              background: 'transparent',
+              position: 'relative',
+              zIndex: 1,
+              color: activeTab === 'shelf' ? 'var(--lg-label)' : 'var(--lg-label-2)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -2735,7 +2793,7 @@ function MainShelfApp() {
             }}
           >
             <IconShelf3D size={17} />
-            {!isMobile && <span>Shelf</span>}
+            {!isMobile && !isNavCompact && <span>Shelf</span>}
           </button>
 
           <button
@@ -2747,6 +2805,9 @@ function MainShelfApp() {
               setIsSettingsOpen(false);
             }}
             title="Reading Room"
+            data-tab="reading-room"
+            role="tab"
+            aria-selected={activeTab === 'reading-room'}
             style={{
               height: 36,
               minWidth: 44,
@@ -2760,13 +2821,10 @@ function MainShelfApp() {
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
-              background:
-                activeTab === 'reading-room'
-                  ? isFestiveSkin
-                    ? 'rgba(38, 76, 48, 0.62)'
-                    : 'rgba(245, 240, 232, 0.16)'
-                  : 'transparent',
-              color: activeTab === 'reading-room' ? '#f5f0e8' : '#a39a90',
+              background: 'transparent',
+              position: 'relative',
+              zIndex: 1,
+              color: activeTab === 'reading-room' ? 'var(--lg-label)' : 'var(--lg-label-2)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -2775,7 +2833,7 @@ function MainShelfApp() {
             }}
           >
             <IconBookOpen size={17} />
-            {!isMobile && <span>Room</span>}
+            {!isMobile && !isNavCompact && <span>Room</span>}
             {unseenSavedCount > 0 && (
               <span
                 style={{
@@ -2783,7 +2841,7 @@ function MainShelfApp() {
                   padding: '1px 6px',
                   borderRadius: 999,
                   background: 'rgba(132, 169, 140, 0.26)',
-                  color: '#cce3d1',
+                  color: 'var(--lg-accent-label)',
                   fontWeight: 700
                 }}
               >
@@ -2800,6 +2858,9 @@ function MainShelfApp() {
               setIsSettingsOpen(false);
             }}
             title="Manage Shelves"
+            data-tab="shelves"
+            role="tab"
+            aria-selected={activeTab === 'shelves'}
             style={{
               height: 36,
               minWidth: 44,
@@ -2813,13 +2874,10 @@ function MainShelfApp() {
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
-              background:
-                activeTab === 'shelves'
-                  ? isFestiveSkin
-                    ? 'rgba(38, 76, 48, 0.62)'
-                    : 'rgba(245, 240, 232, 0.16)'
-                  : 'transparent',
-              color: activeTab === 'shelves' ? '#f5f0e8' : '#a39a90',
+              background: 'transparent',
+              position: 'relative',
+              zIndex: 1,
+              color: activeTab === 'shelves' ? 'var(--lg-label)' : 'var(--lg-label-2)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
@@ -2828,7 +2886,7 @@ function MainShelfApp() {
             }}
           >
             <IconShelvesStack size={17} />
-            {!isMobile && <span>Shelves</span>}
+            {!isMobile && !isNavCompact && <span>Shelves</span>}
           </button>
         </div>
 
@@ -2847,7 +2905,7 @@ function MainShelfApp() {
             width: isMobile ? 44 : 'auto',
             padding: isMobile ? 0 : '0 17px',
             background: uiPillBg,
-            color: '#f5f0e8',
+            color: 'var(--lg-label)',
             borderRadius: 999,
             border: uiPillBorder,
             fontWeight: 600,
@@ -2872,6 +2930,7 @@ function MainShelfApp() {
         (tableStage === 'reading-active' || tableStage === 'confirm-stop') &&
         tableSession && (
           <div
+            className="lg-materialize"
             onClick={() => {
               audioManager.playButtonHum();
               setActiveTab('shelf');
@@ -2890,19 +2949,18 @@ function MainShelfApp() {
               width: isMobile ? 'calc(100% - 28px)' : 326,
               maxWidth: 344,
               padding: '8px 11px 10px',
-              borderRadius: 18,
-              background: 'rgba(20, 17, 15, 0.92)',
-              backdropFilter: 'blur(28px) saturate(200%)',
-              WebkitBackdropFilter: 'blur(28px) saturate(200%)',
+              borderRadius: 22,
+              background: 'var(--lg-glass)',
+              backdropFilter: 'var(--lg-backdrop-strong)',
+              WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
               border: '1px solid rgba(223, 180, 106, 0.36)',
-              boxShadow:
-                '0 16px 38px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 248, 240, 0.16)',
+              boxShadow: 'var(--lg-shadow-float)',
               display: 'flex',
               alignItems: 'center',
               gap: 10,
               cursor: 'pointer',
               overflow: 'hidden',
-              color: '#faf5ec'
+              color: 'var(--lg-label)'
             }}
           >
             {/* Mini Book Cover Badge */}
@@ -2915,7 +2973,7 @@ function MainShelfApp() {
                 flexShrink: 0,
                 background:
                   tableSession.book.extractedColor || tableSession.book.color || '#6e4f35',
-                border: '1px solid rgba(255, 248, 240, 0.22)',
+                border: '1px solid rgba(var(--lg-ink), 0.22)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
@@ -2938,7 +2996,7 @@ function MainShelfApp() {
                 style={{
                   fontSize: 12,
                   fontWeight: 700,
-                  color: '#faf5ec',
+                  color: 'var(--lg-label)',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis'
@@ -2946,7 +3004,7 @@ function MainShelfApp() {
               >
                 {tableSession.book.title}
               </div>
-              <div style={{ fontSize: 10.5, color: '#bfb5a8', marginTop: 1 }}>
+              <div style={{ fontSize: 10.5, color: 'var(--lg-label-2)', marginTop: 1 }}>
                 {chronoMode === 'timer'
                   ? isChronoRunning
                     ? 'Timer running · Tap to open'
@@ -2963,7 +3021,7 @@ function MainShelfApp() {
                 fontSize: 14,
                 fontWeight: 700,
                 fontVariantNumeric: 'tabular-nums',
-                color: '#f5ead8',
+                color: 'var(--lg-warm-label)',
                 letterSpacing: '0.02em',
                 flexShrink: 0
               }}
@@ -2988,9 +3046,9 @@ function MainShelfApp() {
                 width: 38,
                 height: 38,
                 borderRadius: '50%',
-                border: '1px solid rgba(255, 248, 240, 0.24)',
-                background: isChronoRunning ? 'rgba(255, 248, 240, 0.10)' : '#faf5ec',
-                color: isChronoRunning ? '#faf5ec' : '#181411',
+                border: '1px solid rgba(var(--lg-ink), 0.24)',
+                background: isChronoRunning ? 'rgba(var(--lg-ink), 0.10)' : 'var(--lg-label)',
+                color: isChronoRunning ? 'var(--lg-label)' : 'var(--lg-label-inv)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -3019,7 +3077,7 @@ function MainShelfApp() {
                 right: 0,
                 bottom: 0,
                 height: 3,
-                background: 'rgba(255, 248, 240, 0.10)'
+                background: 'rgba(var(--lg-ink), 0.10)'
               }}
             >
               <div
@@ -3053,6 +3111,7 @@ function MainShelfApp() {
       {/* SETTINGS SUB-POPUPS: NOTIFICATIONS & UPDATE / BACKUP / RESTORE */}
       {settingsPopup && (
         <div
+          className="hig-backdrop-enter"
           onClick={() => {
             audioManager.playButtonHum();
             setSettingsPopup(null);
@@ -3063,9 +3122,9 @@ function MainShelfApp() {
             position: 'fixed',
             inset: 0,
             zIndex: 225,
-            background: 'rgba(10, 8, 7, 0.62)',
-            backdropFilter: 'blur(14px)',
-            WebkitBackdropFilter: 'blur(14px)',
+            background: 'var(--lg-scrim)',
+            backdropFilter: 'var(--lg-backdrop)',
+            WebkitBackdropFilter: 'var(--lg-backdrop)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -3073,19 +3132,19 @@ function MainShelfApp() {
           }}
         >
           <div
+            className="lg-materialize"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
               maxWidth: 336,
-              background: 'rgba(22, 19, 17, 0.96)',
-              backdropFilter: 'blur(32px) saturate(210%)',
-              WebkitBackdropFilter: 'blur(32px) saturate(210%)',
+              background: 'var(--lg-glass-thick)',
+              backdropFilter: 'var(--lg-backdrop-strong)',
+              WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
               border: uiPillBorder,
               borderRadius: 24,
               padding: '16px 18px 18px',
-              boxShadow:
-                '0 26px 58px rgba(0, 0, 0, 0.84), inset 0 1px 0 rgba(255, 248, 240, 0.16)',
-              color: '#f5f0e8',
+              boxShadow: 'var(--lg-shadow-float)',
+              color: 'var(--lg-label)',
               display: 'flex',
               flexDirection: 'column',
               gap: 11
@@ -3107,9 +3166,9 @@ function MainShelfApp() {
                     width: 36,
                     height: 36,
                     borderRadius: '50%',
-                    border: '1px solid rgba(255, 248, 240, 0.16)',
-                    background: 'rgba(255, 248, 240, 0.08)',
-                    color: '#e5ddd3',
+                    border: '1px solid rgba(var(--lg-ink), 0.16)',
+                    background: 'rgba(var(--lg-ink), 0.08)',
+                    color: 'var(--lg-label)',
                     fontSize: 21,
                     lineHeight: 1,
                     display: 'inline-flex',
@@ -3126,7 +3185,7 @@ function MainShelfApp() {
                     fontSize: 17,
                     fontWeight: 600,
                     letterSpacing: '-0.015em',
-                    color: '#faf5ec'
+                    color: 'var(--lg-label)'
                   }}
                 >
                   {settingsPopup === 'notifications' ? 'Notifications' : 'Update & Backup'}
@@ -3146,8 +3205,8 @@ function MainShelfApp() {
                 {/* Daily Streak Push Card */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '11px 12px',
                     display: 'flex',
@@ -3172,7 +3231,7 @@ function MainShelfApp() {
                             padding: '1px 6px',
                             borderRadius: 999,
                             background: 'rgba(227, 168, 97, 0.18)',
-                            color: '#f0c98e'
+                            color: 'var(--lg-warm-label)'
                           }}
                         >
                           🔥 {streakStats.currentStreak}d
@@ -3195,7 +3254,7 @@ function MainShelfApp() {
                       gap: 8
                     }}
                   >
-                    <span style={{ fontSize: 13, color: '#b5aba0' }}>Reminder time</span>
+                    <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>Reminder time</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <input
                         type="time"
@@ -3209,9 +3268,9 @@ function MainShelfApp() {
                           height: 38,
                           padding: '0 10px',
                           borderRadius: 10,
-                          border: '1px solid rgba(255, 248, 240, 0.16)',
-                          background: 'rgba(255, 248, 240, 0.07)',
-                          color: '#f5f0e8',
+                          border: '1px solid rgba(var(--lg-ink), 0.16)',
+                          background: 'rgba(var(--lg-ink), 0.07)',
+                          color: 'var(--lg-label)',
                           fontSize: 13,
                           fontVariantNumeric: 'tabular-nums',
                           fontFamily: 'inherit',
@@ -3228,9 +3287,9 @@ function MainShelfApp() {
                             height: 38,
                             padding: '0 12px',
                             borderRadius: 10,
-                            border: '1px solid rgba(255, 248, 240, 0.16)',
-                            background: 'rgba(255, 248, 240, 0.08)',
-                            color: '#e6ded3',
+                            border: '1px solid rgba(var(--lg-ink), 0.16)',
+                            background: 'rgba(var(--lg-ink), 0.08)',
+                            color: 'var(--lg-label)',
                             fontSize: 11,
                             fontWeight: 600,
                             cursor: isPushBusy ? 'wait' : 'pointer'
@@ -3250,7 +3309,7 @@ function MainShelfApp() {
                       gap: 8
                     }}
                   >
-                    <span style={{ fontSize: 13, color: '#b5aba0' }}>
+                    <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>
                       Skip if already read today
                     </span>
                     <HigSwitch
@@ -3269,7 +3328,7 @@ function MainShelfApp() {
                     <div
                       style={{
                         fontSize: 10.5,
-                        color: pushStatusMsg.startsWith('✓') ? '#b6dfbf' : '#c9b49f',
+                        color: pushStatusMsg.startsWith('✓') ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
                         lineHeight: 1.32
                       }}
                     >
@@ -3281,8 +3340,8 @@ function MainShelfApp() {
                 {/* Lock Screen Live Activity Card (iOS & Android) */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '10px 12px',
                     display: 'flex',
@@ -3293,7 +3352,7 @@ function MainShelfApp() {
                 >
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>Lock Screen Live Activity</div>
-                    <div style={{ fontSize: 12, color: '#b5aba0', marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
                       Book cover &amp; live timer/stopwatch bar on Lock Screen
                     </div>
                   </div>
@@ -3314,8 +3373,8 @@ function MainShelfApp() {
                 {/* Timer 00:00 Alarm Card */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '10px 12px',
                     display: 'flex',
@@ -3326,7 +3385,7 @@ function MainShelfApp() {
                 >
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>Timer Alarm</div>
-                    <div style={{ fontSize: 12, color: '#b5aba0', marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
                       Library chime &amp; +5m / +10m banner at 00:00
                     </div>
                   </div>
@@ -3343,8 +3402,8 @@ function MainShelfApp() {
                 {/* Streak & Goal Alerts Card */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '10px 12px',
                     display: 'flex',
@@ -3355,7 +3414,7 @@ function MainShelfApp() {
                 >
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>Streak &amp; Goal Alerts</div>
-                    <div style={{ fontSize: 12, color: '#b5aba0', marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
                       Celebrate streak days &amp; weekly goals
                     </div>
                   </div>
@@ -3374,8 +3433,8 @@ function MainShelfApp() {
                 {/* App Update Card */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '11px 12px',
                     display: 'flex',
@@ -3390,16 +3449,16 @@ function MainShelfApp() {
                       justifyContent: 'space-between'
                     }}
                   >
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#e6ded3' }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label)' }}>
                       Current Version
                     </span>
                     <span
                       style={{
                         fontSize: 10.5,
                         fontWeight: 600,
-                        color: '#b8aea2',
-                        background: 'rgba(255, 248, 240, 0.08)',
-                        border: '1px solid rgba(255, 248, 240, 0.14)',
+                        color: 'var(--lg-label-2)',
+                        background: 'rgba(var(--lg-ink), 0.08)',
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
                         padding: '2px 8px',
                         borderRadius: 999
                       }}
@@ -3419,7 +3478,7 @@ function MainShelfApp() {
                       borderRadius: 12,
                       border: '1px solid rgba(132, 169, 140, 0.42)',
                       background: 'rgba(132, 169, 140, 0.20)',
-                      color: '#dcf0e0',
+                      color: 'var(--lg-accent-label)',
                       fontSize: 12,
                       fontWeight: 600,
                       cursor: isForceUpdating ? 'default' : 'pointer',
@@ -3437,8 +3496,8 @@ function MainShelfApp() {
                 {/* Backup & Restore Card */}
                 <div
                   style={{
-                    background: 'rgba(255, 248, 240, 0.045)',
-                    border: '1px solid rgba(255, 248, 240, 0.10)',
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.10)',
                     borderRadius: 14,
                     padding: '11px 12px',
                     display: 'flex',
@@ -3446,7 +3505,7 @@ function MainShelfApp() {
                     gap: 8
                   }}
                 >
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#e6ded3' }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label)' }}>
                     Local Library Backup
                   </div>
 
@@ -3458,9 +3517,9 @@ function MainShelfApp() {
                         minHeight: 44,
                         padding: '0 12px',
                         borderRadius: 12,
-                        border: '1px solid rgba(255, 248, 240, 0.16)',
-                        background: 'rgba(255, 248, 240, 0.08)',
-                        color: '#f5f0e8',
+                        border: '1px solid rgba(var(--lg-ink), 0.16)',
+                        background: 'rgba(var(--lg-ink), 0.08)',
+                        color: 'var(--lg-label)',
                         fontSize: 12,
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -3484,9 +3543,9 @@ function MainShelfApp() {
                         minHeight: 44,
                         padding: '0 12px',
                         borderRadius: 12,
-                        border: '1px solid rgba(255, 248, 240, 0.16)',
-                        background: 'rgba(255, 248, 240, 0.08)',
-                        color: '#f5f0e8',
+                        border: '1px solid rgba(var(--lg-ink), 0.16)',
+                        background: 'rgba(var(--lg-ink), 0.08)',
+                        color: 'var(--lg-label)',
                         fontSize: 12,
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -3505,7 +3564,7 @@ function MainShelfApp() {
                     <div
                       style={{
                         fontSize: 11,
-                        color: dataSyncStatus.startsWith('✓') ? '#b6dfbf' : '#d6b49c',
+                        color: dataSyncStatus.startsWith('✓') ? 'var(--lg-accent-label)' : 'var(--lg-warm-label)',
                         textAlign: 'center',
                         fontWeight: 500
                       }}
@@ -3523,34 +3582,35 @@ function MainShelfApp() {
       {/* FLOATING TIMER ALARM & STREAK/GOAL MILESTONE BANNER */}
       {floatingAlertBanner && (
         <div
+          className="lg-materialize"
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
             top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
             left: '50%',
             transform: 'translateX(-50%)',
+            transformOrigin: '50% 0%',
             zIndex: 240,
             width: isMobile ? 'calc(100% - 28px)' : 'auto',
             minWidth: isMobile ? 0 : 320,
             maxWidth: 420,
             padding: '10px 14px',
-            borderRadius: 18,
+            borderRadius: 26,
             background:
               floatingAlertBanner.tone === 'milestone'
-                ? 'rgba(26, 22, 18, 0.96)'
-                : 'rgba(24, 21, 18, 0.96)',
-            backdropFilter: 'blur(30px) saturate(210%)',
-            WebkitBackdropFilter: 'blur(30px) saturate(210%)',
+                ? 'var(--lg-glass-thick)'
+                : 'var(--lg-glass-thick)',
+            backdropFilter: 'var(--lg-backdrop-strong)',
+            WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
             border:
               floatingAlertBanner.tone === 'milestone'
                 ? '1px solid rgba(232, 185, 106, 0.52)'
                 : '1px solid rgba(152, 198, 162, 0.48)',
-            boxShadow:
-              '0 18px 44px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 248, 240, 0.18)',
+            boxShadow: 'var(--lg-shadow-float)',
             display: 'flex',
             alignItems: 'center',
             gap: 11,
-            color: '#faf5ec'
+            color: 'var(--lg-label)'
           }}
         >
           <span
@@ -3576,13 +3636,13 @@ function MainShelfApp() {
             {floatingAlertBanner.emoji}
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#faf5ec' }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--lg-label)' }}>
               {floatingAlertBanner.title}
             </div>
             <div
               style={{
                 fontSize: 12.5,
-                color: '#c8bfb3',
+                color: 'var(--lg-label-2)',
                 marginTop: 1.5,
                 lineHeight: 1.32
               }}
@@ -3608,6 +3668,7 @@ function MainShelfApp() {
           onCreateShelf={handleCreateShelfCollection}
           onRenameShelf={handleRenameShelfCollection}
           onDeleteShelf={handleDeleteShelfCollection}
+          onScrollCompactChange={setIsNavCompact}
         />
       )}
 
@@ -3626,6 +3687,7 @@ function MainShelfApp() {
           isFestive={isFestiveSkin}
           initialFocus={roomInitialFocus}
           onConsumeInitialFocus={() => setRoomInitialFocus(null)}
+          onScrollCompactChange={setIsNavCompact}
           streakStats={streakStats}
           notifPrefs={notifPrefs}
           pushStatusMsg={pushStatusMsg}
@@ -3679,7 +3741,8 @@ function MainShelfApp() {
                 transform: 'translateX(-50%)',
                 zIndex: 45,
                 background: uiPillBg,
-                backdropFilter: 'blur(30px) saturate(200%)',
+                backdropFilter: 'var(--lg-backdrop-strong)',
+                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                 border: uiPillBorder,
                 boxShadow: uiPillShadow,
                 padding: '9px 18px',
@@ -3691,7 +3754,7 @@ function MainShelfApp() {
             >
               <div
                 style={{
-                  color: '#f5f0e8',
+                  color: 'var(--lg-label)',
                   fontSize: 13.5,
                   fontWeight: 600,
                   whiteSpace: 'nowrap',
@@ -3702,7 +3765,7 @@ function MainShelfApp() {
               >
                 {browsedBook.title}
               </div>
-              <div style={{ color: '#a89f94', fontSize: 11, marginTop: 1 }}>
+              <div style={{ color: 'var(--lg-label-2)', fontSize: 11, marginTop: 1 }}>
                 {browsedBook.author} · {'★'.repeat(browsedBook.rating)}
               </div>
             </div>
@@ -3718,11 +3781,12 @@ function MainShelfApp() {
                 transform: 'translateX(-50%)',
                 pointerEvents: 'none',
                 background: uiPillBg,
-                backdropFilter: 'blur(24px)',
+                backdropFilter: 'var(--lg-backdrop-strong)',
+                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                 border: uiPillBorder,
                 borderRadius: 999,
                 padding: '7px 16px',
-                color: '#e7dfd5',
+                color: 'var(--lg-label)',
                 fontSize: 12,
                 fontWeight: 500,
                 boxShadow: uiPillShadow,
@@ -3751,7 +3815,8 @@ function MainShelfApp() {
                   gridTemplateRows: 'repeat(3, 46px)',
                   gap: 6,
                   background: uiPillBg,
-                  backdropFilter: 'blur(32px) saturate(210%)',
+                  backdropFilter: 'var(--lg-backdrop-strong)',
+                  WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                   padding: 8,
                   borderRadius: 24,
                   border: uiPillBorder,
@@ -3762,10 +3827,10 @@ function MainShelfApp() {
                 <button
                   onClick={() => handleDPadMove(1, 0)}
                   style={{
-                    background: 'rgba(255, 255, 255, 0.12)',
-                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    background: 'rgba(var(--lg-ink), 0.1)',
+                    border: '1px solid rgba(var(--lg-ink), 0.2)',
                     borderRadius: 14,
-                    color: '#ffffff',
+                    color: 'var(--lg-label)',
                     fontSize: 17,
                     cursor: 'pointer'
                   }}
@@ -3777,10 +3842,10 @@ function MainShelfApp() {
                 <button
                   onClick={() => handleDPadMove(0, -1)}
                   style={{
-                    background: 'rgba(255, 255, 255, 0.12)',
-                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    background: 'rgba(var(--lg-ink), 0.1)',
+                    border: '1px solid rgba(var(--lg-ink), 0.2)',
                     borderRadius: 14,
-                    color: '#ffffff',
+                    color: 'var(--lg-label)',
                     fontSize: 17,
                     cursor: 'pointer'
                   }}
@@ -3799,7 +3864,7 @@ function MainShelfApp() {
                     background: 'rgba(132, 169, 140, 0.36)',
                     border: '1.5px solid rgba(158, 199, 167, 0.75)',
                     borderRadius: '50%',
-                    color: '#ffffff',
+                    color: 'var(--lg-label)',
                     fontSize: 20,
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -3812,10 +3877,10 @@ function MainShelfApp() {
                 <button
                   onClick={() => handleDPadMove(0, 1)}
                   style={{
-                    background: 'rgba(255, 255, 255, 0.12)',
-                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    background: 'rgba(var(--lg-ink), 0.1)',
+                    border: '1px solid rgba(var(--lg-ink), 0.2)',
                     borderRadius: 14,
-                    color: '#ffffff',
+                    color: 'var(--lg-label)',
                     fontSize: 17,
                     cursor: 'pointer'
                   }}
@@ -3827,10 +3892,10 @@ function MainShelfApp() {
                 <button
                   onClick={() => handleDPadMove(-1, 0)}
                   style={{
-                    background: 'rgba(255, 255, 255, 0.12)',
-                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    background: 'rgba(var(--lg-ink), 0.1)',
+                    border: '1px solid rgba(var(--lg-ink), 0.2)',
                     borderRadius: 14,
-                    color: '#ffffff',
+                    color: 'var(--lg-label)',
                     fontSize: 17,
                     cursor: 'pointer'
                   }}
@@ -3862,16 +3927,16 @@ function MainShelfApp() {
                   setPlacementMode('glide');
                 }}
                 title="Glide Mode"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
-                  background: placementMode === 'glide' ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
+                  background: placementMode === 'glide' ? 'var(--lg-selected-solid)' : uiPillBg,
                   border:
                     placementMode === 'glide'
-                      ? '1.5px solid rgba(255, 255, 255, 0.85)'
+                      ? 'var(--lg-border-selected)'
                       : uiPillBorder,
                   boxShadow:
                     placementMode === 'glide'
-                      ? '0 0 20px rgba(255, 255, 255, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.8)'
+                      ? 'var(--lg-shadow-selected)'
                       : uiPillShadow,
                   transform: placementMode === 'glide' ? 'scale(1.06)' : 'scale(1.0)'
                 }}
@@ -3898,16 +3963,16 @@ function MainShelfApp() {
                   setPlacementMode('dpad');
                 }}
                 title="D-Pad Mode"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
-                  background: placementMode === 'dpad' ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
+                  background: placementMode === 'dpad' ? 'var(--lg-selected-solid)' : uiPillBg,
                   border:
                     placementMode === 'dpad'
-                      ? '1.5px solid rgba(255, 255, 255, 0.85)'
+                      ? 'var(--lg-border-selected)'
                       : uiPillBorder,
                   boxShadow:
                     placementMode === 'dpad'
-                      ? '0 0 20px rgba(255, 255, 255, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.8)'
+                      ? 'var(--lg-shadow-selected)'
                       : uiPillShadow,
                   transform: placementMode === 'dpad' ? 'scale(1.06)' : 'scale(1.0)'
                 }}
@@ -3927,11 +3992,11 @@ function MainShelfApp() {
                   setHoveredPlacement(null);
                 }}
                 title="Cancel Placement"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
-                  background: isLight ? 'rgba(70, 24, 24, 0.88)' : 'rgba(239, 68, 68, 0.18)',
+                  background: 'rgba(var(--lg-destructive-rgb), 0.16)',
                   border: '1px solid rgba(248, 113, 113, 0.48)',
-                  color: '#fca5a5',
+                  color: 'var(--lg-destructive)',
                   fontSize: 20,
                   fontWeight: 700
                 }}
@@ -3965,7 +4030,8 @@ function MainShelfApp() {
                       gap: 8,
                       padding: '6px 14px',
                       background: uiPillBg,
-                      backdropFilter: 'blur(30px) saturate(210%)',
+                      backdropFilter: 'var(--lg-backdrop-strong)',
+                      WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                       border: uiPillBorder,
                       borderRadius: 999,
                       boxShadow: uiPillShadow,
@@ -3981,7 +4047,7 @@ function MainShelfApp() {
                       style={{
                         background: 'transparent',
                         border: 'none',
-                        color: '#f5f0e8',
+                        color: 'var(--lg-label)',
                         cursor: 'pointer',
                         fontSize: 20,
                         lineHeight: 1,
@@ -4015,7 +4081,7 @@ function MainShelfApp() {
                       style={{
                         background: 'transparent',
                         border: 'none',
-                        color: '#f5f0e8',
+                        color: 'var(--lg-label)',
                         cursor: 'pointer',
                         fontSize: 20,
                         lineHeight: 1,
@@ -4038,10 +4104,11 @@ function MainShelfApp() {
                       alignItems: 'center',
                       justifyContent: 'center',
                       background: uiPillBg,
-                      backdropFilter: 'blur(30px) saturate(210%)',
+                      backdropFilter: 'var(--lg-backdrop-strong)',
+                      WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                       border: uiPillBorder,
                       boxShadow: uiPillShadow,
-                      color: '#f5f0e8',
+                      color: 'var(--lg-label)',
                       fontSize: 11,
                       fontWeight: 600,
                       flexShrink: 0
@@ -4059,12 +4126,12 @@ function MainShelfApp() {
                   if (isDropdownOpen) setIsDropdownOpen(false);
                 }}
                 title={isBrowseMode ? 'Exit Perspective Browse' : 'Enter Perspective Browse'}
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
-                  background: isBrowseMode ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
-                  border: isBrowseMode ? '1.5px solid rgba(255, 255, 255, 0.85)' : uiPillBorder,
+                  background: isBrowseMode ? 'var(--lg-selected-solid)' : uiPillBg,
+                  border: isBrowseMode ? 'var(--lg-border-selected)' : uiPillBorder,
                   boxShadow: isBrowseMode
-                    ? '0 0 20px rgba(255, 255, 255, 0.4), inset 0 2px 6px rgba(0, 0, 0, 0.4)'
+                    ? 'var(--lg-shadow-selected)'
                     : uiPillShadow,
                   transform: isBrowseMode ? 'scale(0.95)' : 'scale(1.0)'
                 }}
@@ -4074,7 +4141,7 @@ function MainShelfApp() {
                     width: 32,
                     height: 32,
                     borderRadius: '50%',
-                    border: isBrowseMode ? '2px solid #ffffff' : '1.5px solid rgba(255, 255, 255, 0.5)',
+                    border: isBrowseMode ? '2px solid var(--lg-label)' : '1.5px solid rgba(var(--lg-ink), 0.5)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'center',
@@ -4086,7 +4153,7 @@ function MainShelfApp() {
                       width: 12,
                       height: 12,
                       borderRadius: '50%',
-                      background: isBrowseMode ? '#ffffff' : 'rgba(255, 255, 255, 0.68)',
+                      background: isBrowseMode ? 'var(--lg-label)' : 'rgba(var(--lg-ink), 0.68)',
                       boxShadow: isBrowseMode ? '0 0 8px #ffffff' : 'none',
                       transition: 'all 0.2s ease'
                     }}
@@ -4109,16 +4176,16 @@ function MainShelfApp() {
                   setIsFlipped(!isFlipped);
                 }}
                 title="Flip Cover"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
                   width: 52,
                   height: 52,
                   position: 'absolute',
                   bottom: isMobile ? mobileBottomInset(17) : 33,
                   left: isMobile ? 16 : 34,
-                  background: isFlipped ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
+                  background: isFlipped ? 'var(--lg-selected-solid)' : uiPillBg,
                   border: isFlipped
-                    ? '1.5px solid rgba(255, 255, 255, 0.85)'
+                    ? 'var(--lg-border-selected)'
                     : uiPillBorder,
                   zIndex: 82
                 }}
@@ -4154,7 +4221,7 @@ function MainShelfApp() {
                 <button
                   onClick={() => handleLaunchReadingTable(activeBook, true)}
                   title="Read at Table (Timer / Stopwatch)"
-                  style={{
+                  className="lg-glass-btn" style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
                     height: 54
@@ -4186,16 +4253,16 @@ function MainShelfApp() {
                     setShowDetailsSheet(!showDetailsSheet);
                   }}
                   title="Book Info"
-                  style={{
+                  className="lg-glass-btn" style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
                     height: 54,
-                    background: showDetailsSheet ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
+                    background: showDetailsSheet ? 'var(--lg-selected-solid)' : uiPillBg,
                     border: showDetailsSheet
-                      ? '1.5px solid rgba(255, 255, 255, 0.85)'
+                      ? 'var(--lg-border-selected)'
                       : uiPillBorder,
                     boxShadow: showDetailsSheet
-                      ? '0 0 20px rgba(255, 255, 255, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.8)'
+                      ? 'var(--lg-shadow-selected)'
                       : uiPillShadow,
                     fontSize: 21,
                     fontStyle: 'italic',
@@ -4216,13 +4283,13 @@ function MainShelfApp() {
                     setIsActionMenuOpen(false);
                   }}
                   title="Return to Shelf"
-                  style={{
+                  className="lg-glass-btn" style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
                     height: 54,
-                    background: isLight ? 'rgba(70, 24, 24, 0.88)' : 'rgba(239, 68, 68, 0.18)',
+                    background: 'rgba(var(--lg-destructive-rgb), 0.16)',
                     border: '1px solid rgba(248, 113, 113, 0.45)',
-                    color: '#fca5a5',
+                    color: 'var(--lg-destructive)',
                     fontSize: 20,
                     fontWeight: 700
                   }}
@@ -4238,16 +4305,16 @@ function MainShelfApp() {
                   setIsActionMenuOpen(!isActionMenuOpen);
                 }}
                 title="Book Actions"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
                   width: 52,
                   height: 52,
                   position: 'absolute',
                   bottom: isMobile ? mobileBottomInset(17) : 33,
                   right: isMobile ? 16 : 34,
-                  background: isActionMenuOpen ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
+                  background: isActionMenuOpen ? 'var(--lg-selected-solid)' : uiPillBg,
                   border: isActionMenuOpen
-                    ? '1.5px solid rgba(255, 255, 255, 0.85)'
+                    ? 'var(--lg-border-selected)'
                     : uiPillBorder,
                   zIndex: 82
                 }}
@@ -4262,19 +4329,21 @@ function MainShelfApp() {
               {/* Side Action Popup Menu */}
               {isActionMenuOpen && (
                 <div
+                  className="lg-materialize"
                   onPointerDown={(e) => e.stopPropagation()}
                   style={{
                     position: 'absolute',
                     bottom: isMobile ? mobileBottomInset(78) : 96,
                     right: isMobile ? 16 : 34,
+                    transformOrigin: 'calc(100% - 26px) calc(100% + 40px)',
                     width: 228,
-                    background: 'rgba(22, 19, 17, 0.96)',
-                    backdropFilter: 'blur(32px) saturate(210%)',
-                    WebkitBackdropFilter: 'blur(32px) saturate(210%)',
+                    background: 'var(--lg-glass-thick)',
+                    backdropFilter: 'var(--lg-backdrop-strong)',
+                    WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                     border: uiPillBorder,
-                    borderRadius: 20,
+                    borderRadius: 22,
                     padding: 8,
-                    boxShadow: '0 24px 52px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 248, 240, 0.16)',
+                    boxShadow: 'var(--lg-shadow-float)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 5,
@@ -4294,10 +4363,10 @@ function MainShelfApp() {
                       gap: 11,
                       minHeight: 46,
                       padding: '7px 11px',
-                      borderRadius: 13,
+                      borderRadius: 14,
                       border: 'none',
                       background: 'rgba(132, 169, 140, 0.16)',
-                      color: '#e6f2e8',
+                      color: 'var(--lg-accent-label)',
                       fontSize: 13,
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -4346,10 +4415,10 @@ function MainShelfApp() {
                       gap: 11,
                       minHeight: 46,
                       padding: '7px 11px',
-                      borderRadius: 13,
+                      borderRadius: 14,
                       border: 'none',
                       background: 'rgba(217, 169, 98, 0.12)',
-                      color: '#f5ead8',
+                      color: 'var(--lg-warm-label)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
@@ -4388,10 +4457,10 @@ function MainShelfApp() {
                       gap: 11,
                       minHeight: 46,
                       padding: '7px 11px',
-                      borderRadius: 13,
+                      borderRadius: 14,
                       border: 'none',
-                      background: 'rgba(255, 248, 240, 0.05)',
-                      color: '#f5f0e8',
+                      background: 'rgba(var(--lg-ink), 0.05)',
+                      color: 'var(--lg-label)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
@@ -4404,8 +4473,8 @@ function MainShelfApp() {
                         height: 29,
                         borderRadius: '50%',
                         flexShrink: 0,
-                        background: 'rgba(255, 248, 240, 0.09)',
-                        border: '1px solid rgba(255, 248, 240, 0.24)',
+                        background: 'rgba(var(--lg-ink), 0.09)',
+                        border: '1px solid rgba(var(--lg-ink), 0.24)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -4435,10 +4504,10 @@ function MainShelfApp() {
                       gap: 11,
                       minHeight: 46,
                       padding: '7px 11px',
-                      borderRadius: 13,
+                      borderRadius: 14,
                       border: 'none',
-                      background: 'rgba(255, 248, 240, 0.05)',
-                      color: '#f5f0e8',
+                      background: 'rgba(var(--lg-ink), 0.05)',
+                      color: 'var(--lg-label)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
@@ -4451,8 +4520,8 @@ function MainShelfApp() {
                         height: 29,
                         borderRadius: '50%',
                         flexShrink: 0,
-                        background: 'rgba(255, 248, 240, 0.09)',
-                        border: '1px solid rgba(255, 248, 240, 0.24)',
+                        background: 'rgba(var(--lg-ink), 0.09)',
+                        border: '1px solid rgba(var(--lg-ink), 0.24)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -4473,10 +4542,10 @@ function MainShelfApp() {
                       gap: 11,
                       minHeight: 46,
                       padding: '7px 11px',
-                      borderRadius: 13,
+                      borderRadius: 14,
                       border: 'none',
                       background: 'rgba(220, 60, 55, 0.14)',
-                      color: '#f5b5b0',
+                      color: 'var(--lg-destructive)',
                       fontSize: 13,
                       fontWeight: 500,
                       cursor: 'pointer',
@@ -4545,9 +4614,11 @@ function MainShelfApp() {
 
             return (
               <div
+                className="lg-materialize"
                 onPointerDown={(e) => e.stopPropagation()}
                 style={{
                   position: 'absolute',
+                  transformOrigin: isMobile ? '50% 100%' : '100% 50%',
                   left: isMobile ? 12 : 'auto',
                   right: isMobile ? 12 : 28,
                   top: isMobile ? 'auto' : '50%',
@@ -4558,13 +4629,14 @@ function MainShelfApp() {
                   boxSizing: 'border-box',
                   display: 'flex',
                   flexDirection: 'column',
-                  background: 'rgba(22, 19, 17, 0.92)',
-                  backdropFilter: 'blur(32px)',
+                  background: 'var(--lg-glass-thick)',
+                  backdropFilter: 'var(--lg-backdrop-strong)',
+                  WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                   border: uiPillBorder,
                   borderRadius: 22,
                   padding: isMobile ? '14px 16px' : '18px 20px',
-                  color: '#f5f0e8',
-                  boxShadow: '0 24px 56px rgba(0, 0, 0, 0.78)',
+                  color: 'var(--lg-label)',
+                  boxShadow: 'var(--lg-shadow-float)',
                   zIndex: 75
                 }}
               >
@@ -4583,13 +4655,13 @@ function MainShelfApp() {
                       style={{
                         fontSize: 16,
                         fontWeight: 700,
-                        color: '#f5f0e8',
+                        color: 'var(--lg-label)',
                         lineHeight: 1.26
                       }}
                     >
                       {activeBook.title}
                     </div>
-                    <div style={{ fontSize: 12.5, color: '#b5aba0', marginTop: 2 }}>
+                    <div style={{ fontSize: 12.5, color: 'var(--lg-label-2)', marginTop: 2 }}>
                       {activeBook.author}
                     </div>
                   </div>
@@ -4620,9 +4692,9 @@ function MainShelfApp() {
                       flexShrink: 0,
                       border: isBookFav
                         ? '1px solid #ffe0e9'
-                        : '1px solid rgba(255, 248, 240, 0.22)',
-                      background: isBookFav ? '#f7b8c9' : 'rgba(255, 248, 240, 0.08)',
-                      color: isBookFav ? '#701830' : '#cfc6bc',
+                        : '1px solid rgba(var(--lg-ink), 0.22)',
+                      background: isBookFav ? '#f7b8c9' : 'rgba(var(--lg-ink), 0.08)',
+                      color: isBookFav ? '#701830' : 'var(--lg-label-2)',
                       boxShadow: isBookFav
                         ? '0 0 14px rgba(247, 184, 201, 0.48)'
                         : 'none',
@@ -4658,7 +4730,7 @@ function MainShelfApp() {
                     gap: 7,
                     marginBottom: 10,
                     paddingBottom: 9,
-                    borderBottom: '1px solid rgba(255, 248, 240, 0.10)'
+                    borderBottom: '1px solid rgba(var(--lg-ink), 0.10)'
                   }}
                 >
                   <div style={{ display: 'flex', gap: 0, cursor: 'pointer', fontSize: 19, margin: '-8px 2px -8px -4px' }}>
@@ -4674,7 +4746,7 @@ function MainShelfApp() {
                         role="button"
                         aria-label={`Rate ${s} out of 5 stars`}
                         style={{
-                          color: s <= activeBook.rating ? '#dfa95b' : '#4a433d',
+                          color: s <= activeBook.rating ? '#dfa95b' : 'var(--lg-label-3)',
                           padding: '11px 4px',
                           lineHeight: 1
                         }}
@@ -4695,14 +4767,14 @@ function MainShelfApp() {
                           ? 'rgba(132, 169, 140, 0.22)'
                           : rawStatus === 'finished'
                           ? 'rgba(217, 169, 98, 0.18)'
-                          : 'rgba(255, 248, 240, 0.08)',
-                      border: '1px solid rgba(255, 248, 240, 0.14)',
+                          : 'rgba(var(--lg-ink), 0.08)',
+                      border: '1px solid rgba(var(--lg-ink), 0.14)',
                       color:
                         rawStatus === 'reading'
-                          ? '#d0e6d5'
+                          ? 'var(--lg-accent-label)'
                           : rawStatus === 'finished'
-                          ? '#eed2a2'
-                          : '#cfc6bc'
+                          ? 'var(--lg-warm-label)'
+                          : 'var(--lg-label-2)'
                     }}
                   >
                     {statusText}
@@ -4714,9 +4786,9 @@ function MainShelfApp() {
                       fontWeight: 500,
                       padding: '2.5px 8px',
                       borderRadius: 999,
-                      background: 'rgba(255, 248, 240, 0.06)',
-                      border: '1px solid rgba(255, 248, 240, 0.10)',
-                      color: '#bfb6ab'
+                      background: 'rgba(var(--lg-ink), 0.06)',
+                      border: '1px solid rgba(var(--lg-ink), 0.10)',
+                      color: 'var(--lg-label-2)'
                     }}
                   >
                     {activeBook.pageCount || 300} p
@@ -4729,9 +4801,9 @@ function MainShelfApp() {
                         fontWeight: 500,
                         padding: '2.5px 8px',
                         borderRadius: 999,
-                        background: 'rgba(255, 248, 240, 0.06)',
-                        border: '1px solid rgba(255, 248, 240, 0.10)',
-                        color: '#9e958a'
+                        background: 'rgba(var(--lg-ink), 0.06)',
+                        border: '1px solid rgba(var(--lg-ink), 0.10)',
+                        color: 'var(--lg-label-3)'
                       }}
                     >
                       ISBN {activeBook.isbn}
@@ -4760,14 +4832,14 @@ function MainShelfApp() {
                             fontWeight: 700,
                             letterSpacing: '0.04em',
                             textTransform: 'uppercase',
-                            color: '#b8ae9f',
+                            color: 'var(--lg-label-2)',
                             marginBottom: 3
                           }}
                         >
                           Review
                         </div>
                       )}
-                      <p style={{ margin: 0, color: '#ece5dc', lineHeight: 1.5, fontSize: 12.5 }}>
+                      <p style={{ margin: 0, color: 'var(--lg-label)', lineHeight: 1.5, fontSize: 12.5 }}>
                         {cleanUserReview}
                       </p>
                     </div>
@@ -4782,7 +4854,7 @@ function MainShelfApp() {
                             fontWeight: 700,
                             letterSpacing: '0.04em',
                             textTransform: 'uppercase',
-                            color: '#9e9488',
+                            color: 'var(--lg-label-3)',
                             marginBottom: 3,
                             marginTop: 2
                           }}
@@ -4790,7 +4862,7 @@ function MainShelfApp() {
                           Description
                         </div>
                       )}
-                      <p style={{ margin: 0, color: '#cfc7bd', lineHeight: 1.5, fontSize: 12.5 }}>
+                      <p style={{ margin: 0, color: 'var(--lg-label-2)', lineHeight: 1.5, fontSize: 12.5 }}>
                         {cleanDescription}
                       </p>
                     </div>
@@ -4800,7 +4872,7 @@ function MainShelfApp() {
                     <p
                       style={{
                         margin: 0,
-                        color: '#8c8379',
+                        color: 'var(--lg-label-3)',
                         lineHeight: 1.5,
                         fontSize: 12,
                         fontStyle: 'italic'
@@ -4825,7 +4897,7 @@ function MainShelfApp() {
             setTableStage('flying-to-shelf');
           }}
           title="Return Book to Shelf"
-          style={{
+          className="lg-glass-btn" style={{
             ...glossyRoundBtnStyle,
             position: 'absolute',
             bottom: isMobile ? mobileBottomInset(18) : 32,
@@ -4834,9 +4906,9 @@ function MainShelfApp() {
             width: 46,
             height: 46,
             fontSize: 17,
-            color: '#e8dfd5',
-            background: isLight ? 'rgba(28, 24, 21, 0.72)' : 'rgba(20, 17, 15, 0.62)',
-            border: '1px solid rgba(255, 248, 240, 0.20)',
+            color: 'var(--lg-label)',
+            background: 'var(--lg-glass)',
+            border: '1px solid rgba(var(--lg-ink), 0.20)',
             zIndex: 95
           }}
         >
@@ -4857,7 +4929,7 @@ function MainShelfApp() {
                   setIsTableMinimized(true);
                 }}
                 title="Keep running in background"
-                style={{
+                className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
                   position: 'absolute',
                   top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
@@ -4901,15 +4973,12 @@ function MainShelfApp() {
                     height: 30,
                     padding: '0 12px',
                     borderRadius: 999,
-                    background: isLight
-                      ? 'rgba(26, 21, 18, 0.76)'
-                      : 'rgba(18, 14, 12, 0.72)',
-                    backdropFilter: 'blur(22px) saturate(185%)',
-                    WebkitBackdropFilter: 'blur(22px) saturate(185%)',
-                    border: '1px solid rgba(255, 238, 212, 0.28)',
-                    boxShadow:
-                      '0 10px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 248, 240, 0.16)',
-                    color: '#faf5ec',
+                    background: 'var(--lg-glass)',
+                    backdropFilter: 'var(--lg-backdrop-strong)',
+                    WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+                    border: '1px solid rgba(var(--lg-ink), 0.28)',
+                    boxShadow: 'var(--lg-shadow-float)',
+                    color: 'var(--lg-label)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -4926,7 +4995,7 @@ function MainShelfApp() {
                         cy="8"
                         r="5.8"
                         fill="none"
-                        stroke="rgba(255, 248, 240, 0.22)"
+                        stroke="rgba(var(--lg-ink), 0.22)"
                         strokeWidth="1.8"
                       />
                       <circle
@@ -4948,7 +5017,7 @@ function MainShelfApp() {
                         width: 6,
                         height: 6,
                         borderRadius: '50%',
-                        background: isChronoRunning ? '#f6bd72' : 'rgba(255, 248, 240, 0.38)',
+                        background: isChronoRunning ? '#f6bd72' : 'rgba(var(--lg-ink), 0.38)',
                         boxShadow: isChronoRunning ? '0 0 8px rgba(246, 189, 114, 0.75)' : 'none',
                         flexShrink: 0
                       }}
@@ -4961,7 +5030,7 @@ function MainShelfApp() {
                       letterSpacing: '0.02em',
                       lineHeight: 1,
                       fontVariantNumeric: 'tabular-nums',
-                      color: '#faf5ec'
+                      color: 'var(--lg-label)'
                     }}
                   >
                     {formatChronometerDigits(displayChronoSeconds)}
@@ -4984,12 +5053,10 @@ function MainShelfApp() {
                 width: dialSize,
                 height: dialSize,
                 borderRadius: '50%',
-                background: isLight ? 'rgba(26, 22, 19, 0.70)' : 'rgba(18, 15, 13, 0.56)',
-                backdropFilter: 'blur(26px) saturate(180%)',
-                WebkitBackdropFilter: 'blur(26px) saturate(180%)',
-                boxShadow: isLight
-                  ? '0 22px 48px rgba(34, 25, 16, 0.26), inset 0 1px 0 rgba(255, 248, 240, 0.16)'
-                  : '0 24px 54px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 248, 240, 0.14)',
+                background: 'var(--lg-glass-clear)',
+                backdropFilter: 'var(--lg-backdrop-strong)',
+                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+                boxShadow: 'var(--lg-shadow-float)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -5015,8 +5082,8 @@ function MainShelfApp() {
                   fill="none"
                   stroke={
                     chronoMode === 'timer'
-                      ? 'rgba(255, 248, 240, 0.13)'
-                      : 'rgba(255, 248, 240, 0.26)'
+                      ? 'rgba(var(--lg-ink), 0.13)'
+                      : 'rgba(var(--lg-ink), 0.26)'
                   }
                   strokeWidth={chronoMode === 'timer' ? dialStroke : 1.75}
                 />
@@ -5069,9 +5136,9 @@ function MainShelfApp() {
                           minWidth: 44,
                           padding: '0 12px',
                           borderRadius: 999,
-                          border: '1px solid rgba(255, 248, 240, 0.22)',
-                          background: 'rgba(255, 248, 240, 0.09)',
-                          color: '#e8dfd3',
+                          border: '1px solid rgba(var(--lg-ink), 0.22)',
+                          background: 'rgba(var(--lg-ink), 0.09)',
+                          color: 'var(--lg-label)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5099,7 +5166,7 @@ function MainShelfApp() {
                       fontWeight: 500,
                       letterSpacing: '0.01em',
                       lineHeight: 1,
-                      color: '#faf5ec',
+                      color: 'var(--lg-label)',
                       fontVariantNumeric: 'tabular-nums',
                       textAlign: 'center',
                       padding: '0 10px'
@@ -5135,9 +5202,9 @@ function MainShelfApp() {
                           width: 36,
                           height: 36,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.24)',
-                          background: 'rgba(255, 248, 240, 0.08)',
-                          color: '#faf5ec',
+                          border: '1px solid rgba(var(--lg-ink), 0.24)',
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          color: 'var(--lg-label)',
                           fontSize: 16,
                           fontWeight: 500,
                           display: 'flex',
@@ -5157,7 +5224,7 @@ function MainShelfApp() {
                           fontWeight: 500,
                           letterSpacing: '0.01em',
                           lineHeight: 1,
-                          color: '#faf5ec',
+                          color: 'var(--lg-label)',
                           fontVariantNumeric: 'tabular-nums',
                           minWidth: hasChronoHours ? 104 : 92,
                           textAlign: 'center'
@@ -5181,9 +5248,9 @@ function MainShelfApp() {
                           width: 36,
                           height: 36,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.24)',
-                          background: 'rgba(255, 248, 240, 0.08)',
-                          color: '#faf5ec',
+                          border: '1px solid rgba(var(--lg-ink), 0.24)',
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          color: 'var(--lg-label)',
                           fontSize: 16,
                           fontWeight: 500,
                           display: 'flex',
@@ -5213,10 +5280,10 @@ function MainShelfApp() {
                               padding: '0 10px',
                               borderRadius: 999,
                               border: isChosen
-                                ? '1px solid rgba(255, 248, 240, 0.72)'
-                                : '1px solid rgba(255, 248, 240, 0.16)',
-                              background: isChosen ? '#faf5ec' : 'rgba(255, 248, 240, 0.06)',
-                              color: isChosen ? '#181411' : '#cfc6ba',
+                                ? '1px solid rgba(var(--lg-ink), 0.72)'
+                                : '1px solid rgba(var(--lg-ink), 0.16)',
+                              background: isChosen ? 'var(--lg-label)' : 'rgba(var(--lg-ink), 0.06)',
+                              color: isChosen ? 'var(--lg-label-inv)' : 'var(--lg-label-2)',
                               fontSize: 11,
                               fontWeight: 600,
                               cursor: 'pointer'
@@ -5241,9 +5308,9 @@ function MainShelfApp() {
                           width: 36,
                           height: 36,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.22)',
-                          background: 'rgba(255, 248, 240, 0.08)',
-                          color: '#e5ddd3',
+                          border: '1px solid rgba(var(--lg-ink), 0.22)',
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          color: 'var(--lg-label)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5282,9 +5349,9 @@ function MainShelfApp() {
                           width: 40,
                           height: 40,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.5)',
-                          background: '#faf5ec',
-                          color: '#181411',
+                          border: '1px solid rgba(var(--lg-ink), 0.5)',
+                          background: 'var(--lg-label)',
+                          color: 'var(--lg-label-inv)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5312,9 +5379,9 @@ function MainShelfApp() {
                         minWidth: 44,
                         padding: '0 12px',
                         borderRadius: 999,
-                        border: '1px solid rgba(255, 248, 240, 0.22)',
-                        background: 'rgba(255, 248, 240, 0.09)',
-                        color: '#e8dfd3',
+                        border: '1px solid rgba(var(--lg-ink), 0.22)',
+                        background: 'rgba(var(--lg-ink), 0.09)',
+                        color: 'var(--lg-label)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -5342,7 +5409,7 @@ function MainShelfApp() {
                         fontWeight: 500,
                         letterSpacing: '0.01em',
                         lineHeight: 1,
-                        color: '#faf5ec',
+                        color: 'var(--lg-label)',
                         fontVariantNumeric: 'tabular-nums',
                         marginBottom: 13
                       }}
@@ -5366,11 +5433,11 @@ function MainShelfApp() {
                           width: 38,
                           height: 38,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.24)',
+                          border: '1px solid rgba(var(--lg-ink), 0.24)',
                           background: isChronoRunning
-                            ? 'rgba(255, 248, 240, 0.09)'
-                            : 'rgba(255, 248, 240, 0.22)',
-                          color: '#faf5ec',
+                            ? 'rgba(var(--lg-ink), 0.09)'
+                            : 'rgba(var(--lg-ink), 0.22)',
+                          color: 'var(--lg-label)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5402,9 +5469,9 @@ function MainShelfApp() {
                             width: 38,
                             height: 38,
                             borderRadius: '50%',
-                            border: '1px solid rgba(255, 248, 240, 0.24)',
-                            background: 'rgba(255, 248, 240, 0.09)',
-                            color: '#faf5ec',
+                            border: '1px solid rgba(var(--lg-ink), 0.24)',
+                            background: 'rgba(var(--lg-ink), 0.09)',
+                            color: 'var(--lg-label)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -5440,9 +5507,9 @@ function MainShelfApp() {
                           width: 38,
                           height: 38,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.24)',
-                          background: 'rgba(255, 248, 240, 0.09)',
-                          color: '#faf5ec',
+                          border: '1px solid rgba(var(--lg-ink), 0.24)',
+                          background: 'rgba(var(--lg-ink), 0.09)',
+                          color: 'var(--lg-label)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5473,7 +5540,7 @@ function MainShelfApp() {
                     style={{
                       fontSize: 13,
                       fontWeight: 600,
-                      color: '#faf5ec',
+                      color: 'var(--lg-label)',
                       lineHeight: 1.3
                     }}
                   >
@@ -5489,9 +5556,9 @@ function MainShelfApp() {
                         style={{
                           padding: '5px 10px',
                           borderRadius: 999,
-                          border: '1px solid rgba(255, 248, 240, 0.26)',
-                          background: 'rgba(255, 248, 240, 0.11)',
-                          color: '#faf5ec',
+                          border: '1px solid rgba(var(--lg-ink), 0.26)',
+                          background: 'rgba(var(--lg-ink), 0.11)',
+                          color: 'var(--lg-label)',
                           fontSize: 11.5,
                           fontWeight: 600,
                           cursor: 'pointer'
@@ -5504,9 +5571,9 @@ function MainShelfApp() {
                         style={{
                           padding: '5px 10px',
                           borderRadius: 999,
-                          border: '1px solid rgba(255, 248, 240, 0.26)',
-                          background: 'rgba(255, 248, 240, 0.11)',
-                          color: '#faf5ec',
+                          border: '1px solid rgba(var(--lg-ink), 0.26)',
+                          background: 'rgba(var(--lg-ink), 0.11)',
+                          color: 'var(--lg-label)',
                           fontSize: 11.5,
                           fontWeight: 600,
                           cursor: 'pointer'
@@ -5530,9 +5597,9 @@ function MainShelfApp() {
                           width: 40,
                           height: 40,
                           borderRadius: '50%',
-                          border: '1px solid rgba(255, 248, 240, 0.24)',
-                          background: 'rgba(255, 248, 240, 0.08)',
-                          color: '#e5ddd3',
+                          border: '1px solid rgba(var(--lg-ink), 0.24)',
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          color: 'var(--lg-label)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -5566,9 +5633,9 @@ function MainShelfApp() {
                         width:
                           timerAlarmTriggered && chronoMode === 'timer' ? 'auto' : 40,
                         borderRadius: 999,
-                        border: '1px solid rgba(255, 248, 240, 0.45)',
-                        background: '#faf5ec',
-                        color: '#181411',
+                        border: '1px solid rgba(var(--lg-ink), 0.45)',
+                        background: 'var(--lg-label)',
+                        color: 'var(--lg-label-inv)',
                         fontSize: 12,
                         fontWeight: 700,
                         display: 'flex',
@@ -5634,8 +5701,8 @@ function MainShelfApp() {
                           padding: '6px 8px',
                           borderRadius: 999,
                           background: uiPillBg,
-                          backdropFilter: 'blur(28px) saturate(190%)',
-                          WebkitBackdropFilter: 'blur(28px) saturate(190%)',
+                          backdropFilter: 'var(--lg-backdrop-strong)',
+                          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                           border: uiPillBorder,
                           boxShadow: uiPillShadow,
                           width: '100%',
@@ -5656,9 +5723,9 @@ function MainShelfApp() {
                             width: 36,
                             height: 36,
                             borderRadius: '50%',
-                            border: '1px solid rgba(255, 248, 240, 0.22)',
-                            background: 'rgba(255, 248, 240, 0.09)',
-                            color: '#faf5ec',
+                            border: '1px solid rgba(var(--lg-ink), 0.22)',
+                            background: 'rgba(var(--lg-ink), 0.09)',
+                            color: 'var(--lg-label)',
                             fontSize: 19,
                             fontWeight: 500,
                             display: 'flex',
@@ -5695,10 +5762,10 @@ function MainShelfApp() {
                                   padding: '0 10px',
                                   borderRadius: 999,
                                   border: isChosen
-                                    ? '1px solid rgba(255, 248, 240, 0.78)'
-                                    : '1px solid rgba(255, 248, 240, 0.16)',
-                                  background: isChosen ? '#faf5ec' : 'rgba(255, 248, 240, 0.06)',
-                                  color: isChosen ? '#181411' : '#dcd3c7',
+                                    ? '1px solid rgba(var(--lg-ink), 0.78)'
+                                    : '1px solid rgba(var(--lg-ink), 0.16)',
+                                  background: isChosen ? 'var(--lg-label)' : 'rgba(var(--lg-ink), 0.06)',
+                                  color: isChosen ? 'var(--lg-label-inv)' : 'var(--lg-label)',
                                   fontSize: 12,
                                   fontWeight: 600,
                                   cursor: 'pointer'
@@ -5724,9 +5791,9 @@ function MainShelfApp() {
                             width: 36,
                             height: 36,
                             borderRadius: '50%',
-                            border: '1px solid rgba(255, 248, 240, 0.22)',
-                            background: 'rgba(255, 248, 240, 0.09)',
-                            color: '#faf5ec',
+                            border: '1px solid rgba(var(--lg-ink), 0.22)',
+                            background: 'rgba(var(--lg-ink), 0.09)',
+                            color: 'var(--lg-label)',
                             fontSize: 19,
                             fontWeight: 500,
                             display: 'flex',
@@ -5751,7 +5818,7 @@ function MainShelfApp() {
                             setTableStage('flying-to-shelf');
                           }}
                           title="Return Book to Shelf"
-                          style={{
+                          className="lg-glass-btn" style={{
                             ...glossyRoundBtnStyle,
                             width: 50,
                             height: 50
@@ -5784,13 +5851,13 @@ function MainShelfApp() {
                             setIsChronoRunning(true);
                           }}
                           title="Start Timer"
-                          style={{
+                          className="lg-glass-btn" style={{
                             ...glossyRoundBtnStyle,
                             width: 54,
                             height: 54,
-                            background: '#faf5ec',
-                            color: '#181411',
-                            border: '1px solid rgba(255, 248, 240, 0.72)'
+                            background: 'var(--lg-label)',
+                            color: 'var(--lg-label-inv)',
+                            border: '1px solid rgba(var(--lg-ink), 0.72)'
                           }}
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
@@ -5813,12 +5880,12 @@ function MainShelfApp() {
                           setIsChronoRunning((r) => !r);
                         }}
                         title={isChronoRunning ? 'Pause' : 'Resume'}
-                        style={{
+                        className="lg-glass-btn" style={{
                           ...glossyRoundBtnStyle,
                           width: 52,
                           height: 52,
-                          background: isChronoRunning ? uiPillBg : '#faf5ec',
-                          color: isChronoRunning ? '#faf5ec' : '#181411'
+                          background: isChronoRunning ? uiPillBg : 'var(--lg-label)',
+                          color: isChronoRunning ? 'var(--lg-label)' : 'var(--lg-label-inv)'
                         }}
                       >
                         {isChronoRunning ? (
@@ -5840,7 +5907,7 @@ function MainShelfApp() {
                             setIsPickingTimerDuration(true);
                           }}
                           title="Change Reading Duration"
-                          style={{
+                          className="lg-glass-btn" style={{
                             ...glossyRoundBtnStyle,
                             width: 52,
                             height: 52
@@ -5870,7 +5937,7 @@ function MainShelfApp() {
                           setTableStage('confirm-stop');
                         }}
                         title="Stop Reading"
-                        style={{
+                        className="lg-glass-btn" style={{
                           ...glossyRoundBtnStyle,
                           width: 52,
                           height: 52
@@ -5893,8 +5960,8 @@ function MainShelfApp() {
                       padding: '8px 10px 8px 16px',
                       borderRadius: 999,
                       background: uiPillBg,
-                      backdropFilter: 'blur(30px) saturate(200%)',
-                      WebkitBackdropFilter: 'blur(30px) saturate(200%)',
+                      backdropFilter: 'var(--lg-backdrop-strong)',
+                      WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                       border: uiPillBorder,
                       boxShadow: uiPillShadow
                     }}
@@ -5903,7 +5970,7 @@ function MainShelfApp() {
                       style={{
                         fontSize: 13,
                         fontWeight: 600,
-                        color: '#faf5ec',
+                        color: 'var(--lg-label)',
                         whiteSpace: 'nowrap'
                       }}
                     >
@@ -5922,9 +5989,9 @@ function MainShelfApp() {
                               height: 38,
                               padding: '0 11px',
                               borderRadius: 999,
-                              border: '1px solid rgba(255, 248, 240, 0.24)',
-                              background: 'rgba(255, 248, 240, 0.10)',
-                              color: '#faf5ec',
+                              border: '1px solid rgba(var(--lg-ink), 0.24)',
+                              background: 'rgba(var(--lg-ink), 0.10)',
+                              color: 'var(--lg-label)',
                               fontSize: 12,
                               fontWeight: 600,
                               cursor: 'pointer'
@@ -5939,9 +6006,9 @@ function MainShelfApp() {
                               height: 38,
                               padding: '0 11px',
                               borderRadius: 999,
-                              border: '1px solid rgba(255, 248, 240, 0.24)',
-                              background: 'rgba(255, 248, 240, 0.10)',
-                              color: '#faf5ec',
+                              border: '1px solid rgba(var(--lg-ink), 0.24)',
+                              background: 'rgba(var(--lg-ink), 0.10)',
+                              color: 'var(--lg-label)',
                               fontSize: 12,
                               fontWeight: 600,
                               cursor: 'pointer'
@@ -5962,9 +6029,9 @@ function MainShelfApp() {
                             width: 42,
                             height: 42,
                             borderRadius: '50%',
-                            border: '1px solid rgba(255, 248, 240, 0.22)',
-                            background: 'rgba(255, 248, 240, 0.09)',
-                            color: '#e5ddd3',
+                            border: '1px solid rgba(var(--lg-ink), 0.22)',
+                            background: 'rgba(var(--lg-ink), 0.09)',
+                            color: 'var(--lg-label)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -5997,9 +6064,9 @@ function MainShelfApp() {
                           padding:
                             timerAlarmTriggered && chronoMode === 'timer' ? '0 14px' : 0,
                           borderRadius: 999,
-                          border: '1px solid rgba(255, 248, 240, 0.65)',
-                          background: '#faf5ec',
-                          color: '#181411',
+                          border: '1px solid rgba(var(--lg-ink), 0.65)',
+                          background: 'var(--lg-label)',
+                          color: 'var(--lg-label-inv)',
                           fontSize: 12.5,
                           fontWeight: 700,
                           display: 'flex',
@@ -6048,7 +6115,7 @@ function MainShelfApp() {
               });
             }}
             title={isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
-            style={{
+            className="lg-glass-btn" style={{
               ...glossyRoundBtnStyle,
               position: 'absolute',
               bottom: isMobile ? mobileBottomInset(16) : 34,
@@ -6062,7 +6129,7 @@ function MainShelfApp() {
                 height="22"
                 viewBox="0 0 24 24"
                 fill="none"
-                stroke="#ffffff"
+                stroke="currentColor"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -6083,7 +6150,7 @@ function MainShelfApp() {
                 height="20"
                 viewBox="0 0 24 24"
                 fill="none"
-                stroke="#ffffff"
+                stroke="currentColor"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -6095,25 +6162,27 @@ function MainShelfApp() {
 
           {isSettingsOpen && (
             <div
-              className="seamless-glass-scroll"
+              className="seamless-glass-scroll lg-materialize"
               onPointerDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
+                transformOrigin: 'calc(100% - 26px) calc(100% + 50px)',
                 bottom: isMobile ? mobileBottomInset(76) : 94,
                 right: isMobile ? 16 : 32,
                 width: isMobile ? 'calc(100% - 32px)' : 296,
                 maxWidth: 304,
                 maxHeight: isMobile ? 'calc(var(--app-height, 100dvh) - 160px)' : '78vh',
                 overflowY: 'auto',
-                background: 'rgba(22, 19, 17, 0.95)',
-                backdropFilter: 'blur(32px) saturate(210%)',
+                background: 'var(--lg-glass-thick)',
+                backdropFilter: 'var(--lg-backdrop-strong)',
+                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                 border: uiPillBorder,
-                borderRadius: 22,
-                padding: '15px 17px',
-                boxShadow: uiPillShadow,
+                borderRadius: 28,
+                padding: '14px 12px',
+                boxShadow: 'var(--lg-shadow-float)',
                 zIndex: 65,
-                color: '#f5f0e8',
+                color: 'var(--lg-label)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 10
@@ -6129,9 +6198,9 @@ function MainShelfApp() {
                     style={{
                       fontSize: 10,
                       fontWeight: 600,
-                      color: '#a39a90',
-                      background: 'rgba(255, 248, 240, 0.07)',
-                      border: '1px solid rgba(255, 248, 240, 0.12)',
+                      color: 'var(--lg-label-2)',
+                      background: 'rgba(var(--lg-ink), 0.07)',
+                      border: '1px solid rgba(var(--lg-ink), 0.12)',
                       padding: '1px 6px',
                       borderRadius: 999
                     }}
@@ -6152,10 +6221,10 @@ function MainShelfApp() {
                 style={{
                   background: isFestiveSkin
                     ? 'rgba(164, 58, 48, 0.12)'
-                    : 'rgba(255, 248, 240, 0.04)',
+                    : 'rgba(var(--lg-ink), 0.04)',
                   border: isFestiveSkin
                     ? '1px solid rgba(223, 180, 106, 0.28)'
-                    : '1px solid rgba(255, 248, 240, 0.10)',
+                    : '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   padding: '5px 8px 5px 13px',
                   display: 'flex',
@@ -6189,8 +6258,8 @@ function MainShelfApp() {
 
               <div
                 style={{
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   padding: '5px 8px 5px 13px',
                   display: 'flex',
@@ -6200,7 +6269,7 @@ function MainShelfApp() {
               >
                 <div>
                   <div style={{ fontSize: 14, fontWeight: 600 }}>Book Tilt</div>
-                  <div style={{ fontSize: 12, color: '#b5aba0', marginTop: 1 }}>
+                  <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 1 }}>
                     Lean end book against holder
                   </div>
                 </div>
@@ -6226,8 +6295,8 @@ function MainShelfApp() {
               {/* Expandable Adaptive Device Graphics Button */}
               <div
                 style={{
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   overflow: 'hidden'
                 }}
@@ -6246,7 +6315,7 @@ function MainShelfApp() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    color: '#f5f0e8',
+                    color: 'var(--lg-label)',
                     cursor: 'pointer',
                     textAlign: 'left'
                   }}
@@ -6270,9 +6339,9 @@ function MainShelfApp() {
                         fontWeight: 600,
                         padding: '1px 7px',
                         borderRadius: 999,
-                        background: 'rgba(255, 248, 240, 0.08)',
-                        border: '1px solid rgba(255, 248, 240, 0.12)',
-                        color: '#cfc6ba'
+                        background: 'rgba(var(--lg-ink), 0.08)',
+                        border: '1px solid rgba(var(--lg-ink), 0.12)',
+                        color: 'var(--lg-label-2)'
                       }}
                     >
                       {graphicsPref === 'auto'
@@ -6286,7 +6355,7 @@ function MainShelfApp() {
                     <span
                       style={{
                         fontSize: 14,
-                        color: '#a39a90',
+                        color: 'var(--lg-label-2)',
                         lineHeight: 1,
                         display: 'inline-block',
                         transform: isGraphicsExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
@@ -6337,9 +6406,9 @@ function MainShelfApp() {
                             borderRadius: 9,
                             border: active
                               ? '1px solid rgba(132, 169, 140, 0.52)'
-                              : '1px solid rgba(255, 248, 240, 0.14)',
+                              : '1px solid rgba(var(--lg-ink), 0.14)',
                             background: active ? 'rgba(132, 169, 140, 0.25)' : 'transparent',
-                            color: active ? '#dcf0e0' : '#a39a90',
+                            color: active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
                             fontSize: 10.5,
                             fontWeight: 600,
                             cursor: 'pointer'
@@ -6355,8 +6424,8 @@ function MainShelfApp() {
 
               <div
                 style={{
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   padding: '5px 8px 5px 13px',
                   display: 'flex',
@@ -6406,8 +6475,8 @@ function MainShelfApp() {
 
               <div
                 style={{
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   padding: '5px 8px 5px 13px',
                   display: 'flex',
@@ -6464,15 +6533,15 @@ function MainShelfApp() {
                 }}
                 style={{
                   width: '100%',
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   minHeight: 48,
                   padding: '0 13px',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  color: '#f5f0e8',
+                  color: 'var(--lg-label)',
                   cursor: 'pointer',
                   textAlign: 'left'
                 }}
@@ -6498,13 +6567,13 @@ function MainShelfApp() {
                         padding: '1px 7px',
                         borderRadius: 999,
                         background: 'rgba(132, 169, 140, 0.24)',
-                        color: '#cce3d1'
+                        color: 'var(--lg-accent-label)'
                       }}
                     >
                       Push ON
                     </span>
                   )}
-                  <span style={{ fontSize: 15, color: '#a39a90', lineHeight: 1 }}>›</span>
+                  <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
                 </div>
               </button>
 
@@ -6517,15 +6586,15 @@ function MainShelfApp() {
                 }}
                 style={{
                   width: '100%',
-                  background: 'rgba(255, 248, 240, 0.04)',
-                  border: '1px solid rgba(255, 248, 240, 0.10)',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
                   minHeight: 48,
                   padding: '0 13px',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  color: '#f5f0e8',
+                  color: 'var(--lg-label)',
                   cursor: 'pointer',
                   textAlign: 'left'
                 }}
@@ -6542,7 +6611,7 @@ function MainShelfApp() {
                   <IconSyncUpdate size={16} />
                   Update &amp; Backup
                 </span>
-                <span style={{ fontSize: 15, color: '#a39a90', lineHeight: 1 }}>›</span>
+                <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
               </button>
             </div>
           )}
@@ -6555,15 +6624,15 @@ function MainShelfApp() {
               setIsSettingsOpen(!isSettingsOpen);
             }}
             title="Settings"
-            style={{
+            className="lg-glass-btn" style={{
               ...glossyRoundBtnStyle,
               position: 'absolute',
               bottom: isMobile ? mobileBottomInset(16) : 34,
               right: isMobile ? 16 : 32,
-              background: isSettingsOpen ? 'rgba(54, 48, 42, 0.95)' : uiPillBg,
-              border: isSettingsOpen ? '1.5px solid rgba(255, 255, 255, 0.85)' : uiPillBorder,
+              background: isSettingsOpen ? 'var(--lg-selected-solid)' : uiPillBg,
+              border: isSettingsOpen ? 'var(--lg-border-selected)' : uiPillBorder,
               boxShadow: isSettingsOpen
-                ? '0 0 20px rgba(255, 255, 255, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.8)'
+                ? 'var(--lg-shadow-selected)'
                 : uiPillShadow,
               transform: isSettingsOpen ? 'scale(1.05)' : 'scale(1.0)',
               zIndex: 55
@@ -6574,7 +6643,7 @@ function MainShelfApp() {
               height="22"
               viewBox="0 0 24 24"
               fill="none"
-              stroke="#ffffff"
+              stroke="currentColor"
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, type UIEvent } from 'react';
 import type { BookPageEntry, SavedBook, ShelfCollection } from '../db';
 import { getBookDimensions } from '../books/bookUtils';
 import { audioManager } from '../audio/SoundSystem';
@@ -30,7 +30,8 @@ export function ShelvesView({
   onSelectShelf,
   onCreateShelf,
   onRenameShelf,
-  onDeleteShelf
+  onDeleteShelf,
+  onScrollCompactChange
 }: {
   shelves: ShelfCollection[];
   activeShelfId: number;
@@ -43,7 +44,20 @@ export function ShelvesView({
   onCreateShelf: (name: string) => Promise<void>;
   onRenameShelf: (shelfId: number, newName: string) => Promise<void>;
   onDeleteShelf: (shelfId: number) => Promise<void>;
+  onScrollCompactChange?: (compact: boolean) => void;
 }) {
+  const lastScrollTopRef = useRef(0);
+  const handleContentScroll = (e: UIEvent<HTMLDivElement>) => {
+    const st = e.currentTarget.scrollTop;
+    const delta = st - lastScrollTopRef.current;
+    if (st < 24) {
+      onScrollCompactChange?.(false);
+      lastScrollTopRef.current = st;
+    } else if (Math.abs(delta) > 6) {
+      onScrollCompactChange?.(delta > 0);
+      lastScrollTopRef.current = st;
+    }
+  };
   const [isCreating, setIsCreating] = useState(false);
   const [newShelfName, setNewShelfName] = useState('');
   const [renamingId, setRenamingId] = useState<number | null>(null);
@@ -95,6 +109,7 @@ export function ShelvesView({
   return (
     <div
       className="seamless-glass-scroll"
+      onScroll={handleContentScroll}
       style={{
         position: 'absolute',
         inset: 0,
@@ -118,17 +133,16 @@ export function ShelvesView({
     >
       {isFestive && <FestiveTabBackdrop isLight={isLight} />}
 
-      {/* Top Scroll Veil */}
+      {/* Scroll Edge Effect: soft progressive blur under the floating glass nav */}
       <div
+        className="lg-scroll-edge"
         style={{
           position: 'fixed',
           top: 0,
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight
-            ? 'linear-gradient(180deg, rgba(240, 233, 222, 0.95) 55%, rgba(240, 233, 222, 0) 100%)'
-            : 'linear-gradient(180deg, rgba(18, 15, 13, 0.95) 55%, rgba(18, 15, 13, 0) 100%)',
+          background: isLight ? 'rgba(240, 233, 222, 0.55)' : 'rgba(18, 15, 13, 0.55)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -224,8 +238,6 @@ export function ShelvesView({
             className="hig-popover-enter"
             style={{
               background: hig.cardBg,
-              backdropFilter: 'blur(24px) saturate(180%)',
-              WebkitBackdropFilter: 'blur(24px) saturate(180%)',
               border: hig.cardBorder,
               borderRadius: 20,
               padding: isMobile ? 16 : 20,
@@ -356,8 +368,6 @@ export function ShelvesView({
                 }}
                 style={{
                   background: hig.cardBg,
-                  backdropFilter: 'blur(20px)',
-                  WebkitBackdropFilter: 'blur(20px)',
                   border: isCurrent
                     ? isFestive
                       ? '1.5px solid rgba(223, 180, 106, 0.65)'
