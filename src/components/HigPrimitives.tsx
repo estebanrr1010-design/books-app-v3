@@ -161,7 +161,7 @@ export function AppLogoBadge({
   const radius = Math.round(size * 0.235);
   return (
     <img
-      src="./app-logo.png?v=3.0.1"
+      src="./app-logo.png?v=3.0.2"
       alt=""
       width={size}
       height={size}
@@ -557,9 +557,10 @@ export function IconSpeaker({ size = 14, high = true }: { size?: number; high?: 
 }
 
 /**
- * Transparent app logo (no white tile) built from the icon geometry.
+ * Transparent app logo (no white tile) built from pure GPU-composited HTML layers
+ * matching the exact 350x300 icon geometry (zero SVG child repaint overhead).
  * `animated` plays the splash sequence: books rise, the middle one tips into
- * its leaning icon pose and the neighbours react. Static = start (upright) pose.
+ * its leaning icon pose and the neighbours react. Static = resting or upright pose.
  */
 export function SplashBooksLogo({
   width = 140,
@@ -570,59 +571,86 @@ export function SplashBooksLogo({
   animated?: boolean;
   upright?: boolean;
 }) {
-  const height = Math.round((width * 300) / 350);
+  const height = Math.round((width * 300) / 350 * 100) / 100;
   return (
-    <svg
-      width={width}
-      height={height}
-      viewBox="0 0 350 300"
+    <div
       role="img"
       aria-label="Shelf"
-      className={animated ? 'splash-books' : undefined}
-      style={{ overflow: 'visible', display: 'block' }}
+      className={animated ? 'splash-books' : 'splash-books-static'}
+      style={{
+        position: 'relative',
+        width,
+        height,
+        flexShrink: 0,
+        transform: 'translateZ(0)'
+      }}
     >
-      <g className="splash-rise splash-rise-1">
-        <rect
+      <div
+        className="splash-rise splash-rise-1"
+        style={{
+          position: 'absolute',
+          left: '2.8571%',
+          top: '3.3333%',
+          width: '42.2857%',
+          height: '66.6667%'
+        }}
+      >
+        <div
           className="splash-book splash-book-left"
-          x="10"
-          y="10"
-          width="148"
-          height="200"
-          rx="30"
-          fill="#d5c2aa"
+          style={{
+            width: '100%',
+            height: '100%',
+            backgroundColor: '#d5c2aa',
+            borderRadius: '20.2703% / 15%'
+          }}
         />
-      </g>
-      <g className="splash-rise splash-rise-2">
-        <rect
+      </div>
+      <div
+        className="splash-rise splash-rise-2"
+        style={{
+          position: 'absolute',
+          left: '28.5714%',
+          top: '18%',
+          width: '42.8571%',
+          height: '66.6667%'
+        }}
+      >
+        <div
           className="splash-book splash-book-mid"
-          x="100"
-          y="54"
-          width="150"
-          height="200"
-          rx="30"
-          fill="#6e5f4f"
-          style={
-            animated
+          style={{
+            width: '100%',
+            height: '100%',
+            backgroundColor: '#6e5f4f',
+            borderRadius: '20% / 15%',
+            ...(animated
               ? undefined
               : {
-                  transformBox: 'fill-box',
                   transformOrigin: '50% 50%',
-                  transform: upright ? 'none' : 'rotate(-30deg)'
-                }
-          }
+                  transform: upright ? 'none' : 'translate3d(0, 0, 0) rotate(-30deg)'
+                })
+          }}
         />
-      </g>
-      <g className="splash-rise splash-rise-3">
-        <rect
+      </div>
+      <div
+        className="splash-rise splash-rise-3"
+        style={{
+          position: 'absolute',
+          left: '54.8571%',
+          top: '32%',
+          width: '42.2857%',
+          height: '66.6667%'
+        }}
+      >
+        <div
           className="splash-book splash-book-right"
-          x="192"
-          y="96"
-          width="148"
-          height="200"
-          rx="30"
-          fill="#d5c2aa"
+          style={{
+            width: '100%',
+            height: '100%',
+            backgroundColor: '#d5c2aa',
+            borderRadius: '20.2703% / 15%'
+          }}
         />
-      </g>
-    </svg>
+      </div>
+    </div>
   );
 }

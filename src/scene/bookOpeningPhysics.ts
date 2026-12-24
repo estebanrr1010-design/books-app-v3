@@ -324,9 +324,16 @@ export function getSharedTablePageTextureSet(): SharedTablePageTextureSet {
 export function schedulePrewarmTablePageTextures(): void {
   if (prewarmScheduled || cachedPageTextureSet || typeof window === 'undefined') return;
   prewarmScheduled = true;
-  window.setTimeout(() => {
-    getSharedTablePageTextureSet();
-  }, 550);
+  const run = () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ric = (window as any).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(() => getSharedTablePageTextureSet(), { timeout: 2500 });
+    } else {
+      getSharedTablePageTextureSet();
+    }
+  };
+  window.setTimeout(run, 2200);
 }
 
 // ============================================================================

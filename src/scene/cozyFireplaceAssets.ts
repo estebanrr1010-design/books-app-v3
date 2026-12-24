@@ -108,7 +108,7 @@ export function schedulePrewarmCozyParlorAssets(): void {
       getSharedCozyParlorPbrAssets();
     }
   };
-  window.setTimeout(run, 1350);
+  window.setTimeout(run, 3600);
 }
 
 export function getSharedCozyParlorPbrAssets(): CozyParlorPbrAssets {

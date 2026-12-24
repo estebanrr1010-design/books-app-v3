@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -137,7 +137,34 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.1';
+const APP_BUILD_VERSION = 'v3.0.2';
+
+function getRemainingSplashMotionMs(): number {
+  if (typeof window === 'undefined') return 0;
+  const prefersReduced =
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  const targetMs = prefersReduced ? 160 : 1700;
+  const startMs =
+    (window as Window & { __SHELF_SPLASH_START__?: number }).__SHELF_SPLASH_START__ ?? 0;
+  const elapsed = Math.max(0, performance.now() - startMs);
+  return Math.max(0, Math.round(targetMs - elapsed));
+}
+
+function SceneFirstFramesNotifier({ onPainted }: { onPainted: () => void }) {
+  const firedRef = useRef(false);
+  const framesRef = useRef(0);
+  useFrame(() => {
+    if (firedRef.current) return;
+    framesRef.current += 1;
+    if (framesRef.current >= 2) {
+      firedRef.current = true;
+      requestAnimationFrame(() => {
+        onPainted();
+      });
+    }
+  });
+  return null;
+}
 
 function detectIsIOSDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -339,13 +366,6 @@ function MainShelfApp() {
     }
   }, [rawShelves]);
 
-  useEffect(() => {
-    if (allBooks.length > 0) {
-      prewarmBookCovers(allBooks);
-      backfillMissingBookDimensions(allBooks);
-    }
-  }, [allBooks]);
-
   const [storedShelfId, setStoredShelfId] = useState<number>(() => {
     const saved = typeof window !== 'undefined' ? Number(localStorage.getItem('books_v3_active_shelf_id')) : 0;
     return saved > 0 ? saved : 1;
@@ -415,19 +435,41 @@ function MainShelfApp() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('shelf');
   // Liquid Glass: navigation layer minimizes while content scrolls (tab bar shrink)
-  const [isNavCompact, setIsNavCompact] = useState(false);
-  useEffect(() => {
-    setIsNavCompact(false);
-  }, [activeTab]);
+  const [navCompactState, setNavCompactState] = useState<{ tab: AppTab; compact: boolean }>({
+    tab: 'shelf',
+    compact: false
+  });
+  const isNavCompact = navCompactState.tab === activeTab && navCompactState.compact;
+  const setIsNavCompact = useCallback(
+    (compact: boolean) => {
+      setNavCompactState((prev) =>
+        prev.tab === activeTab && prev.compact === compact ? prev : { tab: activeTab, compact }
+      );
+    },
+    [activeTab]
+  );
   const [roomInitialFocus, setRoomInitialFocus] = useState<ReadingRoomFocusTarget | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [lampMood, setLampMood] = useState<LampMood>('warm');
+  const [hasHtmlInitialLoader] = useState<boolean>(
+    () => typeof document !== 'undefined' && Boolean(document.getElementById('initial-loader'))
+  );
+  const [isSplashMotionDone, setIsSplashMotionDone] = useState<boolean>(
+    () => getRemainingSplashMotionMs() <= 0
+  );
+  const [dbWaitTimedOut, setDbWaitTimedOut] = useState(false);
+  const [isFirstSceneFramePainted, setIsFirstSceneFramePainted] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+
   const [graphicsPref, setGraphicsPref] = useState<GraphicsPreference>(() => loadGraphicsPreference());
   const [autoQualityTier, setAutoQualityTier] = useState<QualityTier>(() => {
-    const detected = detectHardwareQualityTier();
-    const initialPref = loadGraphicsPreference();
-    setGlobalActiveQualityTier(initialPref === 'auto' ? detected : initialPref);
-    return detected;
+    if (getRemainingSplashMotionMs() <= 0) {
+      const detected = detectHardwareQualityTier();
+      const initialPref = loadGraphicsPreference();
+      setGlobalActiveQualityTier(initialPref === 'auto' ? detected : initialPref);
+      return detected;
+    }
+    return 'high';
   });
   const effectiveQualityTier: QualityTier =
     graphicsPref === 'auto' ? autoQualityTier : graphicsPref;
@@ -454,28 +496,75 @@ function MainShelfApp() {
   const themeProgressRef = useRef<number>(0);
   const [isDocHidden, setIsDocHidden] = useState(false);
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadingFadeOut, setLoadingFadeOut] = useState(false);
-
+  // 1. Let the GPU-composited splash tilt finish & settle before probing WebGL or mounting <Canvas>
   useEffect(() => {
-    const loaderEl = document.getElementById('initial-loader');
-    if (loaderEl) loaderEl.style.display = 'none';
-
-    // Ask browser to protect local IndexedDB shelf from automatic mobile cache eviction
-    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-      navigator.storage.persist().catch(() => {});
+    if (isSplashMotionDone) return;
+    const finishMotion = () => {
+      const detected = detectHardwareQualityTier();
+      setAutoQualityTier(detected);
+      setIsSplashMotionDone(true);
+    };
+    const remainMs = getRemainingSplashMotionMs();
+    if (remainMs <= 0) {
+      finishMotion();
+      return;
     }
+    const timer = window.setTimeout(finishMotion, remainMs);
+    return () => window.clearTimeout(timer);
+  }, [isSplashMotionDone]);
 
-    // Let the animated splash logo finish its tilt (shorter when Reduce Motion is on)
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-    const timer = setTimeout(() => {
-      setLoadingFadeOut(true);
-      setTimeout(() => setIsLoading(false), 500);
-    }, prefersReducedMotion ? 700 : 2050);
-    return () => clearTimeout(timer);
+  // 2. Cap IndexedDB wait to 220ms after splash motion settles so books mount with frame 1
+  useEffect(() => {
+    if (!isSplashMotionDone || rawBooks !== undefined || dbWaitTimedOut) return;
+    const timer = window.setTimeout(() => setDbWaitTimedOut(true), 220);
+    return () => window.clearTimeout(timer);
+  }, [isSplashMotionDone, rawBooks, dbWaitTimedOut]);
+
+  const isSceneMounted = isSplashMotionDone && (rawBooks !== undefined || dbWaitTimedOut);
+
+  const handleSceneFirstFramesPainted = useCallback(() => {
+    setIsFirstSceneFramePainted(true);
   }, []);
+
+  // 3. Safety fallback so splash always dismisses even if tab is hidden or WebGL is unavailable
+  useEffect(() => {
+    if (!isSceneMounted || isFirstSceneFramePainted) return;
+    const timer = window.setTimeout(() => {
+      setIsFirstSceneFramePainted(true);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [isSceneMounted, isFirstSceneFramePainted]);
+
+  const loadingFadeOut = isSceneMounted && isFirstSceneFramePainted;
+
+  // 4. Fade out #initial-loader smoothly on the GPU compositor once 3D shaders & first 2 frames have painted
+  useEffect(() => {
+    if (!loadingFadeOut) return;
+    const loaderEl = document.getElementById('initial-loader');
+    if (loaderEl) {
+      loaderEl.classList.add('is-fading-out');
+    }
+    const timer = window.setTimeout(() => {
+      if (loaderEl) {
+        loaderEl.style.display = 'none';
+      }
+      setIsLoading(false);
+      if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [loadingFadeOut]);
+
+  // 5. Defer background cover caching & ISBN dimension backfilling until after splash dismissal
+  useEffect(() => {
+    if (isLoading || allBooks.length === 0) return;
+    const timer = window.setTimeout(() => {
+      prewarmBookCovers(allBooks);
+      backfillMissingBookDimensions(allBooks);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [allBooks, isLoading]);
 
   useEffect(() => {
     const onVis = () => setIsDocHidden(document.hidden);
@@ -1063,7 +1152,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v2');
+          const shellCache = await window.caches.open('books-app-v3-shell-v3');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -1110,7 +1199,9 @@ function MainShelfApp() {
         window.history.replaceState(null, '', baseDir);
       }
       if (import.meta.env.PROD) {
-        fetch(baseDir, { cache: 'reload' }).catch(() => {});
+        window.setTimeout(() => {
+          fetch(baseDir, { cache: 'reload' }).catch(() => {});
+        }, 2600);
       }
     }
 
@@ -2436,8 +2527,8 @@ function MainShelfApp() {
         }
       `}</style>
 
-      {/* Initial Splash Screen */}
-      {isLoading && (
+      {/* Fallback Splash Screen (only rendered if #initial-loader is absent from index.html) */}
+      {!hasHtmlInitialLoader && isLoading && (
         <div
           style={{
             position: 'absolute',
@@ -6568,7 +6659,7 @@ function MainShelfApp() {
         </>
       )}
 
-      {/* 3D SCENE */}
+      {/* 3D SCENE (mounted right after splash motion settles so 0 shader/canvas spikes occur during tilt) */}
       <div
         style={{
           position: 'absolute',
@@ -6582,6 +6673,7 @@ function MainShelfApp() {
           pointerEvents: activeTab === 'shelf' ? 'auto' : 'none'
         }}
       >
+        {isSceneMounted && (
         <Canvas
           frameloop={activeTab === 'shelf' && !isDocHidden ? 'always' : 'never'}
           dpr={qualityProfile.initialDpr}
@@ -6614,6 +6706,8 @@ function MainShelfApp() {
             if (isSettingsOpen) setIsSettingsOpen(false);
           }}
         >
+          <SceneFirstFramesNotifier onPainted={handleSceneFirstFramesPainted} />
+
           <AdaptivePerformanceGovernor
             preference={graphicsPref}
             profile={qualityProfile}
@@ -6817,6 +6911,7 @@ function MainShelfApp() {
             />
           )}
         </Canvas>
+        )}
       </div>
 
       {/* ADD OR EDIT BOOK MODAL */}

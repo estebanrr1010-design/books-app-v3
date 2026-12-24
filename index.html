@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.1" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.1" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.1" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.1" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.0.1" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.2" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.2" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.2" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -18,13 +18,21 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#0e0b09" id="theme-color-meta" />
 
-    <!-- Fallback Geometric Sans for Non-Apple Platforms; Apple Devices Resolve SF Pro First -->
+    <!-- Fallback Geometric Sans for Non-Apple Platforms (non-blocking so splash paints on frame 1 with zero FOUT swap) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
 
     <title>Shelf v3</title>
 
@@ -190,57 +198,213 @@
         min-height: var(--app-height, 100dvh);
       }
       #initial-loader {
-        position: absolute;
+        position: fixed;
         top: 0;
         left: 0;
         right: 0;
         bottom: 0;
         width: 100%;
-        height: 100%;
-        background: #0e0b09;
+        height: var(--app-height, 100%);
+        background-color: #0e0b09;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         gap: 26px;
         z-index: 999999;
+        contain: layout style paint;
+        opacity: 1;
+        will-change: opacity;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+        transition: opacity 0.42s cubic-bezier(0.32, 0.72, 0, 1);
       }
-      #initial-loader-icon {
-        display: block;
-        overflow: visible;
+      #initial-loader.is-fading-out {
+        opacity: 0;
+        pointer-events: none;
+      }
+      /* Pure GPU-composited HTML layer splash logo (exact 350x300 icon geometry, zero SVG repaint) */
+      .init-splash-stage {
+        position: relative;
+        width: 156px;
+        height: 133.714px;
+        flex-shrink: 0;
+        transform: translateZ(0);
+      }
+      @media (max-width: 680px) {
+        .init-splash-stage {
+          width: 132px;
+          height: 113.143px;
+        }
+      }
+      .init-splash-slot {
+        position: absolute;
+        height: 66.6667%;
+        transform-origin: 50% 100%;
+        will-change: transform, opacity;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+        animation: initSplashRise 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .init-splash-slot-1 {
+        left: 2.8571%;
+        top: 3.3333%;
+        width: 42.2857%;
+      }
+      .init-splash-slot-2 {
+        left: 28.5714%;
+        top: 18%;
+        width: 42.8571%;
+        animation-delay: 0.065s;
+      }
+      .init-splash-slot-3 {
+        left: 54.8571%;
+        top: 32%;
+        width: 42.2857%;
+        animation-delay: 0.13s;
+      }
+      .init-splash-book {
+        width: 100%;
+        height: 100%;
+        will-change: transform;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+        outline: 1px solid transparent;
+      }
+      .init-splash-book-left {
+        background-color: #d5c2aa;
+        border-radius: 20.2703% / 15%;
+        transform-origin: 20% 100%;
+        animation: initSplashNudge 0.72s 0.98s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+      }
+      .init-splash-book-mid {
+        background-color: #6e5f4f;
+        border-radius: 20% / 15%;
+        transform-origin: 50% 50%;
+        animation: initSplashTilt 0.9s 0.54s cubic-bezier(0.46, 0, 0.24, 1) both;
+      }
+      .init-splash-book-right {
+        background-color: #d5c2aa;
+        border-radius: 20.2703% / 15%;
+        transform-origin: 80% 100%;
+        animation: initSplashSettle 0.66s 1.02s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+      }
+      .init-splash-label {
+        color: #f7f3ec;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.22em;
+        padding-left: 0.22em;
+        text-transform: uppercase;
+        will-change: transform, opacity;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+        animation: initSplashLabel 0.56s 0.94s cubic-bezier(0.32, 0.72, 0, 1) both;
+      }
+      @keyframes initSplashRise {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 11%, 0) scale3d(0.9, 0.9, 1);
+        }
+        100% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+        }
+      }
+      @keyframes initSplashTilt {
+        0% {
+          transform: translate3d(0, 0, 0) rotate(0deg);
+        }
+        18% {
+          transform: translate3d(0, 0, 0) rotate(2.8deg);
+        }
+        56% {
+          transform: translate3d(0, 0, 0) rotate(-34.2deg);
+        }
+        74% {
+          transform: translate3d(0, 0, 0) rotate(-28.4deg);
+        }
+        88% {
+          transform: translate3d(0, 0, 0) rotate(-30.7deg);
+        }
+        100% {
+          transform: translate3d(0, 0, 0) rotate(-30deg);
+        }
+      }
+      @keyframes initSplashNudge {
+        0% {
+          transform: translate3d(0, 0, 0) rotate(0deg);
+        }
+        28% {
+          transform: translate3d(-4.05%, 0, 0) rotate(-3.8deg);
+        }
+        64% {
+          transform: translate3d(0.68%, 0, 0) rotate(0.85deg);
+        }
+        100% {
+          transform: translate3d(0, 0, 0) rotate(0deg);
+        }
+      }
+      @keyframes initSplashSettle {
+        0% {
+          transform: translate3d(0, 0, 0) rotate(0deg);
+        }
+        32% {
+          transform: translate3d(2.03%, 0, 0) rotate(1.5deg);
+        }
+        68% {
+          transform: translate3d(0, 0, 0) rotate(-0.45deg);
+        }
+        100% {
+          transform: translate3d(0, 0, 0) rotate(0deg);
+        }
+      }
+      @keyframes initSplashLabel {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 6px, 0) scale3d(1.08, 1, 1);
+        }
+        100% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .init-splash-slot,
+        .init-splash-book-left,
+        .init-splash-book-right,
+        .init-splash-label {
+          animation: none !important;
+          opacity: 1 !important;
+          transform: none !important;
+        }
+        .init-splash-book-mid {
+          animation: none !important;
+          transform: translate3d(0, 0, 0) rotate(-30deg) !important;
+        }
       }
     </style>
   </head>
   <body>
-    <div id="root">
-      <div id="initial-loader">
-        <!-- Transparent logo in its upright start pose; the React splash animates the tilt -->
-        <svg
-          id="initial-loader-icon"
-          width="140"
-          height="120"
-          viewBox="0 0 350 300"
-          role="img"
-          aria-label="Shelf"
-        >
-          <rect x="10" y="10" width="148" height="200" rx="30" fill="#d5c2aa" />
-          <rect x="100" y="54" width="150" height="200" rx="30" fill="#6e5f4f" />
-          <rect x="192" y="96" width="148" height="200" rx="30" fill="#d5c2aa" />
-        </svg>
-        <div
-          style="
-            color: #f5f0e8;
-            font-size: 13px;
-            font-weight: 600;
-            letter-spacing: 0.22em;
-            text-transform: uppercase;
-            opacity: 0;
-          "
-        >
-          Shelf
+    <div id="root"></div>
+    <div id="initial-loader" aria-label="Loading Shelf">
+      <div class="init-splash-stage" role="img" aria-label="Shelf">
+        <div class="init-splash-slot init-splash-slot-1">
+          <div class="init-splash-book init-splash-book-left"></div>
+        </div>
+        <div class="init-splash-slot init-splash-slot-2">
+          <div class="init-splash-book init-splash-book-mid"></div>
+        </div>
+        <div class="init-splash-slot init-splash-slot-3">
+          <div class="init-splash-book init-splash-book-right"></div>
         </div>
       </div>
+      <div class="init-splash-label">Shelf</div>
     </div>
+    <script>
+      window.__SHELF_SPLASH_START__ = typeof performance !== 'undefined' ? performance.now() : 0;
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
