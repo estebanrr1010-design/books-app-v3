@@ -149,7 +149,8 @@ export function HigCloseButton({
 }
 
 /**
- * Apple Squircle Brand App Icon Badge (renders the new 3-cards/books logo)
+ * Apple Squircle Brand App Icon Badge styled with the iOS 26 3D beveled Liquid Glass
+ * porcelain tile & extruded satin-matte books material.
  */
 export function AppLogoBadge({
   size = 24,
@@ -158,26 +159,79 @@ export function AppLogoBadge({
   size?: number;
   isLight?: boolean;
 }) {
-  const radius = Math.round(size * 0.235);
+  const radius = Math.round(size * 0.235 * 10) / 10;
+  const booksW = size * 0.56;
+  const booksH = (booksW * 300) / 350;
+  const rimPx = Math.max(0.75, size * 0.028);
   return (
-    <img
-      src="./app-logo.png?v=3.0.2"
-      alt=""
-      width={size}
-      height={size}
+    <span
+      aria-hidden="true"
       style={{
+        position: 'relative',
         width: size,
         height: size,
         borderRadius: radius,
-        objectFit: 'cover',
-        display: 'block',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
         flexShrink: 0,
-        background: '#f7f7f4',
+        background: 'linear-gradient(180deg, #fbfbf9 0%, #f0efe9 100%)',
         boxShadow: isLight
-          ? '0 1px 3px rgba(40, 30, 20, 0.14), 0 0 0 1px rgba(96, 80, 62, 0.16)'
-          : '0 2px 5px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 248, 240, 0.18)'
+          ? 'inset 0 1.2px 0.8px #ffffff, inset 0 -1px 1px rgba(255, 255, 255, 0.88), 0 1.5px 4px rgba(40, 30, 20, 0.16), 0 0 0 0.75px rgba(96, 80, 62, 0.16)'
+          : 'inset 0 1.2px 0.8px #ffffff, inset 0 -1px 1px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.44), 0 0 0 0.75px rgba(255, 248, 240, 0.22)'
       }}
-    />
+    >
+      <span
+        style={{
+          position: 'relative',
+          width: booksW,
+          height: booksH,
+          display: 'block'
+        }}
+      >
+        <span
+          style={{
+            position: 'absolute',
+            left: '2.8571%',
+            top: '3.3333%',
+            width: '42.2857%',
+            height: '66.6667%',
+            zIndex: 1,
+            borderRadius: '20.2703% / 15%',
+            background: 'linear-gradient(168deg, #dfd0ba 0%, #d1c0a9 52%, #c5b39b 100%)',
+            boxShadow: `inset 0 ${rimPx}px ${rimPx * 0.6}px rgba(255, 252, 238, 0.95), inset 0 -${rimPx}px ${rimPx * 0.6}px rgba(255, 250, 234, 0.9), inset ${rimPx}px 0 ${rimPx * 0.7}px rgba(112, 96, 78, 0.52), inset -${rimPx}px 0 ${rimPx * 0.7}px rgba(104, 88, 70, 0.55), 0 ${rimPx * 1.8}px ${rimPx * 3.2}px rgba(80, 66, 50, 0.22)`
+          }}
+        />
+        <span
+          style={{
+            position: 'absolute',
+            left: '28.5714%',
+            top: '18%',
+            width: '42.8571%',
+            height: '66.6667%',
+            zIndex: 2,
+            borderRadius: '20% / 15%',
+            transformOrigin: '50% 50%',
+            transform: 'rotate(-30deg)',
+            background: 'linear-gradient(168deg, #746555 0%, #695b4d 50%, #5e5144 100%)',
+            boxShadow: `inset 0 ${rimPx * 0.7}px ${rimPx * 0.5}px rgba(238, 226, 210, 0.55), inset 0 -${rimPx * 0.7}px ${rimPx * 0.5}px rgba(218, 204, 186, 0.38), inset ${rimPx * 0.8}px 0 ${rimPx * 0.6}px rgba(40, 32, 25, 0.58), inset -${rimPx * 0.8}px 0 ${rimPx * 0.6}px rgba(38, 30, 24, 0.58), -${rimPx * 1.2}px ${rimPx * 1.6}px ${rimPx * 2.8}px rgba(52, 42, 32, 0.26)`
+          }}
+        />
+        <span
+          style={{
+            position: 'absolute',
+            left: '54.8571%',
+            top: '32%',
+            width: '42.2857%',
+            height: '66.6667%',
+            zIndex: 3,
+            borderRadius: '20.2703% / 15%',
+            background: 'linear-gradient(168deg, #dfd0ba 0%, #d1c0a9 52%, #c5b39b 100%)',
+            boxShadow: `inset 0 ${rimPx}px ${rimPx * 0.6}px rgba(255, 252, 238, 0.95), inset 0 -${rimPx}px ${rimPx * 0.6}px rgba(255, 250, 234, 0.92), inset ${rimPx}px 0 ${rimPx * 0.7}px rgba(112, 96, 78, 0.52), inset -${rimPx}px 0 ${rimPx * 0.7}px rgba(104, 88, 70, 0.58), -${rimPx * 1.2}px ${rimPx * 1.6}px ${rimPx * 3.0}px rgba(60, 48, 36, 0.24)`
+          }}
+        />
+      </span>
+    </span>
   );
 }
 
@@ -592,7 +646,8 @@ export function SplashBooksLogo({
           left: '2.8571%',
           top: '3.3333%',
           width: '42.2857%',
-          height: '66.6667%'
+          height: '66.6667%',
+          zIndex: 1
         }}
       >
         <div
@@ -600,7 +655,6 @@ export function SplashBooksLogo({
           style={{
             width: '100%',
             height: '100%',
-            backgroundColor: '#d5c2aa',
             borderRadius: '20.2703% / 15%'
           }}
         />
@@ -612,7 +666,8 @@ export function SplashBooksLogo({
           left: '28.5714%',
           top: '18%',
           width: '42.8571%',
-          height: '66.6667%'
+          height: '66.6667%',
+          zIndex: 2
         }}
       >
         <div
@@ -620,7 +675,6 @@ export function SplashBooksLogo({
           style={{
             width: '100%',
             height: '100%',
-            backgroundColor: '#6e5f4f',
             borderRadius: '20% / 15%',
             ...(animated
               ? undefined
@@ -638,7 +692,8 @@ export function SplashBooksLogo({
           left: '54.8571%',
           top: '32%',
           width: '42.2857%',
-          height: '66.6667%'
+          height: '66.6667%',
+          zIndex: 3
         }}
       >
         <div
@@ -646,7 +701,6 @@ export function SplashBooksLogo({
           style={{
             width: '100%',
             height: '100%',
-            backgroundColor: '#d5c2aa',
             borderRadius: '20.2703% / 15%'
           }}
         />

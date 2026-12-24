@@ -412,68 +412,158 @@ select.hig-select-light {
 }
 
 /* ============================================================================
-   SPLASH: GPU-composited animated logo — three upright books, the middle one
-   tips over and comes to rest leaning (the app icon pose); neighbours react.
-   Animates ONLY transform (translate3d / scale3d / rotate) & opacity on HTML
-   layers so the entire sequence runs off the main thread on the GPU compositor.
+   SPLASH: GPU-composited 3D beveled Liquid Glass logo — three upright books pop
+   in, the middle book winds up right, slams onto the left book with elastic
+   rebound & neighbour chain-reaction, and settles into the exact -30deg icon pose.
    ============================================================================ */
 .splash-books .splash-rise {
   transform-origin: 50% 100%;
   will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  animation: splashRise 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: splashRise 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.splash-books .splash-rise-2 { animation-delay: 0.065s; }
-.splash-books .splash-rise-3 { animation-delay: 0.13s; }
+.splash-books .splash-rise-2 { animation-delay: 0.08s; }
+.splash-books .splash-rise-3 { animation-delay: 0.16s; }
 
-.splash-books .splash-book {
+.splash-book {
+  position: relative;
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   outline: 1px solid transparent;
 }
+.splash-book::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.3px;
+  pointer-events: none;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.splash-book-left,
+.splash-book-right {
+  background:
+    radial-gradient(125% 95% at 30% 14%, rgba(255, 250, 238, 0.22) 0%, rgba(255, 250, 238, 0) 56%),
+    linear-gradient(172deg, #d8c7b1 0%, #cebda7 50%, #c4b39c 100%);
+}
+.splash-book-left::after,
+.splash-book-right::after {
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(255, 252, 238, 0.96) 0deg,
+    rgba(255, 248, 230, 0.78) 32deg,
+    rgba(118, 102, 84, 0.76) 72deg,
+    rgba(104, 89, 72, 0.84) 90deg,
+    rgba(118, 102, 84, 0.76) 108deg,
+    rgba(255, 249, 232, 0.8) 148deg,
+    rgba(255, 252, 238, 0.94) 180deg,
+    rgba(255, 249, 232, 0.8) 212deg,
+    rgba(118, 102, 84, 0.76) 252deg,
+    rgba(104, 89, 72, 0.84) 270deg,
+    rgba(118, 102, 84, 0.76) 288deg,
+    rgba(255, 248, 230, 0.78) 328deg,
+    rgba(255, 252, 238, 0.96) 360deg
+  );
+}
+.splash-book-left {
+  box-shadow:
+    inset 0 1px 0.8px rgba(255, 252, 240, 0.55),
+    inset 0 -1px 0.8px rgba(255, 250, 235, 0.48),
+    0 12px 24px -6px rgba(0, 0, 0, 0.65),
+    0 4px 10px -2px rgba(0, 0, 0, 0.45);
+}
+.splash-book-mid {
+  background:
+    radial-gradient(125% 95% at 36% 16%, rgba(255, 244, 228, 0.12) 0%, rgba(255, 244, 228, 0) 54%),
+    linear-gradient(168deg, #736454 0%, #695b4d 50%, #5f5245 100%);
+  box-shadow:
+    inset 0 1px 1.2px rgba(255, 246, 232, 0.18),
+    -6px 8px 16px -3px rgba(10, 7, 4, 0.56),
+    0 14px 26px -6px rgba(0, 0, 0, 0.68);
+}
+.splash-book-mid::after {
+  background: conic-gradient(
+    from 30deg at 50% 50%,
+    rgba(236, 224, 208, 0.68) 0deg,
+    rgba(196, 182, 165, 0.42) 34deg,
+    rgba(52, 44, 36, 0.82) 74deg,
+    rgba(42, 35, 28, 0.88) 106deg,
+    rgba(192, 178, 160, 0.38) 148deg,
+    rgba(224, 210, 192, 0.56) 180deg,
+    rgba(186, 172, 155, 0.36) 212deg,
+    rgba(42, 35, 28, 0.88) 254deg,
+    rgba(52, 44, 36, 0.82) 286deg,
+    rgba(198, 184, 168, 0.44) 326deg,
+    rgba(236, 224, 208, 0.68) 360deg
+  );
+}
+.splash-book-right {
+  box-shadow:
+    inset 0 1px 0.8px rgba(255, 252, 240, 0.58),
+    inset 0 -1px 0.8px rgba(255, 250, 235, 0.52),
+    -6px 7px 15px -3px rgba(12, 8, 5, 0.54),
+    0 14px 28px -6px rgba(0, 0, 0, 0.7);
+}
 
 @keyframes splashRise {
-  0% { opacity: 0; transform: translate3d(0, 11%, 0) scale3d(0.9, 0.9, 1); }
+  0% { opacity: 0; transform: translate3d(0, 26%, 0) scale3d(0.78, 0.78, 1); }
+  62% { opacity: 1; transform: translate3d(0, -5.5%, 0) scale3d(1.035, 1.035, 1); }
+  82% { opacity: 1; transform: translate3d(0, 1.4%, 0) scale3d(0.992, 0.992, 1); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
 
-/* Middle book: final resting tilt = icon pose (-30deg about its centre) */
+/* Middle book: teeters right, slams left onto the left book, rebounds, settles at -30deg */
 .splash-books .splash-book-mid {
   transform-origin: 50% 50%;
-  animation: splashTilt 0.9s 0.54s cubic-bezier(0.46, 0, 0.24, 1) both;
+  animation: splashTilt 1.26s 0.56s cubic-bezier(0.42, 0, 0.2, 1) both;
 }
 @keyframes splashTilt {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  18% { transform: translate3d(0, 0, 0) rotate(2.8deg); }
-  56% { transform: translate3d(0, 0, 0) rotate(-34.2deg); }
-  74% { transform: translate3d(0, 0, 0) rotate(-28.4deg); }
-  88% { transform: translate3d(0, 0, 0) rotate(-30.7deg); }
+  20% { transform: translate3d(3.2%, -2.4%, 0) rotate(9.5deg); }
+  27% { transform: translate3d(3.6%, -2.6%, 0) rotate(10.2deg); }
+  52% { transform: translate3d(-3.8%, 1.6%, 0) rotate(-42.5deg); }
+  70% { transform: translate3d(1.2%, -0.8%, 0) rotate(-23.5deg); }
+  84% { transform: translate3d(-0.6%, 0.3%, 0) rotate(-32.4deg); }
+  93% { transform: translate3d(0.15%, 0, 0) rotate(-29.3deg); }
   100% { transform: translate3d(0, 0, 0) rotate(-30deg); }
 }
 
-/* Left book: takes the hit — nudged left, rocks, settles */
+/* Left book: catches the falling book's impact, rocks back, absorbs settle kiss */
 .splash-books .splash-book-left {
-  transform-origin: 20% 100%;
-  animation: splashNudge 0.72s 0.98s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+  transform-origin: 15% 100%;
+  animation: splashNudge 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 @keyframes splashNudge {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  28% { transform: translate3d(-4.05%, 0, 0) rotate(-3.8deg); }
-  64% { transform: translate3d(0.68%, 0, 0) rotate(0.85deg); }
+  18% { transform: translate3d(-12%, 1.5%, 0) rotate(-11deg); }
+  48% { transform: translate3d(2.6%, -0.3%, 0) rotate(2.8deg); }
+  74% { transform: translate3d(-2.2%, 0.2%, 0) rotate(-1.9deg); }
+  90% { transform: translate3d(0.5%, 0, 0) rotate(0.45deg); }
   100% { transform: translate3d(0, 0, 0) rotate(0deg); }
 }
 
-/* Right book: gets a small bump from the falling book's base */
+/* Right book: brushed during wind-up, then kicked outward by the falling book's heel */
 .splash-books .splash-book-right {
-  transform-origin: 80% 100%;
-  animation: splashSettle 0.66s 1.02s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+  transform-origin: 85% 100%;
+  animation: splashSettle 1.16s 0.68s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 @keyframes splashSettle {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  32% { transform: translate3d(2.03%, 0, 0) rotate(1.5deg); }
-  68% { transform: translate3d(0, 0, 0) rotate(-0.45deg); }
+  18% { transform: translate3d(4.2%, 0, 0) rotate(3.6deg); }
+  34% { transform: translate3d(0.4%, 0, 0) rotate(0.3deg); }
+  49% { transform: translate3d(9.5%, 1%, 0) rotate(7.8deg); }
+  72% { transform: translate3d(-1.8%, 0, 0) rotate(-1.9deg); }
+  88% { transform: translate3d(0.5%, 0, 0) rotate(0.6deg); }
   100% { transform: translate3d(0, 0, 0) rotate(0deg); }
 }
 
@@ -481,10 +571,10 @@ select.hig-select-light {
   will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  animation: splashLabel 0.56s 0.94s cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: splashLabel 0.58s 1.12s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 @keyframes splashLabel {
-  0% { opacity: 0; transform: translate3d(0, 6px, 0) scale3d(1.08, 1, 1); }
+  0% { opacity: 0; transform: translate3d(0, 8px, 0) scale3d(1.1, 1, 1); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
 

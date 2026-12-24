@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.2" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.2" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.2" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.2" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.0.2" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.3" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.3" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.3" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.3" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -223,18 +223,18 @@
         opacity: 0;
         pointer-events: none;
       }
-      /* Pure GPU-composited HTML layer splash logo (exact 350x300 icon geometry, zero SVG repaint) */
+      /* Pure GPU-composited 3D beveled Liquid Glass splash logo (exact 350x300 icon geometry) */
       .init-splash-stage {
         position: relative;
-        width: 156px;
-        height: 133.714px;
+        width: 158px;
+        height: 135.429px;
         flex-shrink: 0;
         transform: translateZ(0);
       }
       @media (max-width: 680px) {
         .init-splash-stage {
-          width: 132px;
-          height: 113.143px;
+          width: 136px;
+          height: 116.571px;
         }
       }
       .init-splash-slot {
@@ -244,26 +244,30 @@
         will-change: transform, opacity;
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
-        animation: initSplashRise 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: initSplashRise 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .init-splash-slot-1 {
         left: 2.8571%;
         top: 3.3333%;
         width: 42.2857%;
+        z-index: 1;
       }
       .init-splash-slot-2 {
         left: 28.5714%;
         top: 18%;
         width: 42.8571%;
-        animation-delay: 0.065s;
+        z-index: 2;
+        animation-delay: 0.08s;
       }
       .init-splash-slot-3 {
         left: 54.8571%;
         top: 32%;
         width: 42.2857%;
-        animation-delay: 0.13s;
+        z-index: 3;
+        animation-delay: 0.16s;
       }
       .init-splash-book {
+        position: relative;
         width: 100%;
         height: 100%;
         will-change: transform;
@@ -271,23 +275,93 @@
         -webkit-backface-visibility: hidden;
         outline: 1px solid transparent;
       }
-      .init-splash-book-left {
-        background-color: #d5c2aa;
+      .init-splash-book::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 1.3px;
+        pointer-events: none;
+        -webkit-mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
+      .init-splash-book-left,
+      .init-splash-book-right {
+        background:
+          radial-gradient(125% 95% at 30% 14%, rgba(255, 250, 238, 0.22) 0%, rgba(255, 250, 238, 0) 56%),
+          linear-gradient(172deg, #d8c7b1 0%, #cebda7 50%, #c4b39c 100%);
         border-radius: 20.2703% / 15%;
-        transform-origin: 20% 100%;
-        animation: initSplashNudge 0.72s 0.98s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+      }
+      .init-splash-book-left::after,
+      .init-splash-book-right::after {
+        background: conic-gradient(
+          from 0deg at 50% 50%,
+          rgba(255, 252, 238, 0.96) 0deg,
+          rgba(255, 248, 230, 0.78) 32deg,
+          rgba(118, 102, 84, 0.76) 72deg,
+          rgba(104, 89, 72, 0.84) 90deg,
+          rgba(118, 102, 84, 0.76) 108deg,
+          rgba(255, 249, 232, 0.8) 148deg,
+          rgba(255, 252, 238, 0.94) 180deg,
+          rgba(255, 249, 232, 0.8) 212deg,
+          rgba(118, 102, 84, 0.76) 252deg,
+          rgba(104, 89, 72, 0.84) 270deg,
+          rgba(118, 102, 84, 0.76) 288deg,
+          rgba(255, 248, 230, 0.78) 328deg,
+          rgba(255, 252, 238, 0.96) 360deg
+        );
+      }
+      .init-splash-book-left {
+        transform-origin: 15% 100%;
+        box-shadow:
+          inset 0 1px 0.8px rgba(255, 252, 240, 0.55),
+          inset 0 -1px 0.8px rgba(255, 250, 235, 0.48),
+          0 12px 24px -6px rgba(0, 0, 0, 0.65),
+          0 4px 10px -2px rgba(0, 0, 0, 0.45);
+        animation: initSplashNudge 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
       }
       .init-splash-book-mid {
-        background-color: #6e5f4f;
+        background:
+          radial-gradient(125% 95% at 36% 16%, rgba(255, 244, 228, 0.12) 0%, rgba(255, 244, 228, 0) 54%),
+          linear-gradient(168deg, #736454 0%, #695b4d 50%, #5f5245 100%);
         border-radius: 20% / 15%;
         transform-origin: 50% 50%;
-        animation: initSplashTilt 0.9s 0.54s cubic-bezier(0.46, 0, 0.24, 1) both;
+        box-shadow:
+          inset 0 1px 1.2px rgba(255, 246, 232, 0.18),
+          -6px 8px 16px -3px rgba(10, 7, 4, 0.56),
+          0 14px 26px -6px rgba(0, 0, 0, 0.68);
+        animation: initSplashTilt 1.26s 0.56s cubic-bezier(0.42, 0, 0.2, 1) both;
+      }
+      .init-splash-book-mid::after {
+        background: conic-gradient(
+          from 30deg at 50% 50%,
+          rgba(236, 224, 208, 0.68) 0deg,
+          rgba(196, 182, 165, 0.42) 34deg,
+          rgba(52, 44, 36, 0.82) 74deg,
+          rgba(42, 35, 28, 0.88) 106deg,
+          rgba(192, 178, 160, 0.38) 148deg,
+          rgba(224, 210, 192, 0.56) 180deg,
+          rgba(186, 172, 155, 0.36) 212deg,
+          rgba(42, 35, 28, 0.88) 254deg,
+          rgba(52, 44, 36, 0.82) 286deg,
+          rgba(198, 184, 168, 0.44) 326deg,
+          rgba(236, 224, 208, 0.68) 360deg
+        );
       }
       .init-splash-book-right {
-        background-color: #d5c2aa;
-        border-radius: 20.2703% / 15%;
-        transform-origin: 80% 100%;
-        animation: initSplashSettle 0.66s 1.02s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+        transform-origin: 85% 100%;
+        box-shadow:
+          inset 0 1px 0.8px rgba(255, 252, 240, 0.58),
+          inset 0 -1px 0.8px rgba(255, 250, 235, 0.52),
+          -6px 7px 15px -3px rgba(12, 8, 5, 0.54),
+          0 14px 28px -6px rgba(0, 0, 0, 0.7);
+        animation: initSplashSettle 1.16s 0.68s cubic-bezier(0.25, 0.8, 0.25, 1) both;
       }
       .init-splash-label {
         color: #f7f3ec;
@@ -300,12 +374,20 @@
         will-change: transform, opacity;
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
-        animation: initSplashLabel 0.56s 0.94s cubic-bezier(0.32, 0.72, 0, 1) both;
+        animation: initSplashLabel 0.58s 1.12s cubic-bezier(0.32, 0.72, 0, 1) both;
       }
       @keyframes initSplashRise {
         0% {
           opacity: 0;
-          transform: translate3d(0, 11%, 0) scale3d(0.9, 0.9, 1);
+          transform: translate3d(0, 26%, 0) scale3d(0.78, 0.78, 1);
+        }
+        62% {
+          opacity: 1;
+          transform: translate3d(0, -5.5%, 0) scale3d(1.035, 1.035, 1);
+        }
+        82% {
+          opacity: 1;
+          transform: translate3d(0, 1.4%, 0) scale3d(0.992, 0.992, 1);
         }
         100% {
           opacity: 1;
@@ -316,17 +398,23 @@
         0% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
-        18% {
-          transform: translate3d(0, 0, 0) rotate(2.8deg);
+        20% {
+          transform: translate3d(3.2%, -2.4%, 0) rotate(9.5deg);
         }
-        56% {
-          transform: translate3d(0, 0, 0) rotate(-34.2deg);
+        27% {
+          transform: translate3d(3.6%, -2.6%, 0) rotate(10.2deg);
         }
-        74% {
-          transform: translate3d(0, 0, 0) rotate(-28.4deg);
+        52% {
+          transform: translate3d(-3.8%, 1.6%, 0) rotate(-42.5deg);
         }
-        88% {
-          transform: translate3d(0, 0, 0) rotate(-30.7deg);
+        70% {
+          transform: translate3d(1.2%, -0.8%, 0) rotate(-23.5deg);
+        }
+        84% {
+          transform: translate3d(-0.6%, 0.3%, 0) rotate(-32.4deg);
+        }
+        93% {
+          transform: translate3d(0.15%, 0, 0) rotate(-29.3deg);
         }
         100% {
           transform: translate3d(0, 0, 0) rotate(-30deg);
@@ -336,11 +424,17 @@
         0% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
-        28% {
-          transform: translate3d(-4.05%, 0, 0) rotate(-3.8deg);
+        18% {
+          transform: translate3d(-12%, 1.5%, 0) rotate(-11deg);
         }
-        64% {
-          transform: translate3d(0.68%, 0, 0) rotate(0.85deg);
+        48% {
+          transform: translate3d(2.6%, -0.3%, 0) rotate(2.8deg);
+        }
+        74% {
+          transform: translate3d(-2.2%, 0.2%, 0) rotate(-1.9deg);
+        }
+        90% {
+          transform: translate3d(0.5%, 0, 0) rotate(0.45deg);
         }
         100% {
           transform: translate3d(0, 0, 0) rotate(0deg);
@@ -350,11 +444,20 @@
         0% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
-        32% {
-          transform: translate3d(2.03%, 0, 0) rotate(1.5deg);
+        18% {
+          transform: translate3d(4.2%, 0, 0) rotate(3.6deg);
         }
-        68% {
-          transform: translate3d(0, 0, 0) rotate(-0.45deg);
+        34% {
+          transform: translate3d(0.4%, 0, 0) rotate(0.3deg);
+        }
+        49% {
+          transform: translate3d(9.5%, 1%, 0) rotate(7.8deg);
+        }
+        72% {
+          transform: translate3d(-1.8%, 0, 0) rotate(-1.9deg);
+        }
+        88% {
+          transform: translate3d(0.5%, 0, 0) rotate(0.6deg);
         }
         100% {
           transform: translate3d(0, 0, 0) rotate(0deg);
@@ -363,7 +466,7 @@
       @keyframes initSplashLabel {
         0% {
           opacity: 0;
-          transform: translate3d(0, 6px, 0) scale3d(1.08, 1, 1);
+          transform: translate3d(0, 8px, 0) scale3d(1.1, 1, 1);
         }
         100% {
           opacity: 1;

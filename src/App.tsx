@@ -137,13 +137,13 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.2';
+const APP_BUILD_VERSION = 'v3.0.3';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
   const prefersReduced =
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  const targetMs = prefersReduced ? 160 : 1700;
+  const targetMs = prefersReduced ? 160 : 1860;
   const startMs =
     (window as Window & { __SHELF_SPLASH_START__?: number }).__SHELF_SPLASH_START__ ?? 0;
   const elapsed = Math.max(0, performance.now() - startMs);
@@ -1152,7 +1152,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v3');
+          const shellCache = await window.caches.open('books-app-v3-shell-v4');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
