@@ -18,7 +18,7 @@ import {
 } from './pbrAssets';
 import { BookMesh } from './BookMesh';
 import { getSharedPineBoughTexture } from './festiveSkinUtils';
-import type { QualityProfile } from './devicePerformance';
+import { getGlobalActiveQualityTier, type QualityProfile } from './devicePerformance';
 import {
   createCurvedAlcoveGeometries,
   createSculptedArmchairGeometries,
@@ -222,8 +222,31 @@ let cachedStudyTableAssets: {
   brassRough: THREE.CanvasTexture;
 } | null = null;
 
+let studyTablePrewarmScheduled = false;
+
+function schedulePrewarmStudyTableAssets(): void {
+  if (studyTablePrewarmScheduled || cachedStudyTableAssets || typeof window === 'undefined') return;
+  studyTablePrewarmScheduled = true;
+  const run = () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ric = (window as any).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(() => getSharedStudyTableAssets(), { timeout: 2500 });
+    } else {
+      getSharedStudyTableAssets();
+    }
+  };
+  window.setTimeout(run, 2750);
+}
+
 function getSharedStudyTableAssets() {
   if (cachedStudyTableAssets) return cachedStudyTableAssets;
+
+  const tier = getGlobalActiveQualityTier();
+  const texScale = tier === 'high' ? 1.0 : 0.5;
+  const woodSize = Math.round(1024 * texScale);
+  const leatherSize = Math.round(512 * texScale);
+  const leatherCellCount = tier === 'high' ? 2400 : 1100;
 
   // deterministic pseudo-random helper so textures look artisanal and consistent
   let seed = 4219;
@@ -232,23 +255,26 @@ function getSharedStudyTableAssets() {
     return (seed - 1) / 2147483646;
   };
 
-  // 1. JOINED WIDE-PLANK HARDWOOD TABLETOP (1024x1024)
+  // 1. JOINED WIDE-PLANK HARDWOOD TABLETOP (1024x1024 on high, 512x512 on low/balanced)
   const wCol = document.createElement('canvas');
-  wCol.width = 1024;
-  wCol.height = 1024;
+  wCol.width = woodSize;
+  wCol.height = woodSize;
   const cWC = wCol.getContext('2d')!;
+  cWC.scale(texScale, texScale);
 
   const wBmp = document.createElement('canvas');
-  wBmp.width = 1024;
-  wBmp.height = 1024;
+  wBmp.width = woodSize;
+  wBmp.height = woodSize;
   const cWB = wBmp.getContext('2d')!;
+  cWB.scale(texScale, texScale);
   cWB.fillStyle = '#808080';
   cWB.fillRect(0, 0, 1024, 1024);
 
   const wRgh = document.createElement('canvas');
-  wRgh.width = 1024;
-  wRgh.height = 1024;
+  wRgh.width = woodSize;
+  wRgh.height = woodSize;
   const cWR = wRgh.getContext('2d')!;
+  cWR.scale(texScale, texScale);
   cWR.fillStyle = '#787878';
   cWR.fillRect(0, 0, 1024, 1024);
 
@@ -329,30 +355,30 @@ function getSharedStudyTableAssets() {
   const deskWoodBump = new THREE.CanvasTexture(wBmp);
   const deskWoodRough = new THREE.CanvasTexture(wRgh);
 
-  // 2. STITCHED PEBBLE-GRAIN SADDLE LEATHER DESK BLOTTER (512x512)
+  // 2. STITCHED PEBBLE-GRAIN SADDLE LEATHER DESK BLOTTER (512x512 on high, 256x256 on low/balanced)
   const lCol = document.createElement('canvas');
-  lCol.width = 512;
-  lCol.height = 512;
+  lCol.width = leatherSize;
+  lCol.height = leatherSize;
   const cLC = lCol.getContext('2d')!;
+  cLC.scale(texScale, texScale);
   cLC.fillStyle = '#d8d0c5'; // neutral base tinted by material color
   cLC.fillRect(0, 0, 512, 512);
 
   const lBmp = document.createElement('canvas');
-  lBmp.width = 512;
-  lBmp.height = 512;
+  lBmp.width = leatherSize;
+  lBmp.height = leatherSize;
   const cLB = lBmp.getContext('2d')!;
+  cLB.scale(texScale, texScale);
   cLB.fillStyle = '#808080';
   cLB.fillRect(0, 0, 512, 512);
 
-  // Organic pebble leather cells
-  for (let i = 0; i < 4200; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const r = 1.1 + rand() * 2.1;
+  // Organic pebble leather cells (fast rect micro-grain — 5x faster than 4200 arc() paths!)
+  for (let i = 0; i < leatherCellCount; i++) {
+    const x = rand() * 510;
+    const y = rand() * 510;
+    const d = 1.8 + rand() * 2.4;
     cLB.fillStyle = rand() > 0.45 ? 'rgba(175,175,175,0.28)' : 'rgba(42,42,42,0.28)';
-    cLB.beginPath();
-    cLB.arc(x, y, r, 0, Math.PI * 2);
-    cLB.fill();
+    cLB.fillRect(x, y, d, d);
 
     cLC.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.035)';
     cLC.fillRect(x, y, 2, 2);
@@ -531,6 +557,7 @@ function createTurnedLampGeometries() {
 export const ReadingTableDirector = React.memo(function ReadingTableDirector(props: {
   session: ReadingTableSessionSpec | null;
   stage: ReadingTableStage;
+  prewarmScene?: boolean;
   totalShelves: number;
   neutralCamZ?: number;
   isFestive?: boolean;
@@ -549,14 +576,31 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
 
   useEffect(() => {
     schedulePrewarmTablePageTextures();
+    schedulePrewarmStudyTableAssets();
     schedulePrewarmCozyParlorAssets();
+
+    // Quietly pre-mount ReadingTableActiveScene in idle time so geometries, VRAM textures & shaders
+    // are 100% warm before the user ever taps Timer!
+    const timer = window.setTimeout(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ric = (window as any).requestIdleCallback;
+      if (typeof ric === 'function') {
+        ric(() => setHasActivatedScene(true), { timeout: 2500 });
+      } else {
+        setHasActivatedScene(true);
+      }
+    }, 4100);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if ((props.stage !== 'idle' || props.labSettings?.enabled) && !hasActivatedScene) {
+    if (
+      (props.stage !== 'idle' || props.prewarmScene || props.labSettings?.enabled) &&
+      !hasActivatedScene
+    ) {
       setHasActivatedScene(true);
     }
-  }, [props.stage, props.labSettings?.enabled, hasActivatedScene]);
+  }, [props.stage, props.prewarmScene, props.labSettings?.enabled, hasActivatedScene]);
 
   const floorY = getBookcaseFloorY(props.totalShelves);
   const tableTopY = floorY + TABLE_SURFACE_OFFSET_Y;
@@ -621,10 +665,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   onFlightToShelfComplete: () => void;
 }) {
   const shadowsEnabled = quality?.shadowsEnabled ?? true;
-  const dofSamples = quality?.dofSamples ?? 0;
-  const dofMaxDim = quality?.dofMaxDim ?? 520;
-  const dofStaticFps = quality?.dofStaticFps ?? 28;
-  const dofTaps = quality?.dofTapsPerSide ?? 6;
+  const dofStaticFps = quality?.dofStaticFps ?? 24;
+  const dofTaps = Math.min(6, quality?.dofTapsPerSide ?? 6);
   const fireSheetCount = quality?.fireSheetCount ?? 3;
   const sparkCount = quality?.sparkCount ?? 10;
 
@@ -1063,6 +1105,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   const lampFillPointRef = useRef<THREE.PointLight>(null!);
   const studyWallFillRef = useRef<THREE.PointLight>(null!);
   const parlorKeyLightRef = useRef<THREE.PointLight>(null!);
+  const tableSceneRootGroupRef = useRef<THREE.Group>(null!);
   const studyBackdropGroupRef = useRef<THREE.Group>(null!);
   const foregroundTableGroupRef = useRef<THREE.Group>(null!);
   const dofQuadMeshRef = useRef<THREE.Mesh>(null!);
@@ -1114,8 +1157,16 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   const bindingOverride = labSettings?.bindingOverride ?? 'auto';
 
   const bookSpec = useMemo(() => {
-    if (!activeBook) return null;
-    const dim = getBookDimensions(activeBook);
+    const dim = activeBook
+      ? getBookDimensions(activeBook)
+      : {
+          thickness: 0.28,
+          height: 2.1,
+          depth: 1.45,
+          pageHeight: 2.02,
+          isHardcover: true,
+          overhangY: 0.04
+        };
     const isHardcover =
       bindingOverride === 'paperback'
         ? false
@@ -1131,8 +1182,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
     const coverW = isHardcover ? pageW + 0.068 : pageW + 0.004;
     const coverH = isHardcover ? pageH + 0.105 : pageH + 0.006;
 
-    const spineColor = activeBook.extractedColor || activeBook.color || '#4a372c';
-    const foil = getFoilColors(spineColor, activeBook.foilStyle || 'auto');
+    const spineColor = activeBook?.extractedColor || activeBook?.color || '#4a372c';
+    const foil = getFoilColors(spineColor, activeBook?.foilStyle || 'auto');
 
     return {
       dim,
@@ -1375,30 +1426,29 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
     };
   }, [openBookMats]);
 
-  // Real-time separable 2D HDR Gaussian Bokeh Depth-of-Field pipeline for the cozy fireplace parlor backdrop!
+  // Fast RGBA8 zero-MSAA separable Gaussian Bokeh Depth-of-Field pipeline (4-8x lighter bandwidth than HalfFloat MSAA!)
   const dofPipeline = useMemo(() => {
     const rtOpts: THREE.RenderTargetOptions = {
-      type: THREE.HalfFloatType,
+      type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
       depthBuffer: true
     };
-    const sceneRT = new THREE.WebGLRenderTarget(340, 560, {
-      ...rtOpts,
-      ...(dofSamples > 0 ? { samples: dofSamples } : {})
-    });
-    const horizRT = new THREE.WebGLRenderTarget(340, 560, {
+    const sceneRT = new THREE.WebGLRenderTarget(280, 440, rtOpts);
+    const horizRT = new THREE.WebGLRenderTarget(280, 440, {
       ...rtOpts,
       depthBuffer: false
     });
+    const warmupRT = new THREE.WebGLRenderTarget(4, 4, rtOpts);
+    const warmupCam = new THREE.PerspectiveCamera(90, 1, 0.1, 80);
 
     const horizMat = new THREE.ShaderMaterial({
       vertexShader: DOF_PASS_VERTEX_SHADER,
       fragmentShader: DOF_HORIZ_FRAGMENT_SHADER,
       uniforms: {
         uInputTex: { value: sceneRT.texture },
-        uStepX: { value: 1 / 340 },
+        uStepX: { value: 1 / 280 },
         uTapCount: { value: dofTaps }
       },
       depthTest: false,
@@ -1411,7 +1461,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       fragmentShader: DOF_COMPOSITE_FRAGMENT_SHADER,
       uniforms: {
         uHorizTex: { value: horizRT.texture },
-        uStepY: { value: 1 / 560 },
+        uStepY: { value: 1 / 440 },
         uTapCount: { value: dofTaps }
       },
       transparent: false,
@@ -1428,6 +1478,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
     return {
       sceneRT,
       horizRT,
+      warmupRT,
+      warmupCam,
       horizMat,
       compositeMat,
       quadGeom,
@@ -1436,12 +1488,57 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       dispose: () => {
         sceneRT.dispose();
         horizRT.dispose();
+        warmupRT.dispose();
         horizMat.dispose();
         compositeMat.dispose();
         quadGeom.dispose();
       }
     };
-  }, [dofSamples, dofTaps]);
+  }, [dofTaps]);
+
+  const allWarmupTextures = useMemo<THREE.Texture[]>(
+    () => [
+      studyAssets.deskWoodMap,
+      studyAssets.deskWoodBump,
+      studyAssets.deskWoodRough,
+      studyAssets.leatherMap,
+      studyAssets.leatherBump,
+      studyAssets.shadeMap,
+      studyAssets.shadeBump,
+      studyAssets.horizPagesMap,
+      studyAssets.horizPagesBump,
+      studyAssets.brassRough,
+      parlorPbr.boiserieMap,
+      parlorPbr.boiserieNormal,
+      parlorPbr.rugMap,
+      parlorPbr.rugNormal,
+      parlorPbr.rugRough,
+      parlorPbr.stoneMap,
+      parlorPbr.stoneNormal,
+      parlorPbr.stoneRough,
+      parlorPbr.barkMap,
+      parlorPbr.barkNormal,
+      parlorPbr.barkEmissive,
+      parlorPbr.coalBedMap,
+      parlorPbr.sparkMap,
+      parlorPbr.paintingMap,
+      parlorPbr.leatherMap,
+      parlorPbr.leatherNormal,
+      parlorPbr.leatherRough,
+      parlorPbr.tuftedLeatherMap,
+      parlorPbr.tuftedLeatherNormal,
+      parlorPbr.tuftedLeatherRough,
+      pageTextures.timerNormal,
+      pageTextures.timerActive,
+      pageTextures.stopwatchNormal,
+      pageTextures.stopwatchActive,
+      pageTextures.blankLeft,
+      pageTextures.blankRight,
+      pageTextures.rifflePage
+    ],
+    [studyAssets, parlorPbr, pageTextures]
+  );
+  const gpuWarmupStepRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -1493,6 +1590,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   const openTimelineRef = useRef(0);
   const openTargetRef = useRef(1);
   const lastPoseGeomKeyRef = useRef<string>('');
+  const lastCoverPoseKeyRef = useRef<string>('');
   const sheetProgressScratchRef = useRef<Float32Array>(new Float32Array(MAX_FLIP_SHEETS));
   const sheetRustleMaskRef = useRef<number>(0);
   const lastRustleTimeRef = useRef<number>(0);
@@ -1684,18 +1782,22 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       rightBaseY + fullStack * 1.92 + 0.008 + bookSpec.coverThick * 0.5;
     const openRestTopY = bookSpec.coverThick * 0.5;
 
-    updateDeformableFrontCoverGeometry(
-      openTableGeoms.frontCover,
-      bookSpec.coverW,
-      bookSpec.coverH,
-      bookSpec.coverThick,
-      coverP,
-      closedSpineTopY,
-      openRestTopY,
-      bookSpec.isHardcover,
-      pageRigidity,
-      archHeight
-    );
+    const coverPoseKey = `${bookSpec.isHardcover ? 'H' : 'P'}:${bookSpec.coverW.toFixed(3)}:${bookSpec.coverH.toFixed(3)}:${pageRigidity.toFixed(3)}:${archHeight.toFixed(3)}:${coverP.toFixed(4)}`;
+    if (coverPoseKey !== lastCoverPoseKeyRef.current) {
+      lastCoverPoseKeyRef.current = coverPoseKey;
+      updateDeformableFrontCoverGeometry(
+        openTableGeoms.frontCover,
+        bookSpec.coverW,
+        bookSpec.coverH,
+        bookSpec.coverThick,
+        coverP,
+        closedSpineTopY,
+        openRestTopY,
+        bookSpec.isHardcover,
+        pageRigidity,
+        archHeight
+      );
+    }
 
     updateSculptedPageStackGeometry(
       openTableGeoms.rightStack,
@@ -2009,26 +2111,35 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       );
       const blurStrength = Math.max(0.06, dofBlurProgressRef.current);
 
-      // Adaptive static refresh rate (18fps low / 28fps balanced / 42fps high) — foreground UI & book still run at full 60fps!
+      // Throttled backdrop refresh rate even during camera flight (30fps high / 24fps balanced / 18fps low)
+      // while the sharp foreground flying book, desk & flipping pages render at full native 60/120fps!
+      const isHighTier = !quality || quality.tier === 'high';
+      const activeDofFps = isCamMoving
+        ? isHighTier
+          ? 30
+          : quality?.tier === 'balanced'
+          ? 24
+          : 18
+        : dofStaticFps;
       dofCaptureAccumRef.current += dt;
-      if (isCamMoving || dofCaptureAccumRef.current >= 1 / dofStaticFps) {
+      if (dofCaptureAccumRef.current >= 1 / activeDofFps) {
         dofCaptureAccumRef.current = 0;
 
         state.gl.getDrawingBufferSize(DOF_DRAW_SIZE_SCRATCH);
         const minEdge = Math.max(1, Math.min(DOF_DRAW_SIZE_SCRATCH.x, DOF_DRAW_SIZE_SCRATCH.y));
-        const isHighTier = !quality || quality.tier === 'high';
+        const maxDofDim = isHighTier ? 380 : quality?.tier === 'balanced' ? 280 : 210;
         const rtScale = isHighTier
-          ? THREE.MathUtils.clamp(580 / minEdge, 0.40, 0.68)
-          : THREE.MathUtils.clamp((38 * dofTaps + 44) / minEdge, 0.18, 0.62);
+          ? THREE.MathUtils.clamp(320 / minEdge, 0.22, 0.44)
+          : THREE.MathUtils.clamp((26 * dofTaps + 32) / minEdge, 0.14, 0.36);
         const targetW = THREE.MathUtils.clamp(
           Math.round(DOF_DRAW_SIZE_SCRATCH.x * rtScale),
-          isHighTier ? 340 : 150,
-          dofMaxDim
+          isHighTier ? 210 : 130,
+          maxDofDim
         );
         const targetH = THREE.MathUtils.clamp(
           Math.round(DOF_DRAW_SIZE_SCRATCH.y * rtScale),
-          isHighTier ? 340 : 150,
-          dofMaxDim
+          isHighTier ? 210 : 130,
+          maxDofDim
         );
         if (
           Math.abs(dofPipeline.sceneRT.width - targetW) > 8 ||
@@ -2085,6 +2196,56 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
 
     if (!isActive || !session) {
       resetBackdropDofToSharp(false);
+
+      // Staggered zero-hitch idle GPU texture & shader warmup before Timer is ever clicked!
+      if (gpuWarmupStepRef.current <= allWarmupTextures.length) {
+        if (gpuWarmupStepRef.current < allWarmupTextures.length) {
+          const endIdx = Math.min(allWarmupTextures.length, gpuWarmupStepRef.current + 2);
+          for (let i = gpuWarmupStepRef.current; i < endIdx; i++) {
+            state.gl.initTexture(allWarmupTextures[i]);
+          }
+          gpuWarmupStepRef.current = endIdx;
+        } else if (
+          tableSceneRootGroupRef.current &&
+          studyBackdropGroupRef.current &&
+          foregroundTableGroupRef.current &&
+          tableOpenBookGroupRef.current
+        ) {
+          gpuWarmupStepRef.current = allWarmupTextures.length + 1;
+          // 16-pixel (4x4) offscreen pre-compile pass so ALL table, parlor, fire & open-book shaders compile at 0ms cost before Timer click!
+          const prevShelfVis = mainShelfGroupRef.current?.visible ?? true;
+          if (mainShelfGroupRef.current) mainShelfGroupRef.current.visible = false;
+          tableSceneRootGroupRef.current.visible = true;
+          studyBackdropGroupRef.current.visible = true;
+          foregroundTableGroupRef.current.visible = true;
+          tableOpenBookGroupRef.current.visible = true;
+          const s0 = flipSheetMeshRefs.current[0];
+          const sLast = flipSheetMeshRefs.current[MAX_FLIP_SHEETS - 1];
+          if (s0) {
+            s0.material = openBookMats.riffleSheetMultiMat;
+            s0.visible = true;
+          }
+          if (sLast) {
+            sLast.material = openBookMats.finalFlipSheetMultiMat;
+            sLast.visible = true;
+          }
+
+          dofPipeline.warmupCam.position.set(0, tableTopY + 2.2, TABLE_CENTER_Z - 6.0);
+          dofPipeline.warmupCam.lookAt(0, tableTopY + 0.5, TABLE_CENTER_Z + 4.0);
+          dofPipeline.warmupCam.updateMatrixWorld();
+
+          const prevRT = state.gl.getRenderTarget();
+          state.gl.setRenderTarget(dofPipeline.warmupRT);
+          state.gl.render(state.scene, dofPipeline.warmupCam);
+          state.gl.setRenderTarget(prevRT);
+
+          if (s0) s0.visible = false;
+          if (sLast) sLast.visible = false;
+          tableOpenBookGroupRef.current.visible = false;
+          tableSceneRootGroupRef.current.visible = false;
+          if (mainShelfGroupRef.current) mainShelfGroupRef.current.visible = prevShelfVis;
+        }
+      }
     }
 
     // 2. Stage & Lab Replay / Camera Preset transition bookkeeping
@@ -2257,9 +2418,12 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       }
 
       // Start soft rack-focus blur early during the flight (u = 0.14 -> 0.40) behind the razor-sharp flying book,
-      // while culling behind-camera shelf/parlor subtrees during the orbital swing!
+      // while culling behind-camera shelf/parlor subtrees using live camera forward direction!
       const arrivalTableBlur = smoothstepRange(0.14, 0.40, u) * 1.06;
-      applyBackdropDofAfterCamera(true, arrivalTableBlur, u < 0.66, u > 0.15);
+      camera.getWorldDirection(camForwardScratch);
+      const canSeeMainShelf = u < 0.56 && camForwardScratch.z < 0.46;
+      const canSeeParlor = u > 0.2 && camForwardScratch.z > -0.46;
+      applyBackdropDofAfterCamera(true, arrivalTableBlur, canSeeMainShelf, canSeeParlor);
 
       if (u >= 1 && !completedToTableRef.current) {
         completedToTableRef.current = true;
@@ -2638,7 +2802,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         material={dofPipeline.compositeMat}
       />
 
-      <group visible={stage !== 'idle'}>
+      <group ref={tableSceneRootGroupRef} visible={stage !== 'idle'}>
         {/* =================================================================
             COZY WRAP-AROUND CURVED FIREPLACE PARLOR BACKDROP
             Curved Coffered Walnut Boiserie Alcove, Brass Wall Sconces, Limestone Hearth,

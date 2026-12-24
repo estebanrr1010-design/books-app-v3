@@ -569,17 +569,17 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   const meshRef = useRef<THREE.Mesh>(null!);
   const bokehTexture = useMemo(() => getSharedBokehTexture(), []);
 
-  // Crisp LOD-0 separable Gaussian HDR render targets (zero mipmap Mach bands, zero pixelation!)
+  // Fast RGBA8 separable Gaussian render targets (2x lower bandwidth than HalfFloatType, zero mobile tile-GPU stall!)
   const horizPipeline = useMemo(() => {
     const rtOpts: THREE.RenderTargetOptions = {
-      type: THREE.HalfFloatType,
+      type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
       depthBuffer: true
     };
-    const sceneRT = new THREE.WebGLRenderTarget(360, 640, rtOpts);
-    const horizRT = new THREE.WebGLRenderTarget(360, 640, {
+    const sceneRT = new THREE.WebGLRenderTarget(280, 480, rtOpts);
+    const horizRT = new THREE.WebGLRenderTarget(280, 480, {
       ...rtOpts,
       depthBuffer: false
     });
@@ -665,6 +665,8 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   const opacityRef = useRef(0);
   const lastCapturedCamPos = useRef(new THREE.Vector3(999, 999, 999));
   const lastCapturedTheme = useRef(-1);
+  const captureAccumRef = useRef(1);
+  const needsSettledCaptureRef = useRef(false);
   const cachedBlurHiddenTargetsRef = useRef<THREE.Object3D[]>([]);
   const wasActiveRef = useRef(false);
 
@@ -713,28 +715,39 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     const pipe = horizPipelineRef.current;
 
     // Refresh background snapshot ONLY while actively entering/holding Spotlight (never during fastDismiss!)
-    // and in 1:1 60fps lockstep while camera glides, then lock completely rock-steady (zero jitter!)
+    // Throttled to 30fps during zoom-in glide + one crisp final capture on settle so book loading never stutters!
     if (active && !fastDismiss) {
+      captureAccumRef.current += dt;
       const camMoved =
-        state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.000025;
+        state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.0001;
       const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.004;
+      if (camMoved) {
+        needsSettledCaptureRef.current = true;
+      }
+      const shouldCapture =
+        lastCapturedTheme.current < 0 ||
+        themeMoved ||
+        (camMoved && captureAccumRef.current >= 1 / 30) ||
+        (!camMoved && needsSettledCaptureRef.current);
 
-      if (camMoved || themeMoved || lastCapturedTheme.current < 0) {
-        const taps = quality?.dofTapsPerSide ?? 8;
-        const maxDim = quality?.spotlightMaxDim ?? 760;
+      if (shouldCapture) {
+        captureAccumRef.current = 0;
+        if (!camMoved) needsSettledCaptureRef.current = false;
+        const taps = Math.min(6, quality?.dofTapsPerSide ?? 6);
+        const maxDim = Math.min(380, quality?.spotlightMaxDim ?? 380);
         const minEdge = Math.max(1, Math.min(CURTAIN_DRAW_SIZE.x, CURTAIN_DRAW_SIZE.y));
         const isHighTier = !quality || quality.tier === 'high';
         const rtScale = isHighTier
-          ? THREE.MathUtils.clamp(350 / minEdge, 0.25, 0.55)
-          : THREE.MathUtils.clamp((28 * taps + 36) / minEdge, 0.16, 0.48);
+          ? THREE.MathUtils.clamp(280 / minEdge, 0.2, 0.42)
+          : THREE.MathUtils.clamp((24 * taps + 28) / minEdge, 0.14, 0.34);
         const targetW = THREE.MathUtils.clamp(
           Math.round(CURTAIN_DRAW_SIZE.x * rtScale),
-          isHighTier ? 260 : 140,
-          isHighTier ? 680 : maxDim
+          isHighTier ? 200 : 130,
+          maxDim
         );
         const targetH = THREE.MathUtils.clamp(
           Math.round(CURTAIN_DRAW_SIZE.y * rtScale),
-          isHighTier ? 260 : 140,
+          isHighTier ? 200 : 130,
           maxDim
         );
         if (

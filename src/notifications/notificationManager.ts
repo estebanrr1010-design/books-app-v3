@@ -498,14 +498,14 @@ export async function fireLocalSystemNotification(
     if (reg && 'showNotification' in reg) {
       await reg.showNotification(title, {
         body,
-        icon: './icon-192.png?v=3.0.3',
-        badge: './icon-192.png?v=3.0.3',
+        icon: './icon-192.png?v=3.0.4',
+        badge: './icon-192.png?v=3.0.4',
         tag,
         data: { url: './' }
       });
       return;
     }
-    new Notification(title, { body, icon: './icon-192.png?v=3.0.3', tag });
+    new Notification(title, { body, icon: './icon-192.png?v=3.0.4', tag });
   } catch {
     // ignore if platform blocks foreground Notification constructor
   }

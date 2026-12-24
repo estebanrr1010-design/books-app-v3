@@ -137,7 +137,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.3';
+const APP_BUILD_VERSION = 'v3.0.4';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -449,7 +449,14 @@ function MainShelfApp() {
     [activeTab]
   );
   const [roomInitialFocus, setRoomInitialFocus] = useState<ReadingRoomFocusTarget | null>(null);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return localStorage.getItem('books_v3_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [lampMood, setLampMood] = useState<LampMood>('warm');
   const [hasHtmlInitialLoader] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.getElementById('initial-loader'))
@@ -493,7 +500,7 @@ function MainShelfApp() {
     readInitialFestiveSkinEnabled()
   );
   const [relaxedRows, setRelaxedRows] = useState<Record<number, boolean>>({});
-  const themeProgressRef = useRef<number>(0);
+  const themeProgressRef = useRef<number>(theme === 'light' ? 1 : 0);
   const [isDocHidden, setIsDocHidden] = useState(false);
 
   // 1. Let the GPU-composited splash tilt finish & settle before probing WebGL or mounting <Canvas>
@@ -1152,7 +1159,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v4');
+          const shellCache = await window.caches.open('books-app-v3-shell-v5');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -1412,12 +1419,20 @@ function MainShelfApp() {
   }, []);
 
   useEffect(() => {
-    const bgHex = theme === 'light' ? '#e3d8c7' : '#0e0b09';
+    try {
+      localStorage.setItem('books_v3_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-splash-theme', theme);
+    }
+    const bgHex = theme === 'light' ? (isLoading ? '#fafaf8' : '#e3d8c7') : '#0e0b09';
     const metaEl = document.getElementById('theme-color-meta');
     if (metaEl) metaEl.setAttribute('content', bgHex);
-    document.documentElement.style.backgroundColor = bgHex;
-    document.body.style.backgroundColor = bgHex;
-  }, [theme]);
+    document.documentElement.style.backgroundColor = theme === 'light' ? '#e3d8c7' : '#0e0b09';
+    document.body.style.backgroundColor = theme === 'light' ? '#e3d8c7' : '#0e0b09';
+  }, [theme, isLoading]);
 
   const isMobile = windowWidth <= 680;
   const qualityProfile = useMemo(
@@ -2537,7 +2552,7 @@ function MainShelfApp() {
             right: 0,
             ...(isIOSStandalone ? { height: `${windowHeight}px` } : { bottom: 0, height: '100%' }),
             width: '100%',
-            background: '#0e0b09',
+            background: theme === 'light' ? '#fafaf8' : '#0e0b09',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -2549,11 +2564,11 @@ function MainShelfApp() {
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 26 }}>
-            <SplashBooksLogo width={isMobile ? 132 : 156} />
+            <SplashBooksLogo width={isMobile ? 136 : 158} />
             <div
               className="splash-label"
               style={{
-                color: '#f7f3ec',
+                color: theme === 'light' ? '#26201a' : '#f7f3ec',
                 fontSize: 13,
                 fontWeight: 600,
                 letterSpacing: '0.22em',
@@ -2580,8 +2595,8 @@ function MainShelfApp() {
           top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
           left: isMobile ? 14 : 28,
           right: isMobile ? 14 : 28,
-          display: 'flex',
-          justifyContent: 'space-between',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
           zIndex: 65,
           opacity: isTopBarLocked ? 0 : 1,
@@ -2591,8 +2606,8 @@ function MainShelfApp() {
           pointerEvents: isTopBarLocked ? 'none' : 'auto'
         }}
       >
-        {/* Left: Library Search Pill */}
-        <div style={{ position: 'relative' }}>
+        {/* Left: Circular Book Counter & Library Search Popover */}
+        <div style={{ position: 'relative', justifySelf: 'start' }}>
           <button
             onClick={() => {
               audioManager.playButtonHum();
@@ -2601,27 +2616,30 @@ function MainShelfApp() {
               setDropdownSearch('');
             }}
             title="Library Collection"
-            aria-label={`Search library (${books.length} books)`}
+            aria-label={`Library collection (${books.length} books)`}
             className="hig-press"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 7,
+              justifyContent: 'center',
               background: uiPillBg,
               backdropFilter: uiBackdropFilter,
               WebkitBackdropFilter: uiBackdropFilter,
               border: uiPillBorder,
+              width: 44,
               height: 44,
-              padding: '0 16px',
-              borderRadius: 999,
+              minWidth: 44,
+              padding: 0,
+              borderRadius: '50%',
               cursor: 'pointer',
               color: 'var(--lg-label)',
               boxShadow: uiPillShadow,
-              fontSize: 13.5,
-              fontWeight: 600
+              fontSize: books.length >= 100 ? 11.5 : 13.5,
+              fontWeight: 700,
+              letterSpacing: '-0.02em',
+              lineHeight: 1
             }}
           >
-            <IconSearch size={16} />
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>{books.length}</span>
           </button>
 
@@ -2738,6 +2756,7 @@ function MainShelfApp() {
           aria-label="Sections"
           style={{
             position: 'relative',
+            justifySelf: 'center',
             overflow: 'hidden',
             display: 'flex',
             alignItems: 'center',
@@ -2901,6 +2920,7 @@ function MainShelfApp() {
           aria-label="Add Book"
           className="hig-press"
           style={{
+            justifySelf: 'end',
             height: 44,
             width: isMobile ? 44 : 'auto',
             padding: isMobile ? 0 : '0 17px',
@@ -6881,6 +6901,7 @@ function MainShelfApp() {
           <ReadingTableDirector
             session={tableSession}
             stage={isTableMinimized ? 'idle' : tableStage}
+            prewarmScene={isSelected}
             totalShelves={totalShelves}
             neutralCamZ={adaptiveNeutralShelfCamZ}
             isFestive={isFestiveSkin}

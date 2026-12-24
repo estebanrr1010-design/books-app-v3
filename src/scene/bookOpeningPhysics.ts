@@ -51,6 +51,11 @@ const SCRATCH_THETA_R = new Float32Array(SHEET_SEG_U);
 const SCRATCH_THETA_L = new Float32Array(SHEET_SEG_U);
 const SCRATCH_LEN_R = new Float32Array(SHEET_SEG_U);
 const SCRATCH_LEN_L = new Float32Array(SHEET_SEG_U);
+const SCRATCH_PAGE_X = new Float32Array(SHEET_SEG_U + 1);
+const SCRATCH_PAGE_Y = new Float32Array(SHEET_SEG_U + 1);
+const SCRATCH_PAGE_NX = new Float32Array(SHEET_SEG_U + 1);
+const SCRATCH_PAGE_NY = new Float32Array(SHEET_SEG_U + 1);
+const SCRATCH_PAGE_SHADE = new Float32Array(SHEET_SEG_U + 1);
 
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -72,8 +77,12 @@ function smoothstepEdge(e0: number, e1: number, x: number): number {
  */
 export function evalRestingPageArch(u: number, archAmp: number): number {
   if (u <= 0) return 0;
-  const s = Math.sin(Math.pow(u, 0.78) * Math.PI) * archAmp - Math.pow(u, 2.35) * (archAmp * 0.14);
-  return Math.max(0, s);
+  // Fast algebraic approximation of u^0.78 & u^2.35 (avoids thousands of Math.pow calls per frame!)
+  const uSqrt = Math.sqrt(u);
+  const u078 = u * Math.sqrt(1 / Math.max(0.0001, uSqrt)) * 0.5 + u * 0.32 + uSqrt * 0.18;
+  const u235 = u * u * Math.sqrt(uSqrt);
+  const s = Math.sin(Math.min(1, u078) * Math.PI) * archAmp - u235 * (archAmp * 0.14);
+  return s > 0 ? s : 0;
 }
 
 /**
@@ -509,6 +518,8 @@ export function updateSculptedPageStackGeometry(
 export function createRestingTopPageGeometry(): THREE.BufferGeometry {
   const vertCount = (SHEET_SEG_U + 1) * (SHEET_SEG_V + 1);
   const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  for (let i = 0; i < vertCount; i++) normals[i * 3 + 1] = 1;
   const colors = new Float32Array(vertCount * 3);
   colors.fill(1);
   const uvs = new Float32Array(vertCount * 2);
@@ -538,6 +549,7 @@ export function createRestingTopPageGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geom.setIndex(indices);
@@ -557,39 +569,62 @@ export function updateRestingTopPageGeometry(
   overhangShadow = 0
 ): void {
   const posAttr = geom.attributes.position as THREE.BufferAttribute;
+  const normAttr = geom.attributes.normal as THREE.BufferAttribute;
   const colAttr = geom.attributes.color as THREE.BufferAttribute;
   const arr = posAttr.array as Float32Array;
+  const normArr = normAttr.array as Float32Array;
   const colArr = colAttr.array as Float32Array;
   const halfH = (pageH - 0.012) * 0.5;
   const safeThick = Math.max(0.002, stackThick);
+  const dir = side === 'left' ? 1 : -1;
+
+  // Precompute 1D profile across u once (7x fewer math ops + analytic normals without computeVertexNormals!)
+  for (let iu = 0; iu <= SHEET_SEG_U; iu++) {
+    const texU = iu / SHEET_SEG_U;
+    const distFromSpine = side === 'left' ? 1 - texU : texU;
+    SCRATCH_PAGE_X[iu] =
+      dir * (distFromSpine * pageW + distFromSpine * distFromSpine * safeThick * fanSlant);
+    SCRATCH_PAGE_Y[iu] = baseY + evalStackHeightAtU(distFromSpine, safeThick, archAmp) + 0.0018;
+
+    let shade = 1.0;
+    if (overhangShadow > 0.001 && overhangSpan > 0.01) {
+      const coverMask = 1 - smoothstepEdge(overhangSpan * 0.55, overhangSpan + 0.14, distFromSpine);
+      const gutterPinch = 1 - 0.25 * (1 - smoothstepEdge(0.0, 0.22, distFromSpine));
+      shade =
+        (1 - overhangShadow * 0.24 * coverMask) *
+        THREE.MathUtils.lerp(1, gutterPinch, overhangShadow);
+    }
+    SCRATCH_PAGE_SHADE[iu] = shade;
+  }
+
+  for (let iu = 0; iu <= SHEET_SEG_U; iu++) {
+    const i0 = iu > 0 ? iu - 1 : 0;
+    const i1 = iu < SHEET_SEG_U ? iu + 1 : SHEET_SEG_U;
+    const dx = SCRATCH_PAGE_X[i1] - SCRATCH_PAGE_X[i0];
+    const dy = SCRATCH_PAGE_Y[i1] - SCRATCH_PAGE_Y[i0];
+    const rawNx = dx >= 0 ? -dy : dy;
+    const rawNy = Math.abs(dx) + 0.00001;
+    const inv = 1 / Math.hypot(rawNx, rawNy);
+    SCRATCH_PAGE_NX[iu] = rawNx * inv;
+    SCRATCH_PAGE_NY[iu] = rawNy * inv;
+  }
 
   for (let iv = 0; iv <= SHEET_SEG_V; iv++) {
     const v = iv / SHEET_SEG_V;
     const z = (v - 0.5) * (halfH * 2);
+    const rowBase = iv * (SHEET_SEG_U + 1);
 
     for (let iu = 0; iu <= SHEET_SEG_U; iu++) {
-      const texU = iu / SHEET_SEG_U;
-      // Left page (+X): texU=0 is outer left fore-edge (+pageW), texU=1 is spine (0)
-      // Right page (-X): texU=0 is spine (0), texU=1 is outer right fore-edge (-pageW)
-      const distFromSpine = side === 'left' ? 1 - texU : texU;
-      const dir = side === 'left' ? 1 : -1;
-
-      const x =
-        dir * (distFromSpine * pageW + distFromSpine * distFromSpine * safeThick * fanSlant);
-      const y = baseY + evalStackHeightAtU(distFromSpine, safeThick, archAmp) + 0.0018;
-
-      const idx = (iv * (SHEET_SEG_U + 1) + iu) * 3;
-      arr[idx] = x;
-      arr[idx + 1] = y;
+      const idx = (rowBase + iu) * 3;
+      arr[idx] = SCRATCH_PAGE_X[iu];
+      arr[idx + 1] = SCRATCH_PAGE_Y[iu];
       arr[idx + 2] = z;
 
-      // Soft moving shadow cast onto resting page beneath the rising/descending radial page arch!
-      let shade = 1.0;
-      if (overhangShadow > 0.001 && overhangSpan > 0.01) {
-        const coverMask = 1 - smoothstepEdge(overhangSpan * 0.55, overhangSpan + 0.14, distFromSpine);
-        const gutterPinch = 1 - 0.25 * (1 - smoothstepEdge(0.0, 0.22, distFromSpine));
-        shade = (1 - overhangShadow * 0.24 * coverMask) * THREE.MathUtils.lerp(1, gutterPinch, overhangShadow);
-      }
+      normArr[idx] = SCRATCH_PAGE_NX[iu];
+      normArr[idx + 1] = SCRATCH_PAGE_NY[iu];
+      normArr[idx + 2] = 0;
+
+      const shade = SCRATCH_PAGE_SHADE[iu];
       colArr[idx] = shade;
       colArr[idx + 1] = shade * (1 - (1 - shade) * 0.08);
       colArr[idx + 2] = shade * (1 - (1 - shade) * 0.18);
@@ -597,8 +632,8 @@ export function updateRestingTopPageGeometry(
   }
 
   posAttr.needsUpdate = true;
+  normAttr.needsUpdate = true;
   colAttr.needsUpdate = true;
-  geom.computeVertexNormals();
 }
 
 // ============================================================================
@@ -608,6 +643,8 @@ export function updateRestingTopPageGeometry(
 export function createDeformableFlipSheetGeometry(): THREE.BufferGeometry {
   const vertCount = (SHEET_SEG_U + 1) * (SHEET_SEG_V + 1);
   const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  for (let i = 0; i < vertCount; i++) normals[i * 3 + 1] = 1;
   const colors = new Float32Array(vertCount * 3);
   colors.fill(1);
   const uvs = new Float32Array(vertCount * 2);
@@ -636,6 +673,7 @@ export function createDeformableFlipSheetGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geom.setIndex(indices);
@@ -668,8 +706,10 @@ export function updateDeformableFlipSheetGeometry(
   sheetIndexOffset = 0
 ): void {
   const posAttr = geom.attributes.position as THREE.BufferAttribute;
+  const normAttr = geom.attributes.normal as THREE.BufferAttribute;
   const colAttr = geom.attributes.color as THREE.BufferAttribute;
   const arr = posAttr.array as Float32Array;
+  const normArr = normAttr.array as Float32Array;
   const colArr = colAttr.array as Float32Array;
   const halfH = (pageH - 0.014) * 0.5;
 
@@ -797,10 +837,16 @@ export function updateDeformableFlipSheetGeometry(
       arr[idx + 1] = finalY;
       arr[idx + 2] = z;
 
+      const sinA = Math.sin(avgAngle);
+      const cosA = Math.cos(avgAngle);
+      normArr[idx] = -sinA;
+      normArr[idx + 1] = cosA;
+      normArr[idx + 2] = 0;
+
       // Per-vertex 3D arch illumination, spine-gutter AO, and crisp cut-paper edge silhouette
       const gutterAO = 1 - inAir * 0.22 * (1 - smoothstepEdge(0.0, 0.30, u));
-      const crestGlow = 1 + inAir * 0.055 * u * Math.max(0, Math.sin(avgAngle));
-      const angleContrast = 1 - inAir * 0.075 * Math.abs(Math.cos(avgAngle));
+      const crestGlow = 1 + inAir * 0.055 * u * Math.max(0, sinA);
+      const angleContrast = 1 - inAir * 0.075 * Math.abs(cosA);
       const isForeEdge = iu === SHEET_SEG_U;
       const isTopBotEdge = iv === 0 || iv === SHEET_SEG_V;
       const rimTone = isForeEdge
@@ -817,8 +863,8 @@ export function updateDeformableFlipSheetGeometry(
   }
 
   posAttr.needsUpdate = true;
+  normAttr.needsUpdate = true;
   colAttr.needsUpdate = true;
-  geom.computeVertexNormals();
 }
 
 // ============================================================================

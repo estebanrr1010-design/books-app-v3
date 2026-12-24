@@ -424,7 +424,7 @@ select.hig-select-light {
   animation: splashRise 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .splash-books .splash-rise-2 { animation-delay: 0.08s; }
-.splash-books .splash-rise-3 { animation-delay: 0.16s; }
+.splash-books .splash-rise-3 { animation-delay: 0s; }
 
 .splash-book {
   position: relative;
@@ -538,32 +538,30 @@ select.hig-select-light {
   100% { transform: translate3d(0, 0, 0) rotate(-30deg); }
 }
 
-/* Left book: catches the falling book's impact, rocks back, absorbs settle kiss */
+/* Top-left & bottom-right books react in exact mirror symmetry on impact */
 .splash-books .splash-book-left {
-  transform-origin: 15% 100%;
-  animation: splashNudge 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  transform-origin: 18% 100%;
+  animation: splashNudgeLeft 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
-@keyframes splashNudge {
+@keyframes splashNudgeLeft {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  18% { transform: translate3d(-12%, 1.5%, 0) rotate(-11deg); }
-  48% { transform: translate3d(2.6%, -0.3%, 0) rotate(2.8deg); }
-  74% { transform: translate3d(-2.2%, 0.2%, 0) rotate(-1.9deg); }
-  90% { transform: translate3d(0.5%, 0, 0) rotate(0.45deg); }
+  20% { transform: translate3d(-10.5%, 1.2%, 0) rotate(-9.5deg); }
+  50% { transform: translate3d(2.4%, -0.25%, 0) rotate(2.5deg); }
+  75% { transform: translate3d(-1.9%, 0.15%, 0) rotate(-1.7deg); }
+  90% { transform: translate3d(0.45%, 0, 0) rotate(0.4deg); }
   100% { transform: translate3d(0, 0, 0) rotate(0deg); }
 }
 
-/* Right book: brushed during wind-up, then kicked outward by the falling book's heel */
 .splash-books .splash-book-right {
-  transform-origin: 85% 100%;
-  animation: splashSettle 1.16s 0.68s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  transform-origin: 82% 100%;
+  animation: splashNudgeRight 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
-@keyframes splashSettle {
+@keyframes splashNudgeRight {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  18% { transform: translate3d(4.2%, 0, 0) rotate(3.6deg); }
-  34% { transform: translate3d(0.4%, 0, 0) rotate(0.3deg); }
-  49% { transform: translate3d(9.5%, 1%, 0) rotate(7.8deg); }
-  72% { transform: translate3d(-1.8%, 0, 0) rotate(-1.9deg); }
-  88% { transform: translate3d(0.5%, 0, 0) rotate(0.6deg); }
+  20% { transform: translate3d(10.5%, 1.2%, 0) rotate(9.5deg); }
+  50% { transform: translate3d(-2.4%, -0.25%, 0) rotate(-2.5deg); }
+  75% { transform: translate3d(1.9%, 0.15%, 0) rotate(1.7deg); }
+  90% { transform: translate3d(-0.45%, 0, 0) rotate(-0.4deg); }
   100% { transform: translate3d(0, 0, 0) rotate(0deg); }
 }
 

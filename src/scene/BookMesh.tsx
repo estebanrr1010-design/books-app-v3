@@ -390,7 +390,6 @@ export const BookMesh = React.memo(function BookMesh({
         isHardcover,
         foilStyle
       );
-      ownedTextures.push(spinePBR.map, spinePBR.metalnessMap, spinePBR.bumpMap);
       spineMat = new THREE.MeshStandardMaterial({
         map: spinePBR.map,
         metalnessMap: spinePBR.metalnessMap,

@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.3" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.3" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.3" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.0.3" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.4" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.4" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.4" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -122,9 +122,37 @@
           }
         }
 
+        // Synchronously restore persisted dark/light theme before first paint so splash & status bar match
+        try {
+          var savedTheme = window.localStorage && window.localStorage.getItem('books_v3_theme');
+          if (savedTheme === 'light') {
+            document.documentElement.setAttribute('data-splash-theme', 'light');
+            document.documentElement.setAttribute('data-lg-theme', 'light');
+            var tcMeta = document.getElementById('theme-color-meta');
+            if (tcMeta) tcMeta.setAttribute('content', '#fafaf8');
+          } else {
+            document.documentElement.setAttribute('data-splash-theme', 'dark');
+            document.documentElement.setAttribute('data-lg-theme', 'dark');
+          }
+        } catch (e) {}
+
         syncShelfViewportHeight();
         window.addEventListener('load', function () {
-          syncShelfViewportHeight();
+          // Synchronously restore persisted dark/light theme before first paint so splash & status bar match
+        try {
+          var savedTheme = window.localStorage && window.localStorage.getItem('books_v3_theme');
+          if (savedTheme === 'light') {
+            document.documentElement.setAttribute('data-splash-theme', 'light');
+            document.documentElement.setAttribute('data-lg-theme', 'light');
+            var tcMeta = document.getElementById('theme-color-meta');
+            if (tcMeta) tcMeta.setAttribute('content', '#fafaf8');
+          } else {
+            document.documentElement.setAttribute('data-splash-theme', 'dark');
+            document.documentElement.setAttribute('data-lg-theme', 'dark');
+          }
+        } catch (e) {}
+
+        syncShelfViewportHeight();
           setTimeout(syncShelfViewportHeight, 120);
           setTimeout(syncShelfViewportHeight, 350);
         });
@@ -134,7 +162,21 @@
           window.visualViewport.addEventListener('scroll', syncShelfViewportHeight);
         }
         window.addEventListener('orientationchange', function () {
-          syncShelfViewportHeight();
+          // Synchronously restore persisted dark/light theme before first paint so splash & status bar match
+        try {
+          var savedTheme = window.localStorage && window.localStorage.getItem('books_v3_theme');
+          if (savedTheme === 'light') {
+            document.documentElement.setAttribute('data-splash-theme', 'light');
+            document.documentElement.setAttribute('data-lg-theme', 'light');
+            var tcMeta = document.getElementById('theme-color-meta');
+            if (tcMeta) tcMeta.setAttribute('content', '#fafaf8');
+          } else {
+            document.documentElement.setAttribute('data-splash-theme', 'dark');
+            document.documentElement.setAttribute('data-lg-theme', 'dark');
+          }
+        } catch (e) {}
+
+        syncShelfViewportHeight();
           setTimeout(syncShelfViewportHeight, 150);
         });
         window.addEventListener('pageshow', syncShelfViewportHeight);
@@ -197,6 +239,11 @@
         height: var(--app-height, 100dvh);
         min-height: var(--app-height, 100dvh);
       }
+      html[data-splash-theme='light'],
+      html[data-splash-theme='light'] body,
+      html[data-splash-theme='light'] #root {
+        background-color: #e3d8c7;
+      }
       #initial-loader {
         position: fixed;
         top: 0;
@@ -218,6 +265,9 @@
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
         transition: opacity 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+      }
+      html[data-splash-theme='light'] #initial-loader {
+        background-color: #fafaf8;
       }
       #initial-loader.is-fading-out {
         opacity: 0;
@@ -264,7 +314,6 @@
         top: 32%;
         width: 42.2857%;
         z-index: 3;
-        animation-delay: 0.16s;
       }
       .init-splash-book {
         position: relative;
@@ -318,13 +367,20 @@
         );
       }
       .init-splash-book-left {
-        transform-origin: 15% 100%;
+        transform-origin: 18% 100%;
         box-shadow:
           inset 0 1px 0.8px rgba(255, 252, 240, 0.55),
           inset 0 -1px 0.8px rgba(255, 250, 235, 0.48),
           0 12px 24px -6px rgba(0, 0, 0, 0.65),
           0 4px 10px -2px rgba(0, 0, 0, 0.45);
-        animation: initSplashNudge 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+        animation: initSplashNudgeLeft 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+      }
+      html[data-splash-theme='light'] .init-splash-book-left {
+        box-shadow:
+          inset 0 1px 0.8px rgba(255, 252, 240, 0.7),
+          inset 0 -1px 0.8px rgba(255, 250, 235, 0.65),
+          0 10px 20px -5px rgba(84, 68, 50, 0.22),
+          0 3px 8px -2px rgba(84, 68, 50, 0.16);
       }
       .init-splash-book-mid {
         background:
@@ -354,14 +410,27 @@
           rgba(236, 224, 208, 0.68) 360deg
         );
       }
+      html[data-splash-theme='light'] .init-splash-book-mid {
+        box-shadow:
+          inset 0 1px 1.2px rgba(255, 246, 232, 0.22),
+          -5px 7px 14px -3px rgba(56, 44, 32, 0.28),
+          0 12px 22px -6px rgba(56, 44, 32, 0.26);
+      }
       .init-splash-book-right {
-        transform-origin: 85% 100%;
+        transform-origin: 82% 100%;
         box-shadow:
           inset 0 1px 0.8px rgba(255, 252, 240, 0.58),
           inset 0 -1px 0.8px rgba(255, 250, 235, 0.52),
           -6px 7px 15px -3px rgba(12, 8, 5, 0.54),
           0 14px 28px -6px rgba(0, 0, 0, 0.7);
-        animation: initSplashSettle 1.16s 0.68s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+        animation: initSplashNudgeRight 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+      }
+      html[data-splash-theme='light'] .init-splash-book-right {
+        box-shadow:
+          inset 0 1px 0.8px rgba(255, 252, 240, 0.72),
+          inset 0 -1px 0.8px rgba(255, 250, 235, 0.68),
+          -4px 5px 12px -3px rgba(56, 44, 32, 0.24),
+          0 11px 22px -5px rgba(84, 68, 50, 0.24);
       }
       .init-splash-label {
         color: #f7f3ec;
@@ -375,6 +444,9 @@
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
         animation: initSplashLabel 0.58s 1.12s cubic-bezier(0.32, 0.72, 0, 1) both;
+      }
+      html[data-splash-theme='light'] .init-splash-label {
+        color: #26201a;
       }
       @keyframes initSplashRise {
         0% {
@@ -420,44 +492,41 @@
           transform: translate3d(0, 0, 0) rotate(-30deg);
         }
       }
-      @keyframes initSplashNudge {
+      @keyframes initSplashNudgeLeft {
         0% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
-        18% {
-          transform: translate3d(-12%, 1.5%, 0) rotate(-11deg);
+        20% {
+          transform: translate3d(-10.5%, 1.2%, 0) rotate(-9.5deg);
         }
-        48% {
-          transform: translate3d(2.6%, -0.3%, 0) rotate(2.8deg);
+        50% {
+          transform: translate3d(2.4%, -0.25%, 0) rotate(2.5deg);
         }
-        74% {
-          transform: translate3d(-2.2%, 0.2%, 0) rotate(-1.9deg);
+        75% {
+          transform: translate3d(-1.9%, 0.15%, 0) rotate(-1.7deg);
         }
         90% {
-          transform: translate3d(0.5%, 0, 0) rotate(0.45deg);
+          transform: translate3d(0.45%, 0, 0) rotate(0.4deg);
         }
         100% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
       }
-      @keyframes initSplashSettle {
+      @keyframes initSplashNudgeRight {
         0% {
           transform: translate3d(0, 0, 0) rotate(0deg);
         }
-        18% {
-          transform: translate3d(4.2%, 0, 0) rotate(3.6deg);
+        20% {
+          transform: translate3d(10.5%, 1.2%, 0) rotate(9.5deg);
         }
-        34% {
-          transform: translate3d(0.4%, 0, 0) rotate(0.3deg);
+        50% {
+          transform: translate3d(-2.4%, -0.25%, 0) rotate(-2.5deg);
         }
-        49% {
-          transform: translate3d(9.5%, 1%, 0) rotate(7.8deg);
+        75% {
+          transform: translate3d(1.9%, 0.15%, 0) rotate(1.7deg);
         }
-        72% {
-          transform: translate3d(-1.8%, 0, 0) rotate(-1.9deg);
-        }
-        88% {
-          transform: translate3d(0.5%, 0, 0) rotate(0.6deg);
+        90% {
+          transform: translate3d(-0.45%, 0, 0) rotate(-0.4deg);
         }
         100% {
           transform: translate3d(0, 0, 0) rotate(0deg);

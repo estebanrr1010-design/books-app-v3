@@ -1030,6 +1030,15 @@ export function getLibraryPMREMEnvironment(gl: THREE.WebGLRenderer): THREE.Textu
 }
 
 // Per-book publisher spine textures WITH metallic foil stamping mask & embossing bump map!
+export const persistentProceduralSpinePBRCache = new Map<
+  string,
+  {
+    map: THREE.CanvasTexture;
+    metalnessMap: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  }
+>();
+
 export function createPublisherSpinePBR(
   title: string,
   author: string,
@@ -1043,6 +1052,10 @@ export function createPublisherSpinePBR(
   bumpMap: THREE.CanvasTexture;
 } {
   const tier = getGlobalActiveQualityTier();
+  const cacheKey = `${tier}|${title}|${author}|${baseColor}|${thickness.toFixed(3)}|${isHardcover ? '1' : '0'}|${foilStyle}`;
+  const cached = persistentProceduralSpinePBRCache.get(cacheKey);
+  if (cached) return cached;
+
   const scaleFactor = tier === 'low' ? 0.5 : tier === 'balanced' ? 0.68 : 1.0;
   const aniso = tier === 'low' ? 2 : tier === 'balanced' ? 4 : 16;
   const w = Math.max(220, Math.min(480, Math.round(thickness * 700)));
@@ -1217,7 +1230,9 @@ export function createPublisherSpinePBR(
   const metalnessMap = new THREE.CanvasTexture(foilMask);
   const bumpMap = new THREE.CanvasTexture(bumpCv);
 
-  return { map, metalnessMap, bumpMap };
+  const result = { map, metalnessMap, bumpMap };
+  persistentProceduralSpinePBRCache.set(cacheKey, result);
+  return result;
 }
 
 export function createPublisherFrontCoverTexture(
