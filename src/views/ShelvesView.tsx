@@ -159,9 +159,9 @@ export function ShelvesView({
             marginBottom: 22
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
             <AppLogoBadge size={isMobile ? 34 : 38} isLight={isLight} />
-            <div>
+            <div style={{ minWidth: 0 }}>
               <h1
                 style={{
                   margin: 0,
@@ -182,11 +182,15 @@ export function ShelvesView({
                   fontSize: 13,
                   fontWeight: 500,
                   color: hig.labelSecondary,
-                  marginTop: 2
+                  marginTop: 2,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
                 }}
               >
                 {shelves.length} {shelves.length === 1 ? 'collection' : 'collections'} ·{' '}
-                {allBooks.length} {allBooks.length === 1 ? 'book' : 'books'} total
+                {allBooks.length} {allBooks.length === 1 ? 'book' : 'books'}
+                {isMobile ? '' : ' total'}
               </div>
             </div>
           </div>
@@ -200,7 +204,8 @@ export function ShelvesView({
             className="hig-press"
             style={{
               minHeight: 44,
-              padding: '0 18px',
+              flexShrink: 0,
+              padding: isMobile ? '0 15px' : '0 18px',
               borderRadius: 999,
               border: isFestive
                 ? '1px solid rgba(223, 180, 106, 0.48)'
@@ -501,7 +506,7 @@ export function ShelvesView({
                   {!isRenaming && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0, margin: -6 }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}
                     >
                       <button
                         type="button"

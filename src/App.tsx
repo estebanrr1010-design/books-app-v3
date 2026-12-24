@@ -96,6 +96,7 @@ import {
 } from './notifications/liveReadingActivity';
 import {
   AppLogoBadge,
+  SplashBooksLogo,
   HigCloseButton,
   HigSwitch,
   IconBell,
@@ -136,7 +137,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.0';
+const APP_BUILD_VERSION = 'v3.0.1';
 
 function detectIsIOSDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -465,10 +466,14 @@ function MainShelfApp() {
       navigator.storage.persist().catch(() => {});
     }
 
+    // Let the animated splash logo finish its tilt (shorter when Reduce Motion is on)
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
     const timer = setTimeout(() => {
       setLoadingFadeOut(true);
       setTimeout(() => setIsLoading(false), 500);
-    }, 700);
+    }, prefersReducedMotion ? 700 : 2050);
     return () => clearTimeout(timer);
   }, []);
 
@@ -1058,7 +1063,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v1');
+          const shellCache = await window.caches.open('books-app-v3-shell-v2');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2280,7 +2285,6 @@ function MainShelfApp() {
   // Liquid Glass tab bar: a glass "droplet" glides & morphs between segments
   const tabBarRef = useRef<HTMLDivElement>(null);
   const [tabDroplet, setTabDroplet] = useState<{ x: number; w: number } | null>(null);
-  const [isDropletMoving, setIsDropletMoving] = useState(false);
   useLayoutEffect(() => {
     const bar = tabBarRef.current;
     if (!bar) return;
@@ -2289,14 +2293,6 @@ function MainShelfApp() {
     const next = { x: btn.offsetLeft, w: btn.offsetWidth };
     setTabDroplet((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
   }, [activeTab, isMobile, isNavCompact, windowWidth, unseenSavedCount]);
-  const prevDropletTabRef = useRef<AppTab>(activeTab);
-  useEffect(() => {
-    if (prevDropletTabRef.current === activeTab) return;
-    prevDropletTabRef.current = activeTab;
-    setIsDropletMoving(true);
-    const t = window.setTimeout(() => setIsDropletMoving(false), 560);
-    return () => window.clearTimeout(t);
-  }, [activeTab]);
 
   return (
     <div
@@ -2461,89 +2457,10 @@ function MainShelfApp() {
             pointerEvents: loadingFadeOut ? 'none' : 'all'
           }}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-            <img
-              src="./app-logo.png?v=3.0.0"
-              alt="Shelf"
-              width={76}
-              height={76}
-              style={{
-                width: 76,
-                height: 76,
-                borderRadius: 17,
-                objectFit: 'cover',
-                background: '#f7f7f4',
-                boxShadow: '0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 250, 242, 0.14)'
-              }}
-            />
-            <svg
-              width={0}
-              height={0}
-              viewBox={isFestiveSkin ? '-18 -10 84 57' : '0 0 48 48'}
-              fill="none"
-              stroke="#f5f0e8"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              style={{ display: 'none' }}
-            >
-              <path d="M6 6v36" />
-              <path d="M42 6v36" />
-              <path d="M6 18h36" />
-              <path d="M6 32h36" />
-              <path d="M6 42h36" />
-              <path d="M12 18V9h4v9" />
-              <path d="M16 18V9h4v9" />
-              <path d="M22 18l4-8h4l-4 8" />
-              <path d="M28 32v-10h4v10" />
-              <path d="M32 32v-10h4v10" />
-              <path d="M13 32l-3-9h4l3 9" />
-
-              {isFestiveSkin && (
-                <g>
-                  {/* 3 Bigger, Whisper-Thin Line-Drawn Snowflakes */}
-                  <g transform="translate(-8.2 7.6) scale(1.38)" strokeWidth="0.64">
-                    <path d="M0 -3.4V3.4M-2.94 -1.7L2.94 1.7M-2.94 1.7L2.94 -1.7" />
-                    <path d="M-0.95 -2.35L0 -1.65L0.95 -2.35M-0.95 2.35L0 1.65L0.95 2.35" />
-                    <path d="M-2.5 -0.35L-1.45 -0.84L-1.55 -1.95M2.5 0.35L1.45 0.84L1.55 1.95" />
-                    <path d="M-1.55 1.95L-1.45 0.84L-2.5 0.35M1.55 -1.95L1.45 -0.84L2.5 -0.35" />
-                  </g>
-
-                  <g transform="translate(57.4 30.4) scale(1.38)" strokeWidth="0.62">
-                    <path d="M0 -3.0V3.0M-2.6 -1.5L2.6 1.5M-2.6 1.5L2.6 -1.5" />
-                    <path d="M-0.82 -2.05L0 -1.45L0.82 -2.05M-0.82 2.05L0 1.45L0.82 2.05" />
-                    <path d="M-2.18 -0.3L-1.28 -0.74L-1.36 -1.7M2.18 0.3L1.28 0.74L1.36 1.7" />
-                    <path d="M-1.36 1.7L-1.28 0.74L-2.18 0.3M1.36 -1.7L1.28 -0.74L2.18 -0.3" />
-                  </g>
-
-                  <g transform="translate(-10.8 31.2) scale(1.42)" strokeWidth="0.58">
-                    <path d="M0 -2.1V2.1M-1.82 -1.05L1.82 1.05M-1.82 1.05L1.82 -1.05" />
-                  </g>
-
-                  {/* Bigger Pure Line-Drawing Christmas Hat: No Inner Line, Natural Fabric Crinkle at the Bend */}
-                  <g transform="translate(40.9 8.1) rotate(24) scale(1.12)" strokeWidth="1.78">
-                    <path
-                      d="M -7.6 -1.6 C -6.9 -11.8 0.4 -16.8 6.8 -13.6 C 7.7 -13.1 8.3 -12.3 9.2 -12.4 C 10.4 -12.5 11.7 -11.6 13.0 -10.1 C 14.8 -8.1 16.0 -5.8 16.7 -3.4 C 14.9 -4.9 13.1 -5.4 11.5 -6.8 C 10.7 -5.3 9.6 -5.1 8.9 -6.2 C 8.2 -4.5 7.9 -3.1 7.6 -1.6 Z"
-                      fill="#0e0b09"
-                    />
-
-                    <path
-                      d="M -8.6 -1.2 C -10.0 -0.6 -10.0 1.3 -8.5 1.9 C -7.7 3.1 -5.6 3.2 -4.5 2.1 C -3.3 3.3 -1.1 3.3 0.0 2.1 C 1.1 3.3 3.3 3.3 4.5 2.1 C 5.6 3.2 7.7 3.1 8.5 1.9 C 10.0 1.3 10.0 -0.6 8.6 -1.2 C 7.7 -2.6 5.5 -2.8 4.4 -1.7 C 3.2 -3.0 1.1 -3.0 0.0 -1.8 C -1.1 -3.0 -3.2 -3.0 -4.4 -1.7 C -5.5 -2.8 -7.7 -2.6 -8.6 -1.2 Z"
-                      fill="#0e0b09"
-                    />
-
-                    <g transform="translate(17.5 -1.3)" strokeWidth="1.70">
-                      <path
-                        d="M 2.35 0 C 3.65 1.32 2.98 2.98 1.18 2.04 C 0.68 3.82 -0.68 3.82 -1.18 2.04 C -2.98 2.98 -3.65 1.32 -2.35 0 C -3.65 -1.32 -2.98 -2.98 -1.18 -2.04 C -0.68 -3.82 0.68 -3.82 1.18 -2.04 C 2.98 -2.98 3.65 -1.32 2.35 0 Z"
-                        fill="#0e0b09"
-                      />
-                    </g>
-                  </g>
-                </g>
-              )}
-            </svg>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 26 }}>
+            <SplashBooksLogo width={isMobile ? 132 : 156} />
             <div
+              className="splash-label"
               style={{
                 color: '#f7f3ec',
                 fontSize: 13,
@@ -2730,6 +2647,7 @@ function MainShelfApp() {
           aria-label="Sections"
           style={{
             position: 'relative',
+            overflow: 'hidden',
             display: 'flex',
             alignItems: 'center',
             gap: 3,
@@ -2745,10 +2663,10 @@ function MainShelfApp() {
           {tabDroplet && (
             <span
               aria-hidden="true"
-              className={`lg-droplet${isDropletMoving ? ' lg-droplet-moving' : ''}`}
+              className="lg-droplet"
               style={{
                 width: tabDroplet.w,
-                translate: `${tabDroplet.x}px 0`,
+                transform: `translateX(${tabDroplet.x}px)`,
                 ...(isFestiveSkin
                   ? {
                       background: 'rgba(42, 86, 54, 0.66)',
@@ -2774,10 +2692,7 @@ function MainShelfApp() {
               justifyContent: 'center',
               padding: isMobile ? '0 14px' : '0 16px',
               borderRadius: 999,
-              border:
-                activeTab === 'shelf' && isFestiveSkin
-                  ? '1px solid rgba(223, 180, 106, 0.44)'
-                  : '1px solid transparent',
+              border: '1px solid transparent',
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
@@ -2814,10 +2729,7 @@ function MainShelfApp() {
               justifyContent: 'center',
               padding: isMobile ? '0 14px' : '0 16px',
               borderRadius: 999,
-              border:
-                activeTab === 'reading-room' && isFestiveSkin
-                  ? '1px solid rgba(223, 180, 106, 0.44)'
-                  : '1px solid transparent',
+              border: '1px solid transparent',
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
@@ -2867,10 +2779,7 @@ function MainShelfApp() {
               justifyContent: 'center',
               padding: isMobile ? '0 14px' : '0 16px',
               borderRadius: 999,
-              border:
-                activeTab === 'shelves' && isFestiveSkin
-                  ? '1px solid rgba(223, 180, 106, 0.44)'
-                  : '1px solid transparent',
+              border: '1px solid transparent',
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
@@ -3251,6 +3160,8 @@ function MainShelfApp() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      rowGap: 6,
                       gap: 8
                     }}
                   >
@@ -3274,7 +3185,7 @@ function MainShelfApp() {
                           fontSize: 13,
                           fontVariantNumeric: 'tabular-nums',
                           fontFamily: 'inherit',
-                          colorScheme: 'dark'
+                          colorScheme: isLight ? 'light' : 'dark'
                         }}
                       />
                       {notifPrefs.streakReminderEnabled && (
@@ -5955,10 +5866,12 @@ function MainShelfApp() {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
+                      justifyContent: 'center',
+                      flexWrap: 'wrap',
+                      rowGap: 8,
                       gap: 12,
                       padding: '8px 10px 8px 16px',
-                      borderRadius: 999,
+                      borderRadius: 26,
                       background: uiPillBg,
                       backdropFilter: 'var(--lg-backdrop-strong)',
                       WebkitBackdropFilter: 'var(--lg-backdrop-strong)',

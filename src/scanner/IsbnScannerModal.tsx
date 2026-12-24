@@ -625,10 +625,9 @@ function AddBookModalInner({
       aria-label={isEditMode ? 'Edit Book' : 'Add Book'}
       style={{
         position: 'fixed',
-        top: 'var(--vv-top, 0px)',
-        left: 0,
-        right: 0,
-        height: 'var(--vv-height, var(--app-height, 100dvh))',
+        inset: 0,
+        height: 'var(--app-height, 100dvh)',
+        minHeight: '100%',
         background: hig.scrimBg,
         backdropFilter: 'blur(16px)',
         WebkitBackdropFilter: 'blur(16px)',
@@ -636,7 +635,9 @@ function AddBookModalInner({
         justifyContent: 'center',
         alignItems: isMobile ? 'flex-start' : 'center',
         zIndex: 1000,
-        paddingTop: isMobile ? 'max(14px, calc(env(safe-area-inset-top, 0px) + 12px))' : 20,
+        paddingTop: isMobile
+          ? 'calc(var(--vv-top, 0px) + max(14px, calc(env(safe-area-inset-top, 0px) + 12px)))'
+          : 20,
         paddingBottom: isMobile ? 14 : 20,
         paddingLeft: isMobile ? 14 : 20,
         paddingRight: isMobile ? 14 : 20,

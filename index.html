@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.0" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.0" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.0" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.0" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.0.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.1" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.1" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.1" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.1" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.1" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -202,29 +202,31 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 18px;
+        gap: 26px;
         z-index: 999999;
       }
       #initial-loader-icon {
-        width: 76px;
-        height: 76px;
-        border-radius: 17px;
-        object-fit: cover;
-        background: #f7f7f4;
-        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 250, 242, 0.14);
+        display: block;
+        overflow: visible;
       }
     </style>
   </head>
   <body>
     <div id="root">
       <div id="initial-loader">
-        <img
+        <!-- Transparent logo in its upright start pose; the React splash animates the tilt -->
+        <svg
           id="initial-loader-icon"
-          src="./app-logo.png?v=3.0.0"
-          alt="Shelf"
-          width="76"
-          height="76"
-        />
+          width="140"
+          height="120"
+          viewBox="0 0 350 300"
+          role="img"
+          aria-label="Shelf"
+        >
+          <rect x="10" y="10" width="148" height="200" rx="30" fill="#d5c2aa" />
+          <rect x="100" y="54" width="150" height="200" rx="30" fill="#6e5f4f" />
+          <rect x="192" y="96" width="148" height="200" rx="30" fill="#d5c2aa" />
+        </svg>
         <div
           style="
             color: #f5f0e8;
@@ -232,6 +234,7 @@
             font-weight: 600;
             letter-spacing: 0.22em;
             text-transform: uppercase;
+            opacity: 0;
           "
         >
           Shelf

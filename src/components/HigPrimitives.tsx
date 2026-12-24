@@ -161,7 +161,7 @@ export function AppLogoBadge({
   const radius = Math.round(size * 0.235);
   return (
     <img
-      src="./app-logo.png?v=3.0.0"
+      src="./app-logo.png?v=3.0.1"
       alt=""
       width={size}
       height={size}
@@ -552,6 +552,77 @@ export function IconSpeaker({ size = 14, high = true }: { size?: number; high?: 
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
         </>
       )}
+    </svg>
+  );
+}
+
+/**
+ * Transparent app logo (no white tile) built from the icon geometry.
+ * `animated` plays the splash sequence: books rise, the middle one tips into
+ * its leaning icon pose and the neighbours react. Static = start (upright) pose.
+ */
+export function SplashBooksLogo({
+  width = 140,
+  animated = true,
+  upright = false
+}: {
+  width?: number;
+  animated?: boolean;
+  upright?: boolean;
+}) {
+  const height = Math.round((width * 300) / 350);
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox="0 0 350 300"
+      role="img"
+      aria-label="Shelf"
+      className={animated ? 'splash-books' : undefined}
+      style={{ overflow: 'visible', display: 'block' }}
+    >
+      <g className="splash-rise splash-rise-1">
+        <rect
+          className="splash-book splash-book-left"
+          x="10"
+          y="10"
+          width="148"
+          height="200"
+          rx="30"
+          fill="#d5c2aa"
+        />
+      </g>
+      <g className="splash-rise splash-rise-2">
+        <rect
+          className="splash-book splash-book-mid"
+          x="100"
+          y="54"
+          width="150"
+          height="200"
+          rx="30"
+          fill="#6e5f4f"
+          style={
+            animated
+              ? undefined
+              : {
+                  transformBox: 'fill-box',
+                  transformOrigin: '50% 50%',
+                  transform: upright ? 'none' : 'rotate(-30deg)'
+                }
+          }
+        />
+      </g>
+      <g className="splash-rise splash-rise-3">
+        <rect
+          className="splash-book splash-book-right"
+          x="192"
+          y="96"
+          width="148"
+          height="200"
+          rx="30"
+          fill="#d5c2aa"
+        />
+      </g>
     </svg>
   );
 }

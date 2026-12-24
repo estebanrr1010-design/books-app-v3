@@ -357,30 +357,25 @@ select.hig-select-light {
   }
 }
 
-/* Morphing selection "droplet" that glides between segments */
+/* Selection "droplet" that glides between segments.
+   Border, rim highlight and fill are ONE box (border-box) moved by ONE transform
+   with ONE non-overshooting curve, so the edge and the inside always travel
+   together and can never spill outside the track. */
 .lg-droplet {
   position: absolute;
   top: 4px;
   bottom: 4px;
   left: 0;
+  box-sizing: border-box;
   border-radius: 999px;
   pointer-events: none;
   background: var(--lg-selected);
   box-shadow: var(--lg-shadow-selected);
   transition:
-    translate 0.55s var(--lg-spring-bouncy),
-    width 0.55s var(--lg-spring),
+    transform 0.36s var(--lg-ease),
+    width 0.36s var(--lg-ease),
     background-color 0.3s ease;
-  will-change: translate, width;
-}
-.lg-droplet.lg-droplet-moving {
-  animation: lgDropletStretch 0.55s var(--lg-spring);
-}
-@keyframes lgDropletStretch {
-  0% { scale: 1 1; }
-  35% { scale: 1.12 0.86; }
-  70% { scale: 0.97 1.04; }
-  100% { scale: 1 1; }
+  will-change: transform, width;
 }
 
 /* Scroll edge effect: soft progressive blur instead of a hard bar */
@@ -404,8 +399,7 @@ select.hig-select-light {
 @media (prefers-reduced-motion: reduce) {
   .lg-touch,
   .lg-release,
-  .lg-materialize,
-  .lg-droplet.lg-droplet-moving {
+  .lg-materialize {
     animation: none !important;
   }
   .lg-touch::after {
@@ -414,5 +408,82 @@ select.hig-select-light {
   .lg-droplet,
   .lg-nav {
     transition-duration: 0.01s !important;
+  }
+}
+
+/* ============================================================================
+   SPLASH: animated logo — three upright books, the middle one tips over and
+   comes to rest leaning (the app icon pose); neighbours react to the contact.
+   Geometry mirrors the app icon exactly (end pose = icon).
+   ============================================================================ */
+.splash-books .splash-rise,
+.splash-books .splash-book {
+  transform-box: fill-box;
+}
+
+.splash-books .splash-rise {
+  transform-origin: 50% 100%;
+  animation: splashRise 0.62s var(--lg-spring) both;
+}
+.splash-books .splash-rise-2 { animation-delay: 0.07s; }
+.splash-books .splash-rise-3 { animation-delay: 0.14s; }
+
+@keyframes splashRise {
+  from { opacity: 0; transform: translateY(22px) scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Middle book: final resting tilt = icon pose (-30deg about its centre) */
+.splash-books .splash-book-mid {
+  transform-origin: 50% 50%;
+  transform: rotate(-30deg);
+  animation: splashTilt 0.95s 0.62s cubic-bezier(0.5, 0, 0.25, 1) both;
+}
+@keyframes splashTilt {
+  0% { transform: rotate(0deg); }
+  18% { transform: rotate(3deg); }        /* tiny wind-up before tipping */
+  56% { transform: rotate(-34.5deg); }    /* falls and overshoots onto the left book */
+  74% { transform: rotate(-28.2deg); }    /* rebounds */
+  88% { transform: rotate(-30.8deg); }
+  100% { transform: rotate(-30deg); }
+}
+
+/* Left book: takes the hit — nudged left, rocks, settles */
+.splash-books .splash-book-left {
+  transform-origin: 20% 100%;
+  animation: splashNudge 0.8s 1.08s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+}
+@keyframes splashNudge {
+  0% { transform: none; }
+  28% { transform: translateX(-6px) rotate(-4deg); }
+  62% { transform: translateX(1px) rotate(0.9deg); }
+  100% { transform: none; }
+}
+
+/* Right book: gets a small bump from the falling book's base */
+.splash-books .splash-book-right {
+  transform-origin: 80% 100%;
+  animation: splashSettle 0.7s 1.12s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+}
+@keyframes splashSettle {
+  0% { transform: none; }
+  32% { transform: translateX(3px) rotate(1.6deg); }
+  68% { transform: rotate(-0.5deg); }
+  100% { transform: none; }
+}
+
+.splash-label {
+  animation: splashLabel 0.6s 1.05s var(--lg-ease) both;
+}
+@keyframes splashLabel {
+  from { opacity: 0; transform: translateY(6px); letter-spacing: 0.34em; }
+  to { opacity: 1; transform: none; letter-spacing: 0.22em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-books .splash-rise,
+  .splash-books .splash-book,
+  .splash-label {
+    animation: none !important;
   }
 }

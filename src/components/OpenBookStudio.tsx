@@ -807,7 +807,7 @@ export function OpenBookStudio({
                 style={{
                   background: '#0e0b09',
                   borderRadius: 16,
-                  padding: 8,
+                  padding: 22,
                   display: 'flex',
                   justifyContent: 'center',
                   alignItems: 'center'
@@ -826,7 +826,6 @@ export function OpenBookStudio({
                     position: 'relative',
                     display: 'inline-block',
                     maxHeight: isMobile ? '48vh' : '52vh',
-                    overflow: 'hidden',
                     borderRadius: 10,
                     touchAction: 'none',
                     userSelect: 'none'
@@ -838,10 +837,35 @@ export function OpenBookStudio({
                     style={{
                       display: 'block',
                       maxWidth: '100%',
-                      maxHeight: isMobile ? '48vh' : '52vh',
+                      maxHeight: isMobile ? '44vh' : '50vh',
+                      borderRadius: 10,
                       pointerEvents: 'none'
                     }}
                   />
+
+                  {/* Dim layer clipped to the photo, so handles can extend past the edges unclipped */}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      overflow: 'hidden',
+                      borderRadius: 10,
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${cropBox.x * 100}%`,
+                        top: `${cropBox.y * 100}%`,
+                        width: `${cropBox.w * 100}%`,
+                        height: `${cropBox.h * 100}%`,
+                        borderRadius: 4,
+                        boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)'
+                      }}
+                    />
+                  </div>
 
                   <div
                     onPointerDown={(e) => {
@@ -856,7 +880,6 @@ export function OpenBookStudio({
                       width: `${cropBox.w * 100}%`,
                       height: `${cropBox.h * 100}%`,
                       border: '2px solid #9ec7a7',
-                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
                       borderRadius: 4,
                       cursor: 'move',
                       boxSizing: 'border-box'

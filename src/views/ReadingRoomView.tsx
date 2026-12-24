@@ -527,6 +527,7 @@ export function ReadingRoomView({
             aria-label="Reading Room Views"
             style={{
               position: 'relative',
+              overflow: 'hidden',
               display: 'flex',
               gap: 4,
               padding: 4,
@@ -543,7 +544,7 @@ export function ReadingRoomView({
                 className="lg-droplet"
                 style={{
                   width: segDroplet.w,
-                  translate: `${segDroplet.x}px 0`,
+                  transform: `translateX(${segDroplet.x}px)`,
                   borderRadius: 9.5,
                   background: hig.activeSegmentBg,
                   border:
@@ -560,9 +561,9 @@ export function ReadingRoomView({
             )}
             {(
               [
-                { id: 'covers', label: 'Cover Table' },
-                { id: 'commonplace', label: 'Saved Pages' },
-                { id: 'spectrum', label: 'Spine Spectrum' }
+                { id: 'covers', label: isMobile ? 'Covers' : 'Cover Table' },
+                { id: 'commonplace', label: isMobile ? 'Saved' : 'Saved Pages' },
+                { id: 'spectrum', label: isMobile ? 'Spectrum' : 'Spine Spectrum' }
               ] as Array<{ id: SubViewMode; label: string }>
             ).map((tab) => {
               const active = subView === tab.id;
@@ -583,8 +584,10 @@ export function ReadingRoomView({
                   className="hig-press"
                   style={{
                     flex: isMobile ? 1 : 'initial',
+                    minWidth: 0,
+                    whiteSpace: 'nowrap',
                     minHeight: 36,
-                    padding: isMobile ? '0 10px' : '0 16px',
+                    padding: isMobile ? '0 8px' : '0 16px',
                     borderRadius: 9.5,
                     border: '1px solid transparent',
                     position: 'relative',
@@ -624,7 +627,14 @@ export function ReadingRoomView({
           </div>
 
           {/* Search + Dropdown Filter & Sort (44pt height) */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              alignItems: 'center',
+              flexWrap: isMobile ? 'wrap' : 'nowrap'
+            }}
+          >
             <div
               style={{
                 display: 'flex',
@@ -635,8 +645,8 @@ export function ReadingRoomView({
                 background: cardBg,
                 border: cardBorder,
                 borderRadius: 12,
-                flex: 1,
-                minWidth: isMobile ? 140 : 210,
+                flex: isMobile ? '1 1 100%' : 1,
+                minWidth: isMobile ? 0 : 210,
                 boxShadow: isLight ? '0 1px 3px rgba(42,31,20,0.04)' : 'none'
               }}
             >
@@ -984,7 +994,7 @@ export function ReadingRoomView({
                       style={{
                         fontSize: 12.5,
                         color: secondaryText,
-                        marginBottom: 10,
+                        marginBottom: 6,
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis'
@@ -992,23 +1002,17 @@ export function ReadingRoomView({
                     >
                       {book.author}
                     </div>
-                  </div>
-
-                  {/* Apple HIG 44x44pt Hit-Area Footer Actions with SF Vector Symbols */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <span
+                    <div
                       style={{
+                        minHeight: 18,
                         fontSize: 12,
                         color: hig.accentWarm,
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 5
+                        gap: 5,
+                        marginBottom: 12,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden'
                       }}
                     >
                       <span>{'★'.repeat(book.rating)}</span>
@@ -1017,9 +1021,11 @@ export function ReadingRoomView({
                           ♥
                         </span>
                       )}
-                    </span>
+                    </div>
+                  </div>
 
-                    <div style={{ display: 'flex', gap: 2, margin: -6 }}>
+                  {/* Full-width 44pt footer actions (no edge-hugging, never overlaps rating) */}
+                  <div style={{ display: 'flex', gap: 8 }}>
                       <button
                         type="button"
                         onClick={() => {
@@ -1032,7 +1038,8 @@ export function ReadingRoomView({
                         aria-label={`Open saved pages for ${book.title}`}
                         className="hig-press"
                         style={{
-                          width: 44,
+                          flex: 1,
+                          minWidth: 0,
                           height: 44,
                           padding: 0,
                           border: 'none',
@@ -1045,9 +1052,9 @@ export function ReadingRoomView({
                       >
                         <span
                           style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: 10,
+                            width: '100%',
+                            height: 40,
+                            borderRadius: 12,
                             border: cardBorder,
                             background: hig.subtleFill,
                             color: primaryText,
@@ -1072,7 +1079,8 @@ export function ReadingRoomView({
                         aria-label={`Locate ${book.title} on 3D Shelf`}
                         className="hig-press"
                         style={{
-                          width: 44,
+                          flex: 1,
+                          minWidth: 0,
                           height: 44,
                           padding: 0,
                           border: 'none',
@@ -1085,9 +1093,9 @@ export function ReadingRoomView({
                       >
                         <span
                           style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: 10,
+                            width: '100%',
+                            height: 40,
+                            borderRadius: 12,
                             border: cardBorder,
                             background: hig.subtleFill,
                             color: primaryText,
@@ -1099,7 +1107,6 @@ export function ReadingRoomView({
                           <IconShelf3D size={15} />
                         </span>
                       </button>
-                    </div>
                   </div>
                 </div>
               );
@@ -1735,10 +1742,11 @@ export function ReadingRoomView({
                         </div>
                       </div>
 
-                      {/* 44pt Action Buttons Bar */}
+                      {/* 44pt Action Buttons Bar (2x2 grid on phones so labels never clip) */}
                       <div
                         style={{
-                          display: 'flex',
+                          display: isMobile ? 'grid' : 'flex',
+                          gridTemplateColumns: isMobile ? '1fr 1fr' : undefined,
                           flexWrap: 'nowrap',
                           gap: 8,
                           alignItems: 'center',
@@ -1833,7 +1841,7 @@ export function ReadingRoomView({
                           aria-label="Open Saved Pages"
                           className="hig-press"
                           style={{
-                            width: 44,
+                            width: isMobile ? '100%' : 44,
                             height: 44,
                             flexShrink: 0,
                             borderRadius: 12,
@@ -1859,7 +1867,7 @@ export function ReadingRoomView({
                           aria-label="Locate on 3D Shelf"
                           className="hig-press"
                           style={{
-                            width: 44,
+                            width: isMobile ? '100%' : 44,
                             height: 44,
                             flexShrink: 0,
                             borderRadius: 12,
@@ -2433,7 +2441,6 @@ export function ReadingRoomView({
                             style={{
                               width: 44,
                               height: 44,
-                              marginRight: -6,
                               padding: 0,
                               border: 'none',
                               background: 'transparent',

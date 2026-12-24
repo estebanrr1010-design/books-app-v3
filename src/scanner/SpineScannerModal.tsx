@@ -462,7 +462,7 @@ export function SpineScannerModal({
               style={{
                 background: '#0e0b09',
                 borderRadius: 16,
-                padding: 8,
+                padding: 22,
                 display: 'flex',
                 justifyContent: 'center',
                 alignItems: 'center'
@@ -481,7 +481,6 @@ export function SpineScannerModal({
                   position: 'relative',
                   display: 'inline-block',
                   maxHeight: 310,
-                  overflow: 'hidden',
                   borderRadius: 10,
                   touchAction: 'none',
                   userSelect: 'none'
@@ -493,10 +492,34 @@ export function SpineScannerModal({
                   style={{
                     display: 'block',
                     maxWidth: '100%',
-                    maxHeight: 310,
+                    maxHeight: 300,
+                    borderRadius: 10,
                     pointerEvents: 'none'
                   }}
                 />
+
+                {/* Dim layer clipped to the photo, so edge handles stay fully visible */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    overflow: 'hidden',
+                    borderRadius: 10,
+                    pointerEvents: 'none'
+                  }}
+                >
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: `${crop.x * 100}%`,
+                      top: `${crop.y * 100}%`,
+                      width: `${crop.w * 100}%`,
+                      height: `${crop.h * 100}%`,
+                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)'
+                    }}
+                  />
+                </div>
 
                 <div
                   onPointerDown={(e) => {
@@ -511,7 +534,6 @@ export function SpineScannerModal({
                     width: `${crop.w * 100}%`,
                     height: `${crop.h * 100}%`,
                     border: '2px solid #9ec7a7',
-                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
                     cursor: 'move',
                     boxSizing: 'border-box'
                   }}
