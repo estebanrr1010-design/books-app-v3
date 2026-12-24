@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.4" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.4" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.4" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.4" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.0.4" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.0.5" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.0.5" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.0.5" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.0.5" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.0.5" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -301,19 +301,21 @@
         top: 3.3333%;
         width: 42.2857%;
         z-index: 1;
+        animation-delay: 0s;
       }
       .init-splash-slot-2 {
         left: 28.5714%;
         top: 18%;
         width: 42.8571%;
         z-index: 2;
-        animation-delay: 0.08s;
+        animation-delay: 0.16s;
       }
       .init-splash-slot-3 {
         left: 54.8571%;
         top: 32%;
         width: 42.2857%;
         z-index: 3;
+        animation-delay: 0.32s;
       }
       .init-splash-book {
         position: relative;
@@ -373,7 +375,7 @@
           inset 0 -1px 0.8px rgba(255, 250, 235, 0.48),
           0 12px 24px -6px rgba(0, 0, 0, 0.65),
           0 4px 10px -2px rgba(0, 0, 0, 0.45);
-        animation: initSplashNudgeLeft 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+        animation: initSplashNudgeLeft 0.73s 1.37s cubic-bezier(0.25, 0.8, 0.25, 1) both;
       }
       html[data-splash-theme='light'] .init-splash-book-left {
         box-shadow:
@@ -392,7 +394,7 @@
           inset 0 1px 1.2px rgba(255, 246, 232, 0.18),
           -6px 8px 16px -3px rgba(10, 7, 4, 0.56),
           0 14px 26px -6px rgba(0, 0, 0, 0.68);
-        animation: initSplashTilt 1.26s 0.56s cubic-bezier(0.42, 0, 0.2, 1) both;
+        animation: initSplashTilt 1.26s 0.8s cubic-bezier(0.42, 0, 0.2, 1) both;
       }
       .init-splash-book-mid::after {
         background: conic-gradient(
@@ -423,7 +425,7 @@
           inset 0 -1px 0.8px rgba(255, 250, 235, 0.52),
           -6px 7px 15px -3px rgba(12, 8, 5, 0.54),
           0 14px 28px -6px rgba(0, 0, 0, 0.7);
-        animation: initSplashNudgeRight 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+        animation: initSplashNudgeRight 0.73s 1.37s cubic-bezier(0.25, 0.8, 0.25, 1) both;
       }
       html[data-splash-theme='light'] .init-splash-book-right {
         box-shadow:
@@ -443,7 +445,7 @@
         will-change: transform, opacity;
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
-        animation: initSplashLabel 0.58s 1.12s cubic-bezier(0.32, 0.72, 0, 1) both;
+        animation: initSplashLabel 0.58s 1.36s cubic-bezier(0.32, 0.72, 0, 1) both;
       }
       html[data-splash-theme='light'] .init-splash-label {
         color: #26201a;
@@ -454,7 +456,7 @@
           transform: translate3d(0, 26%, 0) scale3d(0.78, 0.78, 1);
         }
         62% {
-          opacity: 1;
+          opacity: 0.94;
           transform: translate3d(0, -5.5%, 0) scale3d(1.035, 1.035, 1);
         }
         82% {

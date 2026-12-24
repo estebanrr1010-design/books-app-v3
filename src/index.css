@@ -423,8 +423,9 @@ select.hig-select-light {
   -webkit-backface-visibility: hidden;
   animation: splashRise 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.splash-books .splash-rise-2 { animation-delay: 0.08s; }
-.splash-books .splash-rise-3 { animation-delay: 0s; }
+.splash-books .splash-rise-1 { animation-delay: 0s; }
+.splash-books .splash-rise-2 { animation-delay: 0.16s; }
+.splash-books .splash-rise-3 { animation-delay: 0.32s; }
 
 .splash-book {
   position: relative;
@@ -517,7 +518,7 @@ select.hig-select-light {
 
 @keyframes splashRise {
   0% { opacity: 0; transform: translate3d(0, 26%, 0) scale3d(0.78, 0.78, 1); }
-  62% { opacity: 1; transform: translate3d(0, -5.5%, 0) scale3d(1.035, 1.035, 1); }
+  62% { opacity: 0.94; transform: translate3d(0, -5.5%, 0) scale3d(1.035, 1.035, 1); }
   82% { opacity: 1; transform: translate3d(0, 1.4%, 0) scale3d(0.992, 0.992, 1); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
 }
@@ -525,7 +526,7 @@ select.hig-select-light {
 /* Middle book: teeters right, slams left onto the left book, rebounds, settles at -30deg */
 .splash-books .splash-book-mid {
   transform-origin: 50% 50%;
-  animation: splashTilt 1.26s 0.56s cubic-bezier(0.42, 0, 0.2, 1) both;
+  animation: splashTilt 1.26s 0.8s cubic-bezier(0.42, 0, 0.2, 1) both;
 }
 @keyframes splashTilt {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
@@ -541,7 +542,7 @@ select.hig-select-light {
 /* Top-left & bottom-right books react in exact mirror symmetry on impact */
 .splash-books .splash-book-left {
   transform-origin: 18% 100%;
-  animation: splashNudgeLeft 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: splashNudgeLeft 0.73s 1.37s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 @keyframes splashNudgeLeft {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
@@ -554,7 +555,7 @@ select.hig-select-light {
 
 .splash-books .splash-book-right {
   transform-origin: 82% 100%;
-  animation: splashNudgeRight 0.73s 1.13s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: splashNudgeRight 0.73s 1.37s cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 @keyframes splashNudgeRight {
   0% { transform: translate3d(0, 0, 0) rotate(0deg); }
@@ -569,7 +570,7 @@ select.hig-select-light {
   will-change: transform, opacity;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  animation: splashLabel 0.58s 1.12s cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: splashLabel 0.58s 1.36s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 @keyframes splashLabel {
   0% { opacity: 0; transform: translate3d(0, 8px, 0) scale3d(1.1, 1, 1); }

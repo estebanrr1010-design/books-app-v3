@@ -7,7 +7,7 @@ function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0
   const prefersReduced =
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-  const targetMs = prefersReduced ? 160 : 1880
+  const targetMs = prefersReduced ? 160 : 2120
   const startMs =
     (window as Window & { __SHELF_SPLASH_START__?: number }).__SHELF_SPLASH_START__ ?? 0
   const elapsed = Math.max(0, performance.now() - startMs)
