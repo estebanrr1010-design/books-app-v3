@@ -1,6 +1,7 @@
-// Shelf Smart Push Cloudflare Worker (RFC 8292 VAPID ES256 + RFC 8291 aes128gcm Web Push + SQLite Durable Object Exact-Millisecond Timer Alarms)
+// Shelf Smart Push Cloudflare Worker (RFC 8292 VAPID ES256 + RFC 8291 aes128gcm Web Push + SQLite Durable Object Exact-Millisecond Timer Alarms + Per-Book Reminders)
 // Live URL: https://shelf-smart-push.estebanrr1010-shelf.workers.dev
 // Note: VAPID_PRIVATE_JWK is stored exclusively in Cloudflare secret_text binding (never in source control).
+// Backward compatibility: v2 subscriptions (appEdition !== 'v3') retain legacy v2 copy untouched.
 
 import { DurableObject } from 'cloudflare:workers';
 
@@ -208,12 +209,112 @@ function getLocalClockInZone(timeZone) {
     });
   }
   const parts = Object.fromEntries(fmt.formatToParts(new Date()).map((p) => [p.type, p.value]));
+  const year = Number(parts.year || 2026);
+  const month = Number(parts.month || 1);
+  const day = Number(parts.day || 1);
   const hour = Number(parts.hour || 0) % 24;
   const minute = Number(parts.minute || 0);
+  // Calendar weekday 0=Sun..6=Sat in the user's local timezone
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay();
   return {
     localDateKey: `${parts.year}-${parts.month}-${parts.day}`,
-    minutesOfDay: hour * 60 + minute
+    minutesOfDay: hour * 60 + minute,
+    dayOfWeek
   };
+}
+
+function buildTimerCompletePushPayload(appEdition, minutes, bookTitle, timerId) {
+  if (appEdition === 'v3') {
+    return {
+      title: "Time's Up",
+      body: `${minutes}m read in "${bookTitle}". Tap to save or extend.`,
+      tag: `shelf-timer-${timerId}`,
+      url: './'
+    };
+  }
+  return {
+    title: '⏱️ Reading Timer Complete',
+    body: `${minutes}m session finished for "${bookTitle}". Tap to save or add +5m / +10m.`,
+    tag: `shelf-timer-${timerId}`,
+    url: './'
+  };
+}
+
+function buildDailyStreakPushPayload(appEdition, streakCount, activeBookTitle, localDateKey) {
+  if (appEdition === 'v3') {
+    const title = streakCount > 0 ? `${streakCount}-Day Streak` : 'Time to Read';
+    const body =
+      streakCount > 0
+        ? activeBookTitle
+          ? `Read a few pages of "${activeBookTitle}" tonight.`
+          : 'Read a few minutes to keep your streak.'
+        : activeBookTitle
+        ? `Spend a few quiet minutes with "${activeBookTitle}".`
+        : 'Take 10 quiet minutes with a book.';
+    return {
+      title,
+      body,
+      tag: `shelf-streak-${localDateKey}-${Date.now()}`,
+      url: './'
+    };
+  }
+
+  const title =
+    streakCount > 0
+      ? `🔥 Keep your ${streakCount}-day reading streak alive!`
+      : '📖 Time for a quiet reading session';
+  const body = activeBookTitle
+    ? `Open "${activeBookTitle}" for a few minutes tonight to log today's reading.`
+    : 'Even 10 minutes with a book tonight keeps your Shelf progress moving.';
+  return {
+    title,
+    body,
+    tag: `shelf-streak-${localDateKey}-${Date.now()}`,
+    url: './'
+  };
+}
+
+function sanitizeIncomingBookReminders(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const item of rawList.slice(0, 50)) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id.trim()) continue;
+    const bookId = Number(item.bookId);
+    if (!Number.isFinite(bookId) || bookId <= 0) continue;
+    const scheduleType = item.scheduleType === 'once' ? 'once' : 'recurring';
+    const time =
+      typeof item.time === 'string' && /^\d{2}:\d{2}$/.test(item.time) ? item.time : '20:30';
+    const daysRaw = Array.isArray(item.daysOfWeek)
+      ? item.daysOfWeek.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+      : [0, 1, 2, 3, 4, 5, 6];
+    const daysOfWeek = daysRaw.length > 0 ? Array.from(new Set(daysRaw)).sort() : [0, 1, 2, 3, 4, 5, 6];
+    const onceDateKey =
+      typeof item.onceDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.onceDateKey)
+        ? item.onceDateKey
+        : '';
+    out.push({
+      id: item.id.trim().slice(0, 64),
+      bookId,
+      bookTitle:
+        typeof item.bookTitle === 'string' && item.bookTitle.trim()
+          ? item.bookTitle.trim().slice(0, 72)
+          : 'Time to Read',
+      enabled: item.enabled !== false,
+      isFinished: item.isFinished === true,
+      scheduleType,
+      time,
+      daysOfWeek,
+      onceDateKey,
+      note: typeof item.note === 'string' ? item.note.trim().slice(0, 120) : '',
+      skipIfReadToday: item.skipIfReadToday !== false,
+      lastReadDateKey:
+        typeof item.lastReadDateKey === 'string' ? item.lastReadDateKey.slice(0, 12) : '',
+      updatedAt: Number(item.updatedAt) || 0,
+      firedOnce: item.firedOnce === true
+    });
+  }
+  return out;
 }
 
 async function getDeviceIndex(env) {
@@ -248,27 +349,37 @@ export class ReadingTimerAlarmDO extends DurableObject {
           due_at_ms INTEGER NOT NULL,
           minutes INTEGER NOT NULL,
           book_title TEXT NOT NULL,
-          subscription_json TEXT NOT NULL
+          subscription_json TEXT NOT NULL,
+          app_edition TEXT NOT NULL DEFAULT 'v2'
         )
       `);
+      const cols = this.ctx.storage.sql.exec('PRAGMA table_info(active_timer)').toArray();
+      if (!cols.some((c) => c.name === 'app_edition')) {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE active_timer ADD COLUMN app_edition TEXT NOT NULL DEFAULT 'v2'"
+        );
+      }
     });
   }
 
   async scheduleTimer(spec) {
+    const edition = spec.appEdition === 'v3' ? 'v3' : 'v2';
     this.ctx.storage.sql.exec(
-      `INSERT INTO active_timer (id, timer_id, due_at_ms, minutes, book_title, subscription_json)
-       VALUES (1, ?, ?, ?, ?, ?)
+      `INSERT INTO active_timer (id, timer_id, due_at_ms, minutes, book_title, subscription_json, app_edition)
+       VALUES (1, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          timer_id = excluded.timer_id,
          due_at_ms = excluded.due_at_ms,
          minutes = excluded.minutes,
          book_title = excluded.book_title,
-         subscription_json = excluded.subscription_json`,
+         subscription_json = excluded.subscription_json,
+         app_edition = excluded.app_edition`,
       spec.timerId,
       spec.dueAtMs,
       spec.minutes,
       spec.bookTitle,
-      JSON.stringify(spec.subscription)
+      JSON.stringify(spec.subscription),
+      edition
     );
     await this.ctx.storage.setAlarm(spec.dueAtMs);
     return { ok: true, timerId: spec.timerId, dueAtMs: spec.dueAtMs };
@@ -283,7 +394,7 @@ export class ReadingTimerAlarmDO extends DurableObject {
   async alarm() {
     const rows = this.ctx.storage.sql
       .exec(
-        'SELECT timer_id, minutes, book_title, subscription_json FROM active_timer WHERE id = 1'
+        'SELECT timer_id, minutes, book_title, subscription_json, app_edition FROM active_timer WHERE id = 1'
       )
       .toArray();
     if (rows.length === 0) return;
@@ -291,20 +402,18 @@ export class ReadingTimerAlarmDO extends DurableObject {
     this.ctx.storage.sql.exec('DELETE FROM active_timer WHERE id = 1');
 
     const subscription = JSON.parse(row.subscription_json);
-    const res = await sendEncryptedWebPush(
-      subscription,
-      {
-        title: '⏱️ Reading Timer Complete',
-        body: `${row.minutes}m session finished for "${row.book_title}". Tap to save or add +5m / +10m.`,
-        tag: `shelf-timer-${row.timer_id}`,
-        url: './'
-      },
-      this.env
+    const payload = buildTimerCompletePushPayload(
+      row.app_edition,
+      row.minutes,
+      row.book_title,
+      row.timer_id
     );
+    const res = await sendEncryptedWebPush(subscription, payload, this.env);
     console.log(
       JSON.stringify({
         event: 'do_timer_alarm_fired',
         timerId: row.timer_id,
+        edition: row.app_edition || 'v2',
         pushStatus: res.status
       })
     );
@@ -346,6 +455,7 @@ export default {
         return jsonResp({ ok: false, error: 'Device secret mismatch' }, 403);
       }
 
+      const appEdition = body.appEdition === 'v3' ? 'v3' : existing?.appEdition || 'v2';
       const incomingTime =
         typeof body.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(body.reminderTime)
           ? body.reminderTime
@@ -371,7 +481,57 @@ export default {
         forceRemindDateKey = localDateKey;
       }
 
+      // Reconcile per-book reminders & notified/force maps
+      const incomingBookReminders = sanitizeIncomingBookReminders(body.bookReminders);
+      const prevBookMap = new Map(
+        Array.isArray(existing?.bookReminders)
+          ? existing.bookReminders.map((r) => [r.id, r])
+          : []
+      );
+      const prevNotifiedMap =
+        existing?.bookReminderNotifiedMap && typeof existing.bookReminderNotifiedMap === 'object'
+          ? existing.bookReminderNotifiedMap
+          : {};
+      const prevForceMap =
+        existing?.bookReminderForceMap && typeof existing.bookReminderForceMap === 'object'
+          ? existing.bookReminderForceMap
+          : {};
+      const nextBookNotifiedMap = {};
+      const nextBookForceMap = {};
+
+      for (const br of incomingBookReminders) {
+        const prevBr = prevBookMap.get(br.id);
+        if (prevNotifiedMap[br.id]) {
+          nextBookNotifiedMap[br.id] = prevNotifiedMap[br.id];
+        }
+        if (prevForceMap[br.id]) {
+          nextBookForceMap[br.id] = prevForceMap[br.id];
+        }
+
+        const [bh, bm] = br.time.split(':').map(Number);
+        const bTargetMin = (Number.isFinite(bh) ? bh : 20) * 60 + (Number.isFinite(bm) ? bm : 30);
+        const wasRescheduledOrEnabled =
+          !prevBr ||
+          prevBr.time !== br.time ||
+          prevBr.scheduleType !== br.scheduleType ||
+          prevBr.onceDateKey !== br.onceDateKey ||
+          (!prevBr.enabled && br.enabled);
+
+        if (prevBr && prevBr.firedOnce && !wasRescheduledOrEnabled) {
+          br.firedOnce = true;
+        }
+
+        if (wasRescheduledOrEnabled && br.enabled && bTargetMin >= minutesOfDay) {
+          if (nextBookNotifiedMap[br.id] === localDateKey) {
+            delete nextBookNotifiedMap[br.id];
+          }
+          nextBookForceMap[br.id] = localDateKey;
+          br.firedOnce = false;
+        }
+      }
+
       const record = {
+        appEdition,
         deviceId: body.deviceId,
         deviceSecret: body.deviceSecret,
         subscription: body.subscription,
@@ -387,6 +547,9 @@ export default {
           typeof body.activeBookTitle === 'string' ? body.activeBookTitle.slice(0, 90) : '',
         lastNotifiedDateKey,
         forceRemindDateKey,
+        bookReminders: incomingBookReminders,
+        bookReminderNotifiedMap: nextBookNotifiedMap,
+        bookReminderForceMap: nextBookForceMap,
         pendingTimer: existing?.pendingTimer || null,
         updatedAt: Date.now()
       };
@@ -395,7 +558,14 @@ export default {
         expirationTtl: 60 * 60 * 24 * 120
       });
       await addDeviceToIndex(env, kvKey);
-      console.log(JSON.stringify({ event: 'sync_subscription', deviceId: body.deviceId }));
+      console.log(
+        JSON.stringify({
+          event: 'sync_subscription',
+          deviceId: body.deviceId,
+          edition: appEdition,
+          bookRemindersCount: incomingBookReminders.length
+        })
+      );
       return jsonResp({ ok: true });
     }
 
@@ -419,14 +589,36 @@ export default {
         return jsonResp({ ok: false, error: 'Missing subscription' }, 400);
       }
       const delayMs = Math.min(12000, Math.max(0, Number(body.delayMs) || 0));
-      const bookPart = body.activeBookTitle ? ` Pick up "${body.activeBookTitle}" anytime.` : '';
-      const payload = {
-        title: '📚 Shelf Notifications Connected',
-        body: `Lock-screen push delivery is working!${bookPart}`,
-        // Unique tag so iOS always pops a fresh banner + sound instead of silently updating Notification Center!
-        tag: `shelf-test-${Date.now()}`,
-        url: './'
-      };
+      const isV3 = body.appEdition === 'v3';
+
+      let payload;
+      if (isV3) {
+        const customTitle =
+          typeof body.customTitle === 'string' && body.customTitle.trim()
+            ? body.customTitle.trim().slice(0, 64)
+            : 'Notifications On';
+        const customBody =
+          typeof body.customBody === 'string' && body.customBody.trim()
+            ? body.customBody.trim().slice(0, 120)
+            : 'Lock-screen alerts are working.';
+        const targetUrl =
+          typeof body.url === 'string' && body.url.startsWith('./') ? body.url : './';
+        payload = {
+          title: customTitle,
+          body: customBody,
+          tag: `shelf-test-${Date.now()}`,
+          url: targetUrl,
+          ...(typeof body.bookId === 'number' ? { bookId: body.bookId } : {})
+        };
+      } else {
+        const bookPart = body.activeBookTitle ? ` Pick up "${body.activeBookTitle}" anytime.` : '';
+        payload = {
+          title: '📚 Shelf Notifications Connected',
+          body: `Lock-screen push delivery is working!${bookPart}`,
+          tag: `shelf-test-${Date.now()}`,
+          url: './'
+        };
+      }
 
       if (delayMs > 0) {
         ctx.waitUntil(
@@ -442,7 +634,7 @@ export default {
       return jsonResp({ ok: pushRes.ok, status: pushRes.status });
     }
 
-    // Exact-millisecond Durable Object Reading Table Timer 00:00 push alarm (fires right on time on both iOS & Android!)
+    // Exact-millisecond Durable Object Reading Table Timer 00:00 push alarm
     if (request.method === 'POST' && url.pathname === '/api/timer-schedule') {
       const body = await request.json().catch(() => null);
       if (
@@ -468,16 +660,20 @@ export default {
         return jsonResp({ ok: false, error: 'No push subscription on device' }, 400);
       }
 
+      const appEdition = body.appEdition === 'v3' ? 'v3' : existing?.appEdition || 'v2';
+
       if (!existing) {
         await env.SHELF_PUSH_KV.put(
           kvKey,
           JSON.stringify({
+            appEdition,
             deviceId: body.deviceId,
             deviceSecret: body.deviceSecret,
             subscription,
             enabled: false,
             reminderTime: '20:30',
             timeZone: 'UTC',
+            bookReminders: [],
             updatedAt: Date.now()
           }),
           { expirationTtl: 60 * 60 * 24 * 120 }
@@ -493,6 +689,7 @@ export default {
 
       const stub = env.TIMER_ALARM_DO.getByName(body.deviceId);
       const scheduled = await stub.scheduleTimer({
+        appEdition,
         timerId,
         dueAtMs: body.dueAtMs,
         minutes,
@@ -522,7 +719,6 @@ export default {
 
   async scheduled(_controller, env, ctx) {
     let keys = await getDeviceIndex(env);
-    // Self-heal index once if empty while legacy sub:* keys exist
     if (keys.length === 0) {
       const listRes = await env.SHELF_PUSH_KV.list({ prefix: 'sub:' });
       keys = listRes.keys.map((k) => k.name);
@@ -532,6 +728,7 @@ export default {
     }
 
     let delivered = 0;
+    let bookRemindersDelivered = 0;
     let timersDelivered = 0;
     let skipped = 0;
     const nowMs = Date.now();
@@ -544,23 +741,20 @@ export default {
         continue;
       }
 
-      // 1. Check background Reading Table countdown timer
+      const appEdition = rec.appEdition === 'v3' ? 'v3' : 'v2';
+      let subscriptionGone = false;
+      let recDirty = false;
+
+      // 1. Legacy pendingTimer fallback check
       if (rec.pendingTimer && typeof rec.pendingTimer.dueAtMs === 'number') {
         const remMs = rec.pendingTimer.dueAtMs - nowMs;
         if (remMs <= 0) {
           const tInfo = rec.pendingTimer;
           rec.pendingTimer = null;
-          await env.SHELF_PUSH_KV.put(kvKey, JSON.stringify(rec), {
-            expirationTtl: 60 * 60 * 24 * 120
-          });
+          recDirty = true;
           const tRes = await sendEncryptedWebPush(
             rec.subscription,
-            {
-              title: '⏱️ Reading Timer Complete',
-              body: `${tInfo.minutes}m session finished for "${tInfo.bookTitle}". Tap to save or add +5m / +10m.`,
-              tag: `shelf-timer-${tInfo.timerId}`,
-              url: './'
-            },
+            buildTimerCompletePushPayload(appEdition, tInfo.minutes, tInfo.bookTitle, tInfo.timerId),
             env
           ).catch(() => null);
           if (tRes && (tRes.status === 404 || tRes.status === 410)) {
@@ -583,12 +777,12 @@ export default {
               });
               await sendEncryptedWebPush(
                 fresh.subscription,
-                {
-                  title: '⏱️ Reading Timer Complete',
-                  body: `${tInfo.minutes}m session finished for "${tInfo.bookTitle}". Tap to save or add +5m / +10m.`,
-                  tag: `shelf-timer-${tInfo.timerId}`,
-                  url: './'
-                },
+                buildTimerCompletePushPayload(
+                  fresh.appEdition === 'v3' ? 'v3' : 'v2',
+                  tInfo.minutes,
+                  tInfo.bookTitle,
+                  tInfo.timerId
+                ),
                 env
               ).catch(() => null);
             })()
@@ -596,66 +790,144 @@ export default {
         }
       }
 
-      // 2. Check Daily Reading Streak Reminder
-      if (!rec.enabled) {
+      const { localDateKey, minutesOfDay, dayOfWeek } = getLocalClockInZone(rec.timeZone);
+
+      // 2. Check Per-Book Reading Reminders (independent of general Daily Streak toggle!)
+      if (Array.isArray(rec.bookReminders) && rec.bookReminders.length > 0) {
+        if (!rec.bookReminderNotifiedMap || typeof rec.bookReminderNotifiedMap !== 'object') {
+          rec.bookReminderNotifiedMap = {};
+        }
+        if (!rec.bookReminderForceMap || typeof rec.bookReminderForceMap !== 'object') {
+          rec.bookReminderForceMap = {};
+        }
+
+        for (const br of rec.bookReminders) {
+          if (!br || !br.enabled || br.isFinished) continue;
+          if (rec.bookReminderNotifiedMap[br.id] === localDateKey) continue;
+
+          if (br.scheduleType === 'once') {
+            if (br.firedOnce === true) continue;
+            if (br.onceDateKey !== localDateKey) continue;
+          } else {
+            const days = Array.isArray(br.daysOfWeek) ? br.daysOfWeek : [];
+            if (!days.includes(dayOfWeek)) continue;
+          }
+
+          const skipBecauseReadThisBook =
+            br.skipIfReadToday !== false &&
+            br.lastReadDateKey === localDateKey &&
+            rec.bookReminderForceMap[br.id] !== localDateKey;
+          if (skipBecauseReadThisBook) continue;
+
+          const [bh, bm] = (br.time || '20:30').split(':').map(Number);
+          const bTargetMin = (Number.isFinite(bh) ? bh : 20) * 60 + (Number.isFinite(bm) ? bm : 30);
+          if (minutesOfDay < bTargetMin || minutesOfDay > bTargetMin + 60) continue;
+
+          const bTitle =
+            typeof br.bookTitle === 'string' && br.bookTitle.trim()
+              ? br.bookTitle.trim().slice(0, 64)
+              : 'Time to Read';
+          const bBody =
+            typeof br.note === 'string' && br.note.trim()
+              ? br.note.trim().slice(0, 120)
+              : 'Time for your reading session.';
+          const bUrl =
+            typeof br.bookId === 'number' && br.bookId > 0
+              ? `./?focusBookId=${encodeURIComponent(String(br.bookId))}`
+              : './';
+
+          const bRes = await sendEncryptedWebPush(
+            rec.subscription,
+            {
+              title: bTitle,
+              body: bBody,
+              tag: `shelf-book-${br.id}-${localDateKey}-${Date.now()}`,
+              url: bUrl,
+              ...(typeof br.bookId === 'number' ? { bookId: br.bookId } : {})
+            },
+            env
+          ).catch(() => null);
+
+          if (bRes && (bRes.status === 404 || bRes.status === 410)) {
+            await env.SHELF_PUSH_KV.delete(kvKey);
+            await removeDeviceFromIndex(env, kvKey);
+            subscriptionGone = true;
+            break;
+          }
+
+          if (bRes && bRes.ok) {
+            rec.bookReminderNotifiedMap[br.id] = localDateKey;
+            delete rec.bookReminderForceMap[br.id];
+            if (br.scheduleType === 'once') {
+              br.firedOnce = true;
+              br.enabled = false;
+            }
+            recDirty = true;
+            bookRemindersDelivered++;
+          }
+        }
+      }
+
+      if (subscriptionGone) continue;
+
+      // 3. Check General Daily Reading Streak Reminder
+      if (rec.enabled) {
+        const alreadySentDaily = rec.lastNotifiedDateKey === localDateKey;
+        const shouldSkipBecauseRead =
+          rec.skipIfReadToday !== false &&
+          rec.lastReadDateKey === localDateKey &&
+          rec.forceRemindDateKey !== localDateKey;
+        const [rh, rm] = (rec.reminderTime || '20:30').split(':').map(Number);
+        const targetMin = (rh || 20) * 60 + (rm || 30);
+        const withinWindow = minutesOfDay >= targetMin && minutesOfDay <= targetMin + 60;
+
+        if (!alreadySentDaily && !shouldSkipBecauseRead && withinWindow) {
+          const streakCount = Number(rec.currentStreak) || 0;
+          const payload = buildDailyStreakPushPayload(
+            appEdition,
+            streakCount,
+            rec.activeBookTitle,
+            localDateKey
+          );
+
+          const pushRes = await sendEncryptedWebPush(rec.subscription, payload, env).catch(
+            () => null
+          );
+
+          if (pushRes && (pushRes.status === 404 || pushRes.status === 410)) {
+            await env.SHELF_PUSH_KV.delete(kvKey);
+            await removeDeviceFromIndex(env, kvKey);
+            continue;
+          }
+
+          if (pushRes && pushRes.ok) {
+            rec.lastNotifiedDateKey = localDateKey;
+            rec.forceRemindDateKey = '';
+            recDirty = true;
+            delivered++;
+          }
+        } else {
+          skipped++;
+        }
+      } else {
         skipped++;
-        continue;
       }
 
-      const { localDateKey, minutesOfDay } = getLocalClockInZone(rec.timeZone);
-      if (rec.lastNotifiedDateKey === localDateKey) {
-        skipped++;
-        continue;
-      }
-
-      const shouldSkipBecauseRead =
-        rec.skipIfReadToday !== false &&
-        rec.lastReadDateKey === localDateKey &&
-        rec.forceRemindDateKey !== localDateKey;
-
-      if (shouldSkipBecauseRead) {
-        skipped++;
-        continue;
-      }
-
-      const [rh, rm] = (rec.reminderTime || '20:30').split(':').map(Number);
-      const targetMin = (rh || 20) * 60 + (rm || 30);
-      if (minutesOfDay < targetMin || minutesOfDay > targetMin + 60) {
-        skipped++;
-        continue;
-      }
-
-      const streakCount = Number(rec.currentStreak) || 0;
-      const title =
-        streakCount > 0
-          ? `🔥 Keep your ${streakCount}-day reading streak alive!`
-          : '📖 Time for a quiet reading session';
-      const body = rec.activeBookTitle
-        ? `Open "${rec.activeBookTitle}" for a few minutes tonight to log today's reading.`
-        : 'Even 10 minutes with a book tonight keeps your Shelf progress moving.';
-
-      const pushRes = await sendEncryptedWebPush(
-        rec.subscription,
-        { title, body, tag: `shelf-streak-${localDateKey}-${Date.now()}`, url: './' },
-        env
-      ).catch(() => null);
-
-      if (pushRes && (pushRes.status === 404 || pushRes.status === 410)) {
-        await env.SHELF_PUSH_KV.delete(kvKey);
-        await removeDeviceFromIndex(env, kvKey);
-        continue;
-      }
-
-      if (pushRes && pushRes.ok) {
-        rec.lastNotifiedDateKey = localDateKey;
-        rec.forceRemindDateKey = '';
+      if (recDirty) {
         await env.SHELF_PUSH_KV.put(kvKey, JSON.stringify(rec), {
           expirationTtl: 60 * 60 * 24 * 120
         });
-        delivered++;
       }
     }
 
-    console.log(JSON.stringify({ event: 'cron_sweep_complete', delivered, timersDelivered, skipped }));
+    console.log(
+      JSON.stringify({
+        event: 'cron_sweep_complete',
+        delivered,
+        bookRemindersDelivered,
+        timersDelivered,
+        skipped
+      })
+    );
   }
 };

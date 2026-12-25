@@ -191,7 +191,7 @@ async function getOrCreateLockScreenArtworkUrl(book: SavedBook): Promise<string>
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return './icon-512.png?v=3.0.5';
+  if (!ctx) return './icon-512.png?v=3.0.6';
 
   const accent = book.extractedColor || book.color || '#9c6b3c';
 
@@ -303,7 +303,7 @@ async function getOrCreateLockScreenArtworkUrl(book: SavedBook): Promise<string>
         if (b) {
           resolve(URL.createObjectURL(b));
         } else {
-          resolve('./icon-512.png?v=3.0.5');
+          resolve('./icon-512.png?v=3.0.6');
         }
       },
       'image/png',
@@ -328,7 +328,7 @@ export interface LiveActivityUpdateParams {
 class LiveReadingActivityManager {
   private audioEl: HTMLAudioElement | null = null;
   private isActive = false;
-  private lastArtworkSrc = './icon-512.png?v=3.0.5';
+  private lastArtworkSrc = './icon-512.png?v=3.0.6';
   private lastBookKey = '';
   private lastMetadataTextKey = '';
   private lastPositionSyncMs = 0;
@@ -449,13 +449,17 @@ class LiveReadingActivityManager {
 
     let subtitle: string;
     if (isAndroid) {
-      // On Android Material You card, show live remaining/elapsed minute summary right in subtitle too!
+      // On Android Material You card, show concise words-only live remaining/elapsed summary
       if (params.mode === 'timer') {
         const remMin = Math.max(0, Math.ceil((params.timerGoalSeconds - params.elapsedSeconds) / 60));
-        subtitle = `${params.isRunning ? '⏳' : '⏸'} ${remMin}m left · ${book.author || 'Shelf'}`;
+        subtitle = params.isRunning
+          ? `${remMin}m left · ${book.author || 'Reading'}`
+          : `Paused · ${remMin}m left`;
       } else {
         const elMin = Math.floor(params.elapsedSeconds / 60);
-        subtitle = `${params.isRunning ? '⏱️' : '⏸'} ${elMin}m read · ${book.author || 'Shelf'}`;
+        subtitle = params.isRunning
+          ? `${elMin}m read · ${book.author || 'Reading'}`
+          : `Paused · ${elMin}m read`;
       }
     } else {
       // On iOS Lock Screen & Dynamic Island, iOS natively ticks exact MM:SS & -MM:SS on the progress bar!
@@ -528,7 +532,8 @@ class LiveReadingActivityManager {
     if (params.isRunning && now - this.lastAndroidNotifSyncMs < 15000) return;
     this.lastAndroidNotifSyncMs = now;
 
-    const bookTitle = params.book?.title || 'Book';
+    const bookTitle = params.book?.title || 'Reading';
+    const bookId = params.book?.id;
     let body: string;
     if (params.mode === 'timer') {
       const remSec = Math.max(0, params.timerGoalSeconds - params.elapsedSeconds);
@@ -537,20 +542,27 @@ class LiveReadingActivityManager {
           ? Math.min(1, Math.max(0, params.elapsedSeconds / params.timerGoalSeconds))
           : 0;
       const bar = buildTextProgressBar(1 - frac, 10);
-      body = `${params.isRunning ? '⏳' : '⏸ Paused ·'} ${formatCompactClock(remSec)} left  ${bar}`;
+      body = params.isRunning
+        ? `${formatCompactClock(remSec)} left · ${bar}`
+        : `Paused · ${formatCompactClock(remSec)} left`;
     } else {
-      body = `${params.isRunning ? '⏱️ Reading ·' : '⏸ Paused ·'} ${formatCompactClock(params.elapsedSeconds)} elapsed`;
+      body = params.isRunning
+        ? `${formatCompactClock(params.elapsedSeconds)} elapsed`
+        : `Paused · ${formatCompactClock(params.elapsedSeconds)}`;
     }
 
     void navigator.serviceWorker.getRegistration().then((reg) => {
       if (!reg || !('showNotification' in reg)) return;
       reg
-        .showNotification(`📖 ${bookTitle}`, {
+        .showNotification(bookTitle, {
           body,
-          icon: this.lastArtworkSrc || './icon-192.png?v=3.0.5',
+          icon: this.lastArtworkSrc || './icon-192.png?v=3.0.6',
           tag: ANDROID_LIVE_TAG,
           silent: true,
-          data: { url: './' }
+          data: {
+            url: typeof bookId === 'number' ? `./?focusBookId=${bookId}` : './',
+            bookId: typeof bookId === 'number' ? bookId : null
+          }
         })
         .catch(() => {});
     });

@@ -81,13 +81,21 @@ import {
   disableSmartPushSubscription,
   enableAndSubscribeSmartPush,
   fireLocalSystemNotification,
+  formatBookReminderSummary,
+  hasAnyEnabledPushReminder,
   loadNotificationPrefs,
+  sanitizeBookReminderRules,
   saveNotificationPrefs,
   scheduleBackgroundReadingTimerPush,
   syncSmartPushMetadata,
   triggerTestSmartPush,
+  type BookReminderRule,
   type NotificationPrefs
 } from './notifications/notificationManager';
+import {
+  BookReminderModal,
+  type BookReminderDraft
+} from './components/BookReminderModal';
 import {
   clearPersistedReadingSession,
   liveReadingActivity,
@@ -137,7 +145,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.5';
+const APP_BUILD_VERSION = 'v3.0.6';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -611,12 +619,21 @@ function MainShelfApp() {
     elapsedSecondsRef.current = elapsedSeconds;
   }, [elapsedSeconds]);
 
-  // Notifications, Timer Alarms & Streak/Goal Milestones State
+  // Notifications, Timer Alarms, Book Reminders & Streak/Goal Milestones State
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
   const [pushStatusMsg, setPushStatusMsg] = useState<string>('');
   const [isPushBusy, setIsPushBusy] = useState<boolean>(false);
+  const [bookReminderModalState, setBookReminderModalState] = useState<{
+    open: boolean;
+    initialBook: SavedBook | null;
+    existingRule: BookReminderRule | null;
+  }>({
+    open: false,
+    initialBook: null,
+    existingRule: null
+  });
+  const [bookReminderStatusMsg, setBookReminderStatusMsg] = useState<string>('');
   const [floatingAlertBanner, setFloatingAlertBanner] = useState<{
-    emoji: string;
     title: string;
     subtitle: string;
     tone: 'alarm' | 'milestone';
@@ -626,7 +643,6 @@ function MainShelfApp() {
   const showFloatingAlert = useCallback(
     (
       payload: {
-        emoji: string;
         title: string;
         subtitle: string;
         tone: 'alarm' | 'milestone';
@@ -664,13 +680,18 @@ function MainShelfApp() {
   }, [books, allBooks]);
 
   useEffect(() => {
-    if (!notifPrefs.streakReminderEnabled) return;
+    const hasAnyPushRule =
+      notifPrefs.streakReminderEnabled ||
+      (notifPrefs.bookReminders && notifPrefs.bookReminders.length > 0);
+    if (!hasAnyPushRule) return;
     void syncSmartPushMetadata({
       prefs: notifPrefs,
       stats: streakStats,
-      activeBookTitle: activeReadingBookTitle
+      activeBookTitle: activeReadingBookTitle,
+      books: allBooks,
+      sessions: allSessions
     });
-  }, [notifPrefs, streakStats, activeReadingBookTitle]);
+  }, [notifPrefs, streakStats, activeReadingBookTitle, allBooks, allSessions]);
 
   const handleUpdateNotifPrefs = useCallback((patch: Partial<NotificationPrefs>) => {
     setNotifPrefs((prev) => {
@@ -688,26 +709,38 @@ function MainShelfApp() {
       setNotifPrefs(next);
       saveNotificationPrefs(next);
       setPushStatusMsg('Daily push reminders paused.');
-      await disableSmartPushSubscription();
+      if (hasAnyEnabledPushReminder(next, allBooks)) {
+        await syncSmartPushMetadata({
+          prefs: next,
+          stats: streakStats,
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: allSessions
+        });
+      } else {
+        await disableSmartPushSubscription();
+      }
       return;
     }
 
     setIsPushBusy(true);
-    setPushStatusMsg('Connecting smart push reminder…');
+    setPushStatusMsg('Connecting push reminder…');
+    const nextPrefs = { ...notifPrefs, streakReminderEnabled: true };
     const res = await enableAndSubscribeSmartPush({
-      prefs: { ...notifPrefs, streakReminderEnabled: true },
+      prefs: nextPrefs,
       stats: streakStats,
-      activeBookTitle: activeReadingBookTitle
+      activeBookTitle: activeReadingBookTitle,
+      books: allBooks,
+      sessions: allSessions
     });
     setIsPushBusy(false);
     setPushStatusMsg(res.message);
 
     if (res.ok) {
-      const next = { ...notifPrefs, streakReminderEnabled: true };
-      setNotifPrefs(next);
-      saveNotificationPrefs(next);
+      setNotifPrefs(nextPrefs);
+      saveNotificationPrefs(nextPrefs);
     }
-  }, [isPushBusy, notifPrefs, streakStats, activeReadingBookTitle]);
+  }, [isPushBusy, notifPrefs, streakStats, activeReadingBookTitle, allBooks, allSessions]);
 
   const handleSendTestPush = useCallback(async () => {
     if (isPushBusy) return;
@@ -719,11 +752,226 @@ function MainShelfApp() {
     setPushStatusMsg(res.message);
   }, [isPushBusy, activeReadingBookTitle]);
 
+  const handleOpenBookReminderForBook = useCallback(
+    (book: SavedBook) => {
+      if (book.id === undefined) return;
+      const existing =
+        (notifPrefs.bookReminders || []).find((r) => r.bookId === book.id) || null;
+      setBookReminderStatusMsg('');
+      setBookReminderModalState({
+        open: true,
+        initialBook: book,
+        existingRule: existing
+      });
+    },
+    [notifPrefs.bookReminders]
+  );
+
+  const handleOpenAddBookReminderFromSettings = useCallback(() => {
+    setBookReminderStatusMsg('');
+    setBookReminderModalState({
+      open: true,
+      initialBook: null,
+      existingRule: null
+    });
+  }, []);
+
+  const handleOpenEditBookReminder = useCallback(
+    (rule: BookReminderRule) => {
+      const targetBook = allBooks.find((b) => b.id === rule.bookId) || null;
+      setBookReminderStatusMsg('');
+      setBookReminderModalState({
+        open: true,
+        initialBook: targetBook,
+        existingRule: rule
+      });
+    },
+    [allBooks]
+  );
+
+  const handleSaveBookReminder = useCallback(
+    async (draft: BookReminderDraft) => {
+      if (isPushBusy) return;
+      audioManager.playButtonHum();
+      const ruleId =
+        draft.id ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `br-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+      const nextRule: BookReminderRule = {
+        id: ruleId,
+        bookId: draft.bookId,
+        enabled: true,
+        scheduleType: draft.scheduleType,
+        time: draft.time,
+        daysOfWeek: draft.daysOfWeek,
+        ...(draft.onceDateKey ? { onceDateKey: draft.onceDateKey } : {}),
+        ...(draft.note ? { note: draft.note } : {}),
+        skipIfReadToday: draft.skipIfReadToday,
+        updatedAt: Date.now()
+      };
+
+      const prevList = notifPrefs.bookReminders || [];
+      const existsIdx = prevList.findIndex((r) => r.id === ruleId);
+      const nextList =
+        existsIdx >= 0
+          ? prevList.map((r, i) => (i === existsIdx ? nextRule : r))
+          : [...prevList, nextRule];
+      const nextPrefs: NotificationPrefs = {
+        ...notifPrefs,
+        bookReminders: nextList
+      };
+
+      setNotifPrefs(nextPrefs);
+      saveNotificationPrefs(nextPrefs);
+
+      const targetBook = allBooks.find((b) => b.id === draft.bookId);
+      const summary = formatBookReminderSummary(nextRule);
+
+      setIsPushBusy(true);
+      const res = await enableAndSubscribeSmartPush(
+        {
+          prefs: nextPrefs,
+          stats: streakStats,
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: allSessions
+        },
+        {
+          successMessage: `✓ ${targetBook?.title || 'Book'} reminder set (${summary})`
+        }
+      );
+      setIsPushBusy(false);
+      setPushStatusMsg(res.message);
+      setBookReminderModalState({ open: false, initialBook: null, existingRule: null });
+
+      showFloatingAlert(
+        {
+          title: targetBook?.title || 'Reminder Saved',
+          subtitle: res.ok ? `Reminder active · ${summary}` : `Saved locally · ${res.message}`,
+          tone: 'alarm'
+        },
+        5200
+      );
+    },
+    [
+      isPushBusy,
+      notifPrefs,
+      allBooks,
+      allSessions,
+      streakStats,
+      activeReadingBookTitle,
+      showFloatingAlert
+    ]
+  );
+
+  const handleToggleBookReminderRule = useCallback(
+    async (ruleId: string) => {
+      if (isPushBusy) return;
+      audioManager.playButtonHum();
+      const prevList = notifPrefs.bookReminders || [];
+      const target = prevList.find((r) => r.id === ruleId);
+      if (!target) return;
+      const nextEnabled = !target.enabled;
+      const nextList = prevList.map((r) =>
+        r.id === ruleId ? { ...r, enabled: nextEnabled, updatedAt: Date.now() } : r
+      );
+      const nextPrefs: NotificationPrefs = {
+        ...notifPrefs,
+        bookReminders: nextList
+      };
+      setNotifPrefs(nextPrefs);
+      saveNotificationPrefs(nextPrefs);
+
+      if (nextEnabled) {
+        setIsPushBusy(true);
+        const res = await enableAndSubscribeSmartPush(
+          {
+            prefs: nextPrefs,
+            stats: streakStats,
+            activeBookTitle: activeReadingBookTitle,
+            books: allBooks,
+            sessions: allSessions
+          },
+          { successMessage: `✓ Reminder active (${formatBookReminderSummary(target)})` }
+        );
+        setIsPushBusy(false);
+        setPushStatusMsg(res.message);
+      } else if (hasAnyEnabledPushReminder(nextPrefs, allBooks)) {
+        await syncSmartPushMetadata({
+          prefs: nextPrefs,
+          stats: streakStats,
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: allSessions
+        });
+      } else {
+        await disableSmartPushSubscription();
+      }
+    },
+    [isPushBusy, notifPrefs, streakStats, activeReadingBookTitle, allBooks, allSessions]
+  );
+
+  const handleDeleteBookReminder = useCallback(
+    async (ruleId: string) => {
+      audioManager.playButtonHum();
+      const nextList = (notifPrefs.bookReminders || []).filter((r) => r.id !== ruleId);
+      const nextPrefs: NotificationPrefs = {
+        ...notifPrefs,
+        bookReminders: nextList
+      };
+      setNotifPrefs(nextPrefs);
+      saveNotificationPrefs(nextPrefs);
+      setBookReminderModalState({ open: false, initialBook: null, existingRule: null });
+      setPushStatusMsg('Book reminder removed.');
+
+      if (hasAnyEnabledPushReminder(nextPrefs, allBooks)) {
+        await syncSmartPushMetadata({
+          prefs: nextPrefs,
+          stats: streakStats,
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: allSessions
+        });
+      } else {
+        await disableSmartPushSubscription();
+      }
+    },
+    [notifPrefs, allBooks, streakStats, activeReadingBookTitle, allSessions]
+  );
+
+  const handleTestBookReminderPush = useCallback(
+    async (target: { bookId: number; bookTitle: string; note?: string }) => {
+      if (isPushBusy) return;
+      audioManager.playButtonHum();
+      setIsPushBusy(true);
+      setBookReminderStatusMsg('Scheduling 6s lock-screen test push…');
+      if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+        await enableAndSubscribeSmartPush({
+          prefs: notifPrefs,
+          stats: streakStats,
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: allSessions
+        });
+      }
+      const res = await triggerTestSmartPush(target.bookTitle, 6000, target);
+      setIsPushBusy(false);
+      setBookReminderStatusMsg(res.message);
+    },
+    [isPushBusy, notifPrefs, streakStats, activeReadingBookTitle, allBooks, allSessions]
+  );
+
   // Restore any active background Timer or Stopwatch session if the app was closed or reloaded!
   const hasRestoredReadingSessionRef = useRef(false);
   useEffect(() => {
     if (hasRestoredReadingSessionRef.current) return;
     hasRestoredReadingSessionRef.current = true;
+
+    const hasFocusBookDeepLink =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).has('focusBookId');
 
     const restored = loadPersistedReadingSession();
     if (!restored) return;
@@ -734,7 +982,11 @@ function MainShelfApp() {
         return;
       }
 
-      if (typeof targetBook.shelfCollectionId === 'number' && targetBook.shelfCollectionId > 0) {
+      if (
+        !hasFocusBookDeepLink &&
+        typeof targetBook.shelfCollectionId === 'number' &&
+        targetBook.shelfCollectionId > 0
+      ) {
         setStoredShelfId(targetBook.shelfCollectionId);
         try {
           localStorage.setItem('books_v3_active_shelf_id', String(targetBook.shelfCollectionId));
@@ -773,7 +1025,7 @@ function MainShelfApp() {
         setElapsedSeconds(goalSec);
         setIsChronoRunning(false);
         setTimerAlarmTriggered(true);
-        setIsTableMinimized(false);
+        setIsTableMinimized(hasFocusBookDeepLink ? true : false);
         setIsSceneChronoMinimized(false);
         setActiveTab('shelf');
         setTableStage('confirm-stop');
@@ -782,7 +1034,9 @@ function MainShelfApp() {
         setElapsedSeconds(restored.computedElapsedSeconds);
         setIsChronoRunning(restored.session.isRunning);
         setTimerAlarmTriggered(false);
-        setIsTableMinimized(Boolean(restored.session.isMinimized));
+        setIsTableMinimized(
+          hasFocusBookDeepLink ? true : Boolean(restored.session.isMinimized)
+        );
         setTableStage('reading-active');
       }
     });
@@ -872,7 +1126,8 @@ function MainShelfApp() {
       void scheduleBackgroundReadingTimerPush(
         dueAtMs,
         totalMins,
-        tableSession?.book.title || 'your book'
+        tableSession?.book.title || 'your book',
+        tableSession?.book.id
       );
       return;
     }
@@ -883,7 +1138,8 @@ function MainShelfApp() {
     chronoMode,
     timerGoalSeconds,
     notifPrefs.timerAlarmEnabled,
-    tableSession?.book.title
+    tableSession?.book.title,
+    tableSession?.book.id
   ]);
 
   useEffect(() => {
@@ -911,16 +1167,15 @@ function MainShelfApp() {
           const bookLabel = tableSession?.book.title || 'your book';
           showFloatingAlert(
             {
-              emoji: '🔔',
-              title: 'Reading Timer Complete',
-              subtitle: `${minsLabel}m finished on ${bookLabel} — finish below or add +5m / +10m.`,
+              title: "Time's Up",
+              subtitle: `${minsLabel}m read in "${bookLabel}" — save below or add +5m / +10m.`,
               tone: 'alarm'
             },
             9000
           );
           void fireLocalSystemNotification(
-            '⏱️ Reading Timer Complete',
-            `${minsLabel}m session finished for ${bookLabel}. Tap to save or add +5m / +10m.`,
+            "Time's Up",
+            `${minsLabel}m read in "${bookLabel}". Tap to save or extend.`,
             'books-app-v3-timer-complete'
           );
         } else {
@@ -998,14 +1253,15 @@ function MainShelfApp() {
       ]);
 
       const payload = {
-        app: 'Shelf v3',
+        app: 'Shelf',
         backupFormatVersion: 1,
         appVersion: APP_BUILD_VERSION,
         exportedAt: Date.now(),
         prefs: {
           theme,
           bookTiltEnabled,
-          activeShelfId
+          activeShelfId,
+          bookReminders: notifPrefs.bookReminders || []
         },
         shelves: shelvesDump,
         books: booksDump,
@@ -1053,7 +1309,7 @@ function MainShelfApp() {
     } catch {
       setDataSyncStatus('Could not export backup');
     }
-  }, [theme, bookTiltEnabled, activeShelfId]);
+  }, [theme, bookTiltEnabled, activeShelfId, notifPrefs.bookReminders]);
 
   const handleImportShelfBackup = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1115,6 +1371,14 @@ function MainShelfApp() {
       if (parsed.prefs?.theme === 'light' || parsed.prefs?.theme === 'dark') {
         setTheme(parsed.prefs.theme);
       }
+      if (Array.isArray(parsed.prefs?.bookReminders)) {
+        const restoredRules = sanitizeBookReminderRules(parsed.prefs.bookReminders);
+        setNotifPrefs((prev) => {
+          const next = { ...prev, bookReminders: restoredRules };
+          saveNotificationPrefs(next);
+          return next;
+        });
+      }
 
       setSelectedId(null);
       setEditingBook(null);
@@ -1159,7 +1423,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v6');
+          const shellCache = await window.caches.open('books-app-v3-shell-v7');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -1816,6 +2080,65 @@ function MainShelfApp() {
     });
   }, []);
 
+  // Open a specific book in 3D Spotlight when launching or focusing from a Book Reminder notification!
+  const openBookInSpotlightById = useCallback((targetBookId: number) => {
+    if (!Number.isFinite(targetBookId) || targetBookId <= 0) return;
+    void db.books.get(targetBookId).then((targetBook) => {
+      if (!targetBook || targetBook.id === undefined) return;
+      if (typeof targetBook.shelfCollectionId === 'number' && targetBook.shelfCollectionId > 0) {
+        setStoredShelfId(targetBook.shelfCollectionId);
+        try {
+          localStorage.setItem('books_v3_active_shelf_id', String(targetBook.shelfCollectionId));
+        } catch {
+          // ignore
+        }
+      }
+      setSettingsPopup(null);
+      setIsSettingsOpen(false);
+      setIsModalOpen(false);
+      setModalEditingBook(null);
+      setBookReminderModalState({ open: false, initialBook: null, existingRule: null });
+      setIsDropdownOpen(false);
+      setIsBrowseMode(false);
+      setIsTableMinimized(true);
+      setActiveTab('shelf');
+      setIsFlipped(false);
+      setIsBookOpen(false);
+      setOpenPageIndex(0);
+      setShowDetailsSheet(false);
+      setIsActionMenuOpen(false);
+      setSelectedId(targetBook.id);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawFocus = params.get('focusBookId');
+    if (rawFocus) {
+      const parsedId = Number(rawFocus);
+      const cleanPath = `${window.location.origin}${window.location.pathname}`;
+      const baseDir = cleanPath.endsWith('/') ? cleanPath : cleanPath.replace(/\/[^/]*$/, '/');
+      window.history.replaceState(null, '', baseDir);
+      if (Number.isFinite(parsedId) && parsedId > 0) {
+        openBookInSpotlightById(parsedId);
+      }
+    }
+
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; bookId?: number } | null;
+      if (data?.type === 'SHELF_NOTIFICATION_OPEN_BOOK' && typeof data.bookId === 'number') {
+        audioManager.playDeepSoftWhoosh();
+        openBookInSpotlightById(data.bookId);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [openBookInSpotlightById]);
+
   const handleToggleLampMood = useCallback(() => {
     setLampMood((curr) => (curr === 'warm' ? 'bright' : curr === 'bright' ? 'candle' : 'warm'));
   }, []);
@@ -1869,6 +2192,10 @@ function MainShelfApp() {
       const targetBooks = booksInShelf.filter(
         (b) => (b.shelfCollectionId ?? defaultShelfId) === shelfId
       );
+      const deletedBookIdSet = new Set<number>();
+      for (const b of targetBooks) {
+        if (b.id !== undefined) deletedBookIdSet.add(b.id);
+      }
       await db.transaction('rw', db.shelves, db.books, db.entries, db.sessions, async () => {
         for (const b of targetBooks) {
           if (b.id !== undefined) {
@@ -1879,6 +2206,17 @@ function MainShelfApp() {
         }
         await db.shelves.delete(shelfId);
       });
+      if (deletedBookIdSet.size > 0) {
+        setNotifPrefs((prev) => {
+          if (!prev.bookReminders?.some((r) => deletedBookIdSet.has(r.bookId))) return prev;
+          const next = {
+            ...prev,
+            bookReminders: prev.bookReminders.filter((r) => !deletedBookIdSet.has(r.bookId))
+          };
+          saveNotificationPrefs(next);
+          return next;
+        });
+      }
       if (activeShelfId === shelfId) {
         setStoredShelfId(fallback);
         try {
@@ -2088,6 +2426,15 @@ function MainShelfApp() {
         await db.entries.where('bookId').equals(deletedId).delete();
         await db.sessions.where('bookId').equals(deletedId).delete();
       });
+      setNotifPrefs((prev) => {
+        if (!prev.bookReminders?.some((r) => r.bookId === deletedId)) return prev;
+        const next = {
+          ...prev,
+          bookReminders: prev.bookReminders.filter((r) => r.bookId !== deletedId)
+        };
+        saveNotificationPrefs(next);
+        return next;
+      });
     } finally {
       setTimeout(() => {
         setPendingDeletedIds((prev) => prev.filter((id) => id !== deletedId));
@@ -2226,7 +2573,6 @@ function MainShelfApp() {
         audioManager.playMilestoneChime();
         showFloatingAlert(
           {
-            emoji: unlocked.emoji,
             title: unlocked.title,
             subtitle: unlocked.subtitle,
             tone: 'milestone'
@@ -2234,21 +2580,23 @@ function MainShelfApp() {
           7800
         );
         void fireLocalSystemNotification(
-          `${unlocked.emoji} ${unlocked.title}`,
+          unlocked.title,
           unlocked.subtitle,
           `books-app-v3-milestone-${unlocked.id}`
         );
       }
 
-      if (notifPrefs.streakReminderEnabled) {
+      if (hasAnyEnabledPushReminder(notifPrefs, allBooks)) {
         void syncSmartPushMetadata({
           prefs: notifPrefs,
           stats: nextStats,
-          activeBookTitle: activeReadingBookTitle
+          activeBookTitle: activeReadingBookTitle,
+          books: allBooks,
+          sessions: [...allSessions, newSession]
         });
       }
     },
-    [allSessions, notifPrefs, showFloatingAlert, activeReadingBookTitle]
+    [allSessions, allBooks, notifPrefs, showFloatingAlert, activeReadingBookTitle]
   );
 
   const handleConfirmFinishReading = useCallback(async () => {
@@ -3152,11 +3500,13 @@ function MainShelfApp() {
           }}
         >
           <div
-            className="lg-materialize"
+            className="lg-materialize seamless-glass-scroll"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: 336,
+              maxWidth: 356,
+              maxHeight: 'min(82vh, 650px)',
+              overflowY: 'auto',
               background: 'var(--lg-glass-thick)',
               backdropFilter: 'var(--lg-backdrop-strong)',
               WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
@@ -3358,6 +3708,207 @@ function MainShelfApp() {
                     </div>
                   )}
                 </div>
+
+                {/* Book-Specific Reading Reminders Card */}
+                {(() => {
+                  const validReminders = (notifPrefs.bookReminders || []).filter((r) =>
+                    allBooks.some((b) => b.id === r.bookId)
+                  );
+                  const activeCount = validReminders.filter((r) => {
+                    const b = allBooks.find((bk) => bk.id === r.bookId);
+                    return r.enabled && b?.readingStatus !== 'finished';
+                  }).length;
+
+                  return (
+                    <div
+                      style={{
+                        background: 'rgba(var(--lg-ink), 0.045)',
+                        border: '1px solid rgba(var(--lg-ink), 0.10)',
+                        borderRadius: 14,
+                        padding: '11px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 9
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontSize: 14, fontWeight: 600 }}>Book Reminders</span>
+                          {activeCount > 0 && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: 999,
+                                background: 'rgba(132, 169, 140, 0.22)',
+                                color: 'var(--lg-accent-label)'
+                              }}
+                            >
+                              {activeCount} on
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={allBooks.length === 0}
+                          onClick={() => {
+                            audioManager.playButtonHum();
+                            handleOpenAddBookReminderFromSettings();
+                          }}
+                          className="hig-press"
+                          style={{
+                            minHeight: 34,
+                            padding: '0 11px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(132, 169, 140, 0.45)',
+                            background: 'rgba(132, 169, 140, 0.18)',
+                            color: 'var(--lg-accent-label)',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: allBooks.length === 0 ? 'not-allowed' : 'pointer',
+                            opacity: allBooks.length === 0 ? 0.5 : 1,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4
+                          }}
+                        >
+                          <IconPlus size={13} />
+                          <span>Add</span>
+                        </button>
+                      </div>
+
+                      {validReminders.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--lg-label-2)', lineHeight: 1.35 }}>
+                          {allBooks.length === 0
+                            ? 'Add a book to your shelf to schedule reading reminders.'
+                            : 'Get reminded to read specific books on chosen days or dates.'}
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {validReminders.map((rule) => {
+                            const targetBook = allBooks.find((b) => b.id === rule.bookId);
+                            if (!targetBook) return null;
+                            const isFinished = targetBook.readingStatus === 'finished';
+                            const effectiveOn = rule.enabled && !isFinished;
+                            const coverSrc =
+                              getInstantCoverSrc(targetBook) || targetBook.coverUrl || '';
+
+                            return (
+                              <div
+                                key={rule.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 9,
+                                  padding: '7px 8px 7px 9px',
+                                  borderRadius: 11,
+                                  background: 'rgba(var(--lg-ink), 0.045)',
+                                  border: '1px solid rgba(var(--lg-ink), 0.09)'
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    audioManager.playButtonHum();
+                                    handleOpenEditBookReminder(rule);
+                                  }}
+                                  className="hig-press"
+                                  style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    padding: 0,
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: 'inherit',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 9,
+                                    cursor: 'pointer',
+                                    textAlign: 'left'
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: 22,
+                                      height: 31,
+                                      borderRadius: 4,
+                                      overflow: 'hidden',
+                                      flexShrink: 0,
+                                      background:
+                                        targetBook.extractedColor || targetBook.color || '#6e4f35',
+                                      border: '1px solid rgba(var(--lg-ink), 0.16)',
+                                      display: 'inline-block'
+                                    }}
+                                  >
+                                    {coverSrc && (
+                                      <img
+                                        src={coverSrc}
+                                        alt=""
+                                        style={{
+                                          width: '100%',
+                                          height: '100%',
+                                          objectFit: 'cover',
+                                          display: 'block'
+                                        }}
+                                      />
+                                    )}
+                                  </span>
+                                  <span style={{ flex: 1, minWidth: 0, display: 'block' }}>
+                                    <span
+                                      style={{
+                                        display: 'block',
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        color: effectiveOn ? 'var(--lg-label)' : 'var(--lg-label-2)',
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis'
+                                      }}
+                                    >
+                                      {targetBook.title}
+                                    </span>
+                                    <span
+                                      style={{
+                                        display: 'block',
+                                        fontSize: 11.5,
+                                        color: isFinished
+                                          ? 'var(--lg-warm-label)'
+                                          : 'var(--lg-label-2)',
+                                        marginTop: 1,
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis'
+                                      }}
+                                    >
+                                      {isFinished
+                                        ? 'Finished · Paused'
+                                        : formatBookReminderSummary(rule)}
+                                    </span>
+                                  </span>
+                                </button>
+                                <HigSwitch
+                                  checked={effectiveOn}
+                                  disabled={isPushBusy || isFinished}
+                                  isLight={isLight}
+                                  ariaLabel={`Toggle reminder for ${targetBook.title}`}
+                                  onChange={() => void handleToggleBookReminderRule(rule.id)}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Lock Screen Live Activity Card (iOS & Android) */}
                 <div
@@ -3649,13 +4200,20 @@ function MainShelfApp() {
                 floatingAlertBanner.tone === 'milestone'
                   ? '1px solid rgba(232, 185, 106, 0.46)'
                   : '1px solid rgba(164, 206, 173, 0.46)',
+              color:
+                floatingAlertBanner.tone === 'milestone'
+                  ? 'var(--lg-warm-label)'
+                  : 'var(--lg-accent-label)',
               display: 'inline-flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 16
+              justifyContent: 'center'
             }}
           >
-            {floatingAlertBanner.emoji}
+            {floatingAlertBanner.tone === 'milestone' ? (
+              <IconSparkles size={16} />
+            ) : (
+              <IconBell size={16} />
+            )}
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--lg-label)' }}>
@@ -4351,14 +4909,16 @@ function MainShelfApp() {
               {/* Side Action Popup Menu */}
               {isActionMenuOpen && (
                 <div
-                  className="lg-materialize"
+                  className="lg-materialize seamless-glass-scroll"
                   onPointerDown={(e) => e.stopPropagation()}
                   style={{
                     position: 'absolute',
                     bottom: isMobile ? mobileBottomInset(78) : 96,
                     right: isMobile ? 16 : 34,
                     transformOrigin: 'calc(100% - 26px) calc(100% + 40px)',
-                    width: 228,
+                    width: 236,
+                    maxHeight: 'calc(var(--app-height, 100dvh) - 120px)',
+                    overflowY: 'auto',
                     background: 'var(--lg-glass-thick)',
                     backdropFilter: 'var(--lg-backdrop-strong)',
                     WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
@@ -4466,6 +5026,85 @@ function MainShelfApp() {
                     </span>
                     <span>Progress</span>
                   </button>
+
+                  {(() => {
+                    const activeBookReminder =
+                      activeBook.id !== undefined
+                        ? (notifPrefs.bookReminders || []).find((r) => r.bookId === activeBook.id)
+                        : undefined;
+                    const hasActiveReminder = Boolean(
+                      activeBookReminder?.enabled && activeBook.readingStatus !== 'finished'
+                    );
+
+                    return (
+                      <button
+                        onClick={() => {
+                          audioManager.playButtonHum();
+                          setIsActionMenuOpen(false);
+                          setShowDetailsSheet(false);
+                          handleOpenBookReminderForBook(activeBook);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          minHeight: 46,
+                          padding: '7px 11px',
+                          borderRadius: 14,
+                          border: 'none',
+                          background: hasActiveReminder
+                            ? 'rgba(132, 169, 140, 0.14)'
+                            : 'rgba(var(--lg-ink), 0.05)',
+                          color: hasActiveReminder ? 'var(--lg-accent-label)' : 'var(--lg-label)',
+                          fontSize: 13,
+                          fontWeight: hasActiveReminder ? 600 : 500,
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
+                          <span
+                            style={{
+                              width: 29,
+                              height: 29,
+                              borderRadius: '50%',
+                              flexShrink: 0,
+                              background: hasActiveReminder
+                                ? 'rgba(132, 169, 140, 0.24)'
+                                : 'rgba(var(--lg-ink), 0.09)',
+                              border: hasActiveReminder
+                                ? '1px solid rgba(176, 214, 184, 0.44)'
+                                : '1px solid rgba(var(--lg-ink), 0.24)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: 13.5,
+                              lineHeight: 1
+                            }}
+                          >
+                            <IconBell size={15} />
+                          </span>
+                          <span>{activeBookReminder ? 'Book Reminder' : 'Remind to Read'}</span>
+                        </span>
+                        {hasActiveReminder && activeBookReminder && (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: 'rgba(132, 169, 140, 0.22)',
+                              color: 'var(--lg-accent-label)'
+                            }}
+                          >
+                            {activeBookReminder.time}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
 
                   <button
                     onClick={() => {
@@ -6583,7 +7222,7 @@ function MainShelfApp() {
                   Notifications
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {notifPrefs.streakReminderEnabled && (
+                  {hasAnyEnabledPushReminder(notifPrefs, allBooks) && (
                     <span
                       style={{
                         fontSize: 10,
@@ -6948,6 +7587,26 @@ function MainShelfApp() {
         }}
         onSaveBook={handleSaveNewBook}
         onUpdateBook={handleUpdateExistingBook}
+      />
+
+      {/* BOOK-SPECIFIC READING REMINDER MODAL */}
+      <BookReminderModal
+        isOpen={bookReminderModalState.open}
+        isLight={isLight}
+        isMobile={isMobile}
+        uiPillBorder={uiPillBorder}
+        books={allBooks.filter((b) => b.id === undefined || !pendingDeletedIds.includes(b.id))}
+        initialBook={bookReminderModalState.initialBook}
+        existingRule={bookReminderModalState.existingRule}
+        isBusy={isPushBusy}
+        statusMessage={bookReminderStatusMsg}
+        onClose={() => {
+          audioManager.playButtonHum();
+          setBookReminderModalState({ open: false, initialBook: null, existingRule: null });
+        }}
+        onSave={handleSaveBookReminder}
+        onDelete={handleDeleteBookReminder}
+        onTestPush={handleTestBookReminderPush}
       />
     </div>
   );

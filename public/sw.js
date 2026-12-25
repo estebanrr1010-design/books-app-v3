@@ -1,5 +1,5 @@
 const SHELL_CACHE_PREFIX = 'books-app-v3-shell-';
-const SHELL_CACHE = 'books-app-v3-shell-v6';
+const SHELL_CACHE = 'books-app-v3-shell-v7';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -58,8 +58,8 @@ self.addEventListener('fetch', (event) => {
 // Incoming Web Push notification from Shelf Smart Push Cloudflare Worker
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Shelf Reading Reminder',
-    body: 'Open Shelf for a quiet reading session.',
+    title: 'Time to Read',
+    body: 'Take 10 quiet minutes with a book.',
     tag: 'books-app-v3-daily-streak',
     url: './'
   };
@@ -76,24 +76,36 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const iconUrl = new URL('./icon-192.png?v=3.0.5', self.registration.scope).href;
+  const iconUrl = new URL('./icon-192.png?v=3.0.6', self.registration.scope).href;
   const uniqueTag = payload.tag || `books-app-v3-push-${Date.now()}`;
 
   event.waitUntil(
-    self.registration.showNotification(payload.title || 'Shelf v3', {
-      body: payload.body || 'Open Shelf for a quiet reading session.',
+    self.registration.showNotification(payload.title || 'Time to Read', {
+      body: payload.body || 'Take 10 quiet minutes with a book.',
       icon: iconUrl,
       tag: uniqueTag,
-      data: { url: payload.url || './' }
+      data: {
+        url: payload.url || './',
+        bookId: typeof payload.bookId === 'number' ? payload.bookId : null
+      }
     })
   );
 });
 
-// Tapping any Shelf push or timer notification focuses or launches the app
+// Tapping any Shelf push, book reminder, or timer notification focuses or launches the app
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const relUrl = (event.notification.data && event.notification.data.url) || './';
-  const targetUrl = new URL(relUrl, self.registration.scope).href;
+  const notifData = event.notification.data || {};
+  const relUrl = notifData.url || './';
+  const targetUrlObj = new URL(relUrl, self.registration.scope);
+  const targetUrl = targetUrlObj.href;
+  const rawBookId =
+    notifData.bookId !== null && notifData.bookId !== undefined
+      ? Number(notifData.bookId)
+      : targetUrlObj.searchParams.has('focusBookId')
+      ? Number(targetUrlObj.searchParams.get('focusBookId'))
+      : NaN;
+  const focusBookId = Number.isFinite(rawBookId) && rawBookId > 0 ? rawBookId : null;
 
   event.waitUntil(
     (async () => {
@@ -103,6 +115,12 @@ self.addEventListener('notificationclick', (event) => {
       });
       for (const client of clientList) {
         if ('focus' in client) {
+          if (focusBookId !== null && 'postMessage' in client) {
+            client.postMessage({
+              type: 'SHELF_NOTIFICATION_OPEN_BOOK',
+              bookId: focusBookId
+            });
+          }
           await client.focus();
           return;
         }

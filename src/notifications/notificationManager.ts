@@ -1,13 +1,29 @@
-import type { BookReadingSession } from '../db';
+import type { BookReadingSession, SavedBook } from '../db';
 
 export const SMART_PUSH_WORKER_URL = 'https://shelf-smart-push.estebanrr1010-shelf.workers.dev';
 export const VAPID_PUBLIC_KEY =
   'BL8KaTWlMriCCA6MmOQEmBkp4DU0ZLQOJuJtop2keiJIcQQpdpydeCIfq9V0LC5PpLxczDbveqIqVmPaHssWXT4';
 
+const APP_EDITION = 'v3';
 const PREFS_STORAGE_KEY = 'books_v3_notification_prefs_v1';
 const DEVICE_ID_KEY = 'books_v3_push_device_id_v1';
 const DEVICE_SECRET_KEY = 'books_v3_push_device_secret_v1';
 const CELEBRATED_MILESTONES_KEY = 'books_v3_celebrated_milestones_v1';
+
+export type BookReminderScheduleType = 'recurring' | 'once';
+
+export interface BookReminderRule {
+  id: string;
+  bookId: number;
+  enabled: boolean;
+  scheduleType: BookReminderScheduleType;
+  time: string; // "HH:MM" 24h format, e.g. "21:00"
+  daysOfWeek: number[]; // 0 = Sun .. 6 = Sat (for 'recurring')
+  onceDateKey?: string; // "YYYY-MM-DD" (for 'once')
+  note?: string; // Optional custom body; defaults to "Time for your reading session."
+  skipIfReadToday: boolean;
+  updatedAt: number;
+}
 
 export interface NotificationPrefs {
   timerAlarmEnabled: boolean;
@@ -17,6 +33,7 @@ export interface NotificationPrefs {
   reminderTime: string; // "HH:MM" 24h format, e.g. "20:30"
   milestonesEnabled: boolean;
   weeklyGoalMinutes: number;
+  bookReminders: BookReminderRule[];
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -26,7 +43,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   skipIfReadToday: true,
   reminderTime: '20:30',
   milestonesEnabled: true,
-  weeklyGoalMinutes: 120
+  weeklyGoalMinutes: 120,
+  bookReminders: []
 };
 
 export interface ReadingStreakStats {
@@ -40,7 +58,6 @@ export interface ReadingStreakStats {
 
 export interface MilestoneCelebration {
   id: string;
-  emoji: string;
   title: string;
   subtitle: string;
 }
@@ -55,6 +72,13 @@ export function formatLocalDateKey(ts: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+export function shiftLocalDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatLocalDateKey(dt.getTime());
+}
+
 function getMondayStartKey(now: Date = new Date()): string {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
   const day = d.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
@@ -63,16 +87,46 @@ function getMondayStartKey(now: Date = new Date()): string {
   return formatLocalDateKey(d.getTime());
 }
 
-function shiftDateKey(dateKey: string, deltaDays: number): string {
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
-  dt.setDate(dt.getDate() + deltaDays);
-  return formatLocalDateKey(dt.getTime());
+const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON_FIRST_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+export function formatBookReminderSummary(rule: BookReminderRule): string {
+  const timeLabel = rule.time || '20:30';
+  if (rule.scheduleType === 'once') {
+    const todayKey = formatLocalDateKey(Date.now());
+    const tomorrowKey = shiftLocalDateKey(todayKey, 1);
+    const targetKey = rule.onceDateKey || todayKey;
+    if (targetKey === todayKey) return `Today · ${timeLabel}`;
+    if (targetKey === tomorrowKey) return `Tomorrow · ${timeLabel}`;
+    const [y, m, d] = targetKey.split('-').map(Number);
+    if (y && m && d) {
+      const dt = new Date(y, m - 1, d, 12, 0, 0);
+      const shortDate = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      return `${shortDate} · ${timeLabel}`;
+    }
+    return `Once · ${timeLabel}`;
+  }
+
+  const daySet = new Set(rule.daysOfWeek || []);
+  if (daySet.size >= 7 || daySet.size === 0) {
+    return `Daily · ${timeLabel}`;
+  }
+  if (
+    daySet.size === 5 &&
+    [1, 2, 3, 4, 5].every((d) => daySet.has(d))
+  ) {
+    return `Weekdays · ${timeLabel}`;
+  }
+  if (daySet.size === 2 && daySet.has(0) && daySet.has(6)) {
+    return `Weekends · ${timeLabel}`;
+  }
+  const ordered = MON_FIRST_ORDER.filter((d) => daySet.has(d)).map((d) => SHORT_DAY_NAMES[d]);
+  return `${ordered.join(', ')} · ${timeLabel}`;
 }
 
 export function computeReadingStreakStats(sessions: BookReadingSession[]): ReadingStreakStats {
   const todayKey = formatLocalDateKey(Date.now());
-  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const yesterdayKey = shiftLocalDateKey(todayKey, -1);
   const mondayKey = getMondayStartKey(new Date());
 
   const daySeconds = new Map<string, number>();
@@ -90,20 +144,18 @@ export function computeReadingStreakStats(sessions: BookReadingSession[]): Readi
   const lastReadDateKey = activeDays.length > 0 ? activeDays[activeDays.length - 1] : '';
   const hasReadToday = daySeconds.has(todayKey);
 
-  // Compute current active streak (anchored on today if read today, else yesterday if still alive!)
   let currentStreak = 0;
   let cursorKey = hasReadToday ? todayKey : daySeconds.has(yesterdayKey) ? yesterdayKey : '';
   while (cursorKey && daySeconds.has(cursorKey)) {
     currentStreak++;
-    cursorKey = shiftDateKey(cursorKey, -1);
+    cursorKey = shiftLocalDateKey(cursorKey, -1);
   }
 
-  // Compute all-time longest streak
   let longestStreak = 0;
   let run = 0;
   let prevKey = '';
   for (const k of activeDays) {
-    if (prevKey && shiftDateKey(prevKey, 1) === k) {
+    if (prevKey && shiftLocalDateKey(prevKey, 1) === k) {
       run++;
     } else {
       run = 1;
@@ -120,6 +172,45 @@ export function computeReadingStreakStats(sessions: BookReadingSession[]): Readi
     weeklyReadMinutes: Math.round(weeklySeconds / 60),
     weekId: mondayKey
   };
+}
+
+export function sanitizeBookReminderRules(raw: unknown): BookReminderRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BookReminderRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Partial<BookReminderRule>;
+    if (typeof r.id !== 'string' || !r.id.trim()) continue;
+    if (typeof r.bookId !== 'number' || !Number.isFinite(r.bookId)) continue;
+    const scheduleType: BookReminderScheduleType =
+      r.scheduleType === 'once' ? 'once' : 'recurring';
+    const time =
+      typeof r.time === 'string' && /^\d{2}:\d{2}$/.test(r.time) ? r.time : '20:30';
+    const daysRaw = Array.isArray(r.daysOfWeek)
+      ? r.daysOfWeek.filter((d): d is number => typeof d === 'number' && d >= 0 && d <= 6)
+      : [0, 1, 2, 3, 4, 5, 6];
+    const daysOfWeek =
+      daysRaw.length > 0 ? Array.from(new Set(daysRaw)).sort() : [0, 1, 2, 3, 4, 5, 6];
+    const onceDateKey =
+      typeof r.onceDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.onceDateKey)
+        ? r.onceDateKey
+        : undefined;
+    const note = typeof r.note === 'string' ? r.note.slice(0, 120) : '';
+
+    out.push({
+      id: r.id.trim(),
+      bookId: r.bookId,
+      enabled: r.enabled !== false,
+      scheduleType,
+      time,
+      daysOfWeek,
+      ...(onceDateKey ? { onceDateKey } : {}),
+      ...(note ? { note } : {}),
+      skipIfReadToday: r.skipIfReadToday !== false,
+      updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Date.now()
+    });
+  }
+  return out;
 }
 
 export function loadNotificationPrefs(): NotificationPrefs {
@@ -156,7 +247,8 @@ export function loadNotificationPrefs(): NotificationPrefs {
       weeklyGoalMinutes:
         typeof parsed.weeklyGoalMinutes === 'number' && parsed.weeklyGoalMinutes >= 15
           ? parsed.weeklyGoalMinutes
-          : DEFAULT_NOTIFICATION_PREFS.weeklyGoalMinutes
+          : DEFAULT_NOTIFICATION_PREFS.weeklyGoalMinutes,
+      bookReminders: sanitizeBookReminderRules(parsed.bookReminders)
     };
   } catch {
     return DEFAULT_NOTIFICATION_PREFS;
@@ -170,6 +262,25 @@ export function saveNotificationPrefs(prefs: NotificationPrefs): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function hasAnyEnabledPushReminder(prefs: NotificationPrefs, books?: SavedBook[]): boolean {
+  if (prefs.streakReminderEnabled) return true;
+  if (!prefs.bookReminders || prefs.bookReminders.length === 0) return false;
+  if (!books) {
+    return prefs.bookReminders.some((r) => r.enabled);
+  }
+  const finishedSet = new Set<number>();
+  const existingSet = new Set<number>();
+  for (const b of books) {
+    if (b.id !== undefined) {
+      existingSet.add(b.id);
+      if (b.readingStatus === 'finished') finishedSet.add(b.id);
+    }
+  }
+  return prefs.bookReminders.some(
+    (r) => r.enabled && existingSet.has(r.bookId) && !finishedSet.has(r.bookId)
+  );
 }
 
 function getOrCreateDeviceCredentials(): { deviceId: string; deviceSecret: string } {
@@ -247,14 +358,99 @@ async function ensureServiceWorkerRegistration(): Promise<ServiceWorkerRegistrat
   }
 }
 
+export interface SyncedBookReminderPayload {
+  id: string;
+  bookId: number;
+  bookTitle: string;
+  enabled: boolean;
+  isFinished: boolean;
+  scheduleType: BookReminderScheduleType;
+  time: string;
+  daysOfWeek: number[];
+  onceDateKey: string;
+  note: string;
+  skipIfReadToday: boolean;
+  lastReadDateKey: string;
+  updatedAt: number;
+}
+
 export interface SmartPushSyncContext {
   prefs: NotificationPrefs;
   stats: ReadingStreakStats;
   activeBookTitle?: string;
+  books?: SavedBook[];
+  sessions?: BookReadingSession[];
+}
+
+function buildSyncedBookReminders(
+  prefs: NotificationPrefs,
+  books: SavedBook[] = [],
+  sessions: BookReadingSession[] = []
+): SyncedBookReminderPayload[] {
+  if (!prefs.bookReminders || prefs.bookReminders.length === 0) return [];
+  const bookById = new Map<number, SavedBook>();
+  for (const b of books) {
+    if (b.id !== undefined) bookById.set(b.id, b);
+  }
+  const lastReadByBook = new Map<number, string>();
+  for (const s of sessions) {
+    if (!s.dateKey || s.durationSeconds <= 0) continue;
+    const prev = lastReadByBook.get(s.bookId);
+    if (!prev || s.dateKey > prev) {
+      lastReadByBook.set(s.bookId, s.dateKey);
+    }
+  }
+
+  const payloads: SyncedBookReminderPayload[] = [];
+  for (const rule of prefs.bookReminders) {
+    const book = bookById.get(rule.bookId);
+    if (books.length > 0 && !book) continue;
+    payloads.push({
+      id: rule.id,
+      bookId: rule.bookId,
+      bookTitle: (book?.title || 'Time to Read').slice(0, 72),
+      enabled: rule.enabled,
+      isFinished: book?.readingStatus === 'finished',
+      scheduleType: rule.scheduleType,
+      time: rule.time,
+      daysOfWeek: rule.daysOfWeek,
+      onceDateKey: rule.onceDateKey || '',
+      note: (rule.note || '').trim().slice(0, 120),
+      skipIfReadToday: rule.skipIfReadToday !== false,
+      lastReadDateKey: lastReadByBook.get(rule.bookId) || '',
+      updatedAt: rule.updatedAt
+    });
+  }
+  return payloads;
+}
+
+function buildSyncRequestBody(
+  ctx: SmartPushSyncContext,
+  subscriptionJson: PushSubscriptionJSON
+) {
+  const { deviceId, deviceSecret } = getOrCreateDeviceCredentials();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  return {
+    appEdition: APP_EDITION,
+    deviceId,
+    deviceSecret,
+    subscription: subscriptionJson,
+    enabled: Boolean(ctx.prefs.streakReminderEnabled),
+    skipIfReadToday: ctx.prefs.skipIfReadToday !== false,
+    reminderTime: ctx.prefs.reminderTime,
+    timeZone,
+    lastReadDateKey: ctx.stats.lastReadDateKey,
+    currentStreak: ctx.stats.currentStreak,
+    weeklyGoalMinutes: ctx.prefs.weeklyGoalMinutes,
+    weeklyReadMinutes: ctx.stats.weeklyReadMinutes,
+    activeBookTitle: ctx.activeBookTitle || '',
+    bookReminders: buildSyncedBookReminders(ctx.prefs, ctx.books, ctx.sessions)
+  };
 }
 
 export async function enableAndSubscribeSmartPush(
-  ctx: SmartPushSyncContext
+  ctx: SmartPushSyncContext,
+  options?: { successMessage?: string }
 ): Promise<{ ok: boolean; message: string }> {
   if (isIOSNonStandaloneBrowser()) {
     return {
@@ -291,26 +487,10 @@ export async function enableAndSubscribeSmartPush(
       });
     }
 
-    const { deviceId, deviceSecret } = getOrCreateDeviceCredentials();
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
     const res = await fetch(`${SMART_PUSH_WORKER_URL}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId,
-        deviceSecret,
-        subscription: sub.toJSON(),
-        enabled: true,
-        skipIfReadToday: ctx.prefs.skipIfReadToday !== false,
-        reminderTime: ctx.prefs.reminderTime,
-        timeZone,
-        lastReadDateKey: ctx.stats.lastReadDateKey,
-        currentStreak: ctx.stats.currentStreak,
-        weeklyGoalMinutes: ctx.prefs.weeklyGoalMinutes,
-        weeklyReadMinutes: ctx.stats.weeklyReadMinutes,
-        activeBookTitle: ctx.activeBookTitle || ''
-      })
+      body: JSON.stringify(buildSyncRequestBody(ctx, sub.toJSON()))
     });
 
     if (!res.ok) {
@@ -319,7 +499,8 @@ export async function enableAndSubscribeSmartPush(
 
     return {
       ok: true,
-      message: `✓ Daily reminder active for ${ctx.prefs.reminderTime}`
+      message:
+        options?.successMessage || `✓ Daily reminder active for ${ctx.prefs.reminderTime}`
     };
   } catch {
     return { ok: false, message: 'Failed to subscribe to push notifications.' };
@@ -327,7 +508,10 @@ export async function enableAndSubscribeSmartPush(
 }
 
 export async function syncSmartPushMetadata(ctx: SmartPushSyncContext): Promise<void> {
-  if (!ctx.prefs.streakReminderEnabled || !isWebPushSupported()) return;
+  const anyActive =
+    ctx.prefs.streakReminderEnabled ||
+    (ctx.prefs.bookReminders && ctx.prefs.bookReminders.length > 0);
+  if (!anyActive || !isWebPushSupported()) return;
   try {
     if (Notification.permission !== 'granted') return;
     const reg = await ensureServiceWorkerRegistration();
@@ -343,26 +527,10 @@ export async function syncSmartPushMetadata(ctx: SmartPushSyncContext): Promise<
     }
     if (!sub) return;
 
-    const { deviceId, deviceSecret } = getOrCreateDeviceCredentials();
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
     await fetch(`${SMART_PUSH_WORKER_URL}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        deviceId,
-        deviceSecret,
-        subscription: sub.toJSON(),
-        enabled: true,
-        skipIfReadToday: ctx.prefs.skipIfReadToday !== false,
-        reminderTime: ctx.prefs.reminderTime,
-        timeZone,
-        lastReadDateKey: ctx.stats.lastReadDateKey,
-        currentStreak: ctx.stats.currentStreak,
-        weeklyGoalMinutes: ctx.prefs.weeklyGoalMinutes,
-        weeklyReadMinutes: ctx.stats.weeklyReadMinutes,
-        activeBookTitle: ctx.activeBookTitle || ''
-      })
+      body: JSON.stringify(buildSyncRequestBody(ctx, sub.toJSON()))
     });
   } catch {
     // non-blocking background sync
@@ -384,10 +552,11 @@ export async function disableSmartPushSubscription(): Promise<void> {
 
 export async function triggerTestSmartPush(
   activeBookTitle?: string,
-  delayMs = 6000
+  delayMs = 6000,
+  customBookTest?: { bookId: number; bookTitle: string; note?: string }
 ): Promise<{ ok: boolean; message: string }> {
   if (!isWebPushSupported() || Notification.permission !== 'granted') {
-    return { ok: false, message: 'Enable Daily Streak Push first.' };
+    return { ok: false, message: 'Enable push reminders first.' };
   }
   try {
     const reg = await ensureServiceWorkerRegistration();
@@ -411,9 +580,18 @@ export async function triggerTestSmartPush(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        appEdition: APP_EDITION,
         subscription: sub.toJSON(),
         activeBookTitle: activeBookTitle || '',
-        delayMs
+        delayMs,
+        ...(customBookTest
+          ? {
+              customTitle: customBookTest.bookTitle,
+              customBody: customBookTest.note?.trim() || 'Time for your reading session.',
+              url: `./?focusBookId=${encodeURIComponent(String(customBookTest.bookId))}`,
+              bookId: customBookTest.bookId
+            }
+          : {})
       })
     });
     const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
@@ -422,8 +600,8 @@ export async function triggerTestSmartPush(
         ok: true,
         message:
           delayMs > 0
-            ? `✓ Arriving in ${Math.round(delayMs / 1000)}s — close app or lock your iPhone now!`
-            : '✓ Test push sent! Check your notifications.'
+            ? `✓ Arriving in ${Math.round(delayMs / 1000)}s — close app or lock your phone now.`
+            : '✓ Test push sent.'
       };
     }
     return { ok: false, message: 'Push server could not deliver test notification.' };
@@ -435,7 +613,8 @@ export async function triggerTestSmartPush(
 export async function scheduleBackgroundReadingTimerPush(
   dueAtMs: number,
   minutes: number,
-  bookTitle: string
+  bookTitle: string,
+  bookId?: number
 ): Promise<void> {
   if (!isWebPushSupported()) return;
   try {
@@ -458,13 +637,15 @@ export async function scheduleBackgroundReadingTimerPush(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        appEdition: APP_EDITION,
         deviceId,
         deviceSecret,
         subscription: sub.toJSON(),
         timerId: `${deviceId}-${dueAtMs}`,
         dueAtMs,
         minutes,
-        bookTitle
+        bookTitle,
+        ...(typeof bookId === 'number' ? { bookId } : {})
       })
     });
   } catch {
@@ -489,23 +670,29 @@ export async function cancelBackgroundReadingTimerPush(): Promise<void> {
 export async function fireLocalSystemNotification(
   title: string,
   body: string,
-  tag = 'books-app-v3-local-alert'
+  tag = 'books-app-v3-local-alert',
+  focusBookId?: number
 ): Promise<void> {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+  const targetUrl =
+    typeof focusBookId === 'number' ? `./?focusBookId=${encodeURIComponent(String(focusBookId))}` : './';
   try {
     const reg = await ensureServiceWorkerRegistration();
     if (reg && 'showNotification' in reg) {
       await reg.showNotification(title, {
         body,
-        icon: './icon-192.png?v=3.0.5',
-        badge: './icon-192.png?v=3.0.5',
+        icon: './icon-192.png?v=3.0.6',
+        badge: './icon-192.png?v=3.0.6',
         tag,
-        data: { url: './' }
+        data: {
+          url: targetUrl,
+          bookId: typeof focusBookId === 'number' ? focusBookId : null
+        }
       });
       return;
     }
-    new Notification(title, { body, icon: './icon-192.png?v=3.0.5', tag });
+    new Notification(title, { body, icon: './icon-192.png?v=3.0.6', tag });
   } catch {
     // ignore if platform blocks foreground Notification constructor
   }
@@ -543,9 +730,8 @@ export function detectUnlockedMilestone(
         markCelebrated(id);
         return {
           id,
-          emoji: '🔥',
-          title: `${milestoneDays}-Day Reading Streak!`,
-          subtitle: `You've picked up a book ${milestoneDays} days in a row — keep it going!`
+          title: `${milestoneDays}-Day Streak`,
+          subtitle: `You've read ${milestoneDays} days in a row.`
         };
       }
     }
@@ -560,16 +746,16 @@ export function detectUnlockedMilestone(
     const id = `weekgoal-${nextStats.weekId}-${prefs.weeklyGoalMinutes}`;
     if (!celebrated[id]) {
       markCelebrated(id);
-      const goalHrs = prefs.weeklyGoalMinutes >= 60
-        ? prefs.weeklyGoalMinutes % 60 === 0
-          ? `${prefs.weeklyGoalMinutes / 60}h`
-          : `${Math.floor(prefs.weeklyGoalMinutes / 60)}h ${prefs.weeklyGoalMinutes % 60}m`
-        : `${prefs.weeklyGoalMinutes}m`;
+      const goalHrs =
+        prefs.weeklyGoalMinutes >= 60
+          ? prefs.weeklyGoalMinutes % 60 === 0
+            ? `${prefs.weeklyGoalMinutes / 60}h`
+            : `${Math.floor(prefs.weeklyGoalMinutes / 60)}h ${prefs.weeklyGoalMinutes % 60}m`
+          : `${prefs.weeklyGoalMinutes}m`;
       return {
         id,
-        emoji: '🏆',
-        title: 'Weekly Reading Goal Reached!',
-        subtitle: `${nextStats.weeklyReadMinutes}m logged this week (goal: ${goalHrs}).`
+        title: 'Weekly Goal Met',
+        subtitle: `${nextStats.weeklyReadMinutes}m read this week (${goalHrs} goal).`
       };
     }
   }

@@ -3,11 +3,11 @@
   // Secret VAPID_PRIVATE_JWK is stored securely in Cloudflare Worker secret bindings (never in git)
   "name": "shelf-smart-push",
   "main": "worker.js",
-  "compatibility_date": "2026-12-21",
+  "compatibility_date": "2026-12-25",
   "workers_dev": true,
   "observability": {
     "enabled": true,
-    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
     "traces": { "enabled": true, "head_sampling_rate": 1 }
   },
   "triggers": {
