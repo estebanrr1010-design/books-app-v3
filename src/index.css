@@ -556,4 +556,125 @@ select.hig-select-light {
     animation: none !important;
     transform: translate3d(0, 0, 0) rotate(-30deg) !important;
   }
+  .ob-stage-fwd,
+  .ob-stage-back,
+  .ob-icon-flight,
+  .ob-share-pulse,
+  .ob-dock-glow {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   FLUID ONBOARDING CINEMA: Continuous Morphing Liquid Glass Vessel +
+   GPU-Composited Directional Stage Glides & "Home Screen Dock Drop" Micro-Stage
+   ============================================================================ */
+.ob-stage-fwd {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: obStageForward 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ob-stage-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: obStageBack 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes obStageForward {
+  0% {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0) scale3d(0.985, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes obStageBack {
+  0% {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0) scale3d(0.985, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.ob-share-pulse {
+  will-change: transform, opacity;
+  animation: obSharePulse 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes obSharePulse {
+  0%, 100% {
+    transform: scale3d(1, 1, 1);
+    opacity: 0.72;
+  }
+  14% {
+    transform: scale3d(1.16, 1.16, 1);
+    opacity: 1;
+  }
+  30% {
+    transform: scale3d(1, 1, 1);
+    opacity: 0.82;
+  }
+}
+
+.ob-icon-flight {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: obIconFlight 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes obIconFlight {
+  0%, 8% {
+    opacity: 0;
+    transform: translate3d(-78px, 6px, 0) scale3d(0.55, 0.55, 1) rotate(-10deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(-38px, -16px, 0) scale3d(0.92, 0.92, 1) rotate(-4deg);
+  }
+  42% {
+    opacity: 1;
+    transform: translate3d(42px, 3px, 0) scale3d(1.07, 0.95, 1) rotate(2deg);
+  }
+  54%, 84% {
+    opacity: 1;
+    transform: translate3d(42px, 0, 0) scale3d(1, 1, 1) rotate(0deg);
+  }
+  96%, 100% {
+    opacity: 0;
+    transform: translate3d(42px, 0, 0) scale3d(0.92, 0.92, 1) rotate(0deg);
+  }
+}
+
+.ob-dock-glow {
+  will-change: transform, opacity;
+  animation: obDockGlow 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes obDockGlow {
+  0%, 36%, 92%, 100% {
+    opacity: 0.25;
+    transform: scale3d(0.92, 0.92, 1);
+  }
+  46%, 78% {
+    opacity: 1;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+}
+
+.ob-carousel-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ob-carousel-scroll::-webkit-scrollbar {
+  display: none;
 }

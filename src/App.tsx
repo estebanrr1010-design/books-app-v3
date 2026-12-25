@@ -44,7 +44,8 @@ import {
   ShelfBookend,
   GlidedPlacementPlane,
   GhostBookPreview,
-  type LampMood
+  type LampMood,
+  type OnboardingCameraStage
 } from './scene/LibraryEnvironment';
 import {
   BookMesh,
@@ -167,7 +168,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.0';
+const APP_BUILD_VERSION = 'v3.2.1';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1348,6 +1349,12 @@ function MainShelfApp() {
   const [isOnboardingReplay, setIsOnboardingReplay] = useState(false);
   const [onboardingNonce, setOnboardingNonce] = useState(0);
   const [onboardingLitNonce, setOnboardingLitNonce] = useState(-1);
+  const [onboardingCameraStage, setOnboardingCameraStage] =
+    useState<OnboardingCameraStage>(null);
+  const [onboardingLivePlaqueTitle, setOnboardingLivePlaqueTitle] = useState<string | null>(
+    null
+  );
+  const [lampPullSignal, setLampPullSignal] = useState(0);
 
   const isAutoFirstTimeOnboarding =
     !isLoading &&
@@ -1382,6 +1389,8 @@ function MainShelfApp() {
 
   const handleCompleteOnboarding = useCallback(() => {
     setOnboardingLitNonce(onboardingNonce);
+    setOnboardingCameraStage(null);
+    setOnboardingLivePlaqueTitle(null);
     setIsOnboardingSessionActive(false);
     setIsOnboardingReplay(false);
     setOnboardingDismissed(true);
@@ -1592,7 +1601,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v14');
+          const shellCache = await window.caches.open('books-app-v3-shell-v15');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -7638,6 +7647,7 @@ function MainShelfApp() {
             isPickingPosition={isHoldingPlacingBook}
             isBrowseMode={isBrowseMode}
             isIdle={isIdle}
+            onboardingStage={isOnboardingOpen ? onboardingCameraStage : null}
             books={books}
             bookShelfPositions={bookShelfPositions}
             totalShelves={totalShelves}
@@ -7654,6 +7664,7 @@ function MainShelfApp() {
             isMobile={isMobile}
             lampMood={lampMood}
             studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
+            lampPullSignal={lampPullSignal}
             quality={qualityProfile}
             onToggleLampMood={handleToggleLampMood}
             themeProgressRef={themeProgressRef}
@@ -7669,6 +7680,12 @@ function MainShelfApp() {
           <group userData={{ isMainShelfGroup: true }}>
           <ArchitecturalBookcase
             shelfCount={totalShelves}
+            shelfTitle={
+              (isOnboardingOpen && onboardingLivePlaqueTitle) ||
+              activeShelfObj?.name ||
+              'Main Shelf'
+            }
+            onboardingStage={isOnboardingOpen ? onboardingCameraStage : null}
             quality={qualityProfile}
             themeProgressRef={themeProgressRef}
           />
@@ -7805,7 +7822,13 @@ function MainShelfApp() {
           {!isTableActive && (
             <OrbitControls
               ref={controlsRef}
-              enabled={!selectedId && !isDeletingBook && !isHoldingPlacingBook && !isIdle}
+              enabled={
+                !selectedId &&
+                !isDeletingBook &&
+                !isHoldingPlacingBook &&
+                !isIdle &&
+                !isOnboardingOpen
+              }
               maxPolarAngle={Math.PI / 2 - 0.03}
               minDistance={3.5}
               maxDistance={48}
@@ -7872,8 +7895,11 @@ function MainShelfApp() {
         dailyReminderTime={notifPrefs.reminderTime}
         isSignedIn={cloudAuth.user !== null}
         onSessionInteract={() => setIsOnboardingSessionActive(true)}
-        onLightStudyWithTheme={(chosenTheme) => {
+        onCameraStageChange={setOnboardingCameraStage}
+        onLiveDraftShelfName={setOnboardingLivePlaqueTitle}
+        onPullLampChainWithTheme={(chosenTheme) => {
           setIsOnboardingSessionActive(true);
+          setLampPullSignal((s) => s + 1);
           audioManager.playLampSwitch();
           setTheme(chosenTheme);
           audioManager.setTheme(chosenTheme);

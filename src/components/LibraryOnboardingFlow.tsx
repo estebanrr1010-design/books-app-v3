@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { audioManager } from '../audio/SoundSystem';
 import {
   lookupBookByIsbn,
   searchBooksByQuery,
   type ResolvedBookData
 } from '../books/bookUtils';
+import type { OnboardingCameraStage } from '../scene/LibraryEnvironment';
 import {
   AppLogoBadge,
   HigSwitch,
   IconBell,
   IconBookOpen,
-  IconPlus,
   IconSearch,
   IconShelf3D,
   IconSparkles
@@ -29,7 +29,6 @@ declare global {
   }
 }
 
-// Capture beforeinstallprompt early if fired before onboarding mounts
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
@@ -64,9 +63,8 @@ function detectHostPlatform(): HostPlatform {
     /iPad|iPhone|iPod/.test(ua) ||
     (window.navigator?.platform === 'MacIntel' && window.navigator?.maxTouchPoints > 1);
   if (isIOS) {
-    const isAltOrWebView = /CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram|Line|Twitter|MicroMessenger/i.test(
-      ua
-    );
+    const isAltOrWebView =
+      /CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram|Line|Twitter|MicroMessenger/i.test(ua);
     return isAltOrWebView ? 'ios-other' : 'ios-safari';
   }
   return 'desktop';
@@ -74,8 +72,8 @@ function detectHostPlatform(): HostPlatform {
 
 const SHELF_NAME_PRESETS = [
   'Main Shelf',
-  'Currently Reading',
   'Nightstand',
+  'Currently Reading',
   'Favorites',
   'Classics'
 ];
@@ -83,11 +81,13 @@ const SHELF_NAME_PRESETS = [
 interface StarterClassicSpec {
   id: string;
   title: string;
+  shortCoverTitle: string;
   author: string;
   isbn: string;
   pageCount: number;
   spineColor: string;
-  accentColor: string;
+  coverGradEnd: string;
+  foilColor: string;
   blurb: string;
 }
 
@@ -95,36 +95,66 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
   {
     id: 'meditations',
     title: 'Meditations',
+    shortCoverTitle: 'MEDITATIONS',
     author: 'Marcus Aurelius',
     isbn: '9780812968255',
     pageCount: 256,
-    spineColor: '#4c3e30',
-    accentColor: '#d9bc8c',
+    spineColor: '#4e3f30',
+    coverGradEnd: '#2b2219',
+    foilColor: '#ebd1a3',
     blurb: 'Private Stoic reflections on clarity, stillness, resilience, and living with purpose.'
   },
   {
     id: 'dune',
     title: 'Dune',
+    shortCoverTitle: 'DUNE',
     author: 'Frank Herbert',
     isbn: '9780441172719',
     pageCount: 528,
-    spineColor: '#84552d',
-    accentColor: '#f0cfa0',
+    spineColor: '#8d592e',
+    coverGradEnd: '#4a2b13',
+    foilColor: '#f6d9ad',
     blurb: 'An epic tale of desert ecology, prophecy, and survival across the sands of Arrakis.'
   },
   {
     id: 'shadow-wind',
     title: 'The Shadow of the Wind',
+    shortCoverTitle: 'SHADOW OF THE WIND',
     author: 'Carlos Ruiz Zafón',
     isbn: '9780143034902',
     pageCount: 487,
-    spineColor: '#3a2b35',
-    accentColor: '#e2c4b3',
+    spineColor: '#47303d',
+    coverGradEnd: '#24171f',
+    foilColor: '#edd0bf',
     blurb: 'Inside Barcelona’s Cemetery of Forgotten Books, one mysterious novel changes a boy’s life forever.'
+  },
+  {
+    id: '1984',
+    title: '1984',
+    shortCoverTitle: '1984',
+    author: 'George Orwell',
+    isbn: '9780451524935',
+    pageCount: 328,
+    spineColor: '#6b2824',
+    coverGradEnd: '#361311',
+    foilColor: '#f2ded8',
+    blurb: 'A haunting vision of truth, memory, and quiet rebellion.'
+  },
+  {
+    id: 'pride-prejudice',
+    title: 'Pride and Prejudice',
+    shortCoverTitle: 'PRIDE & PREJUDICE',
+    author: 'Jane Austen',
+    isbn: '9780141439518',
+    pageCount: 432,
+    spineColor: '#2e4a3b',
+    coverGradEnd: '#182820',
+    foilColor: '#e7d7b1',
+    blurb: 'Wit, society, and second impressions in Regency England.'
   }
 ];
 
-function IconIOSShare({ size = 18 }: { size?: number }) {
+function IconIOSShare({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -132,7 +162,7 @@ function IconIOSShare({ size = 18 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="2.1"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -143,7 +173,7 @@ function IconIOSShare({ size = 18 }: { size?: number }) {
   );
 }
 
-function IconIOSAddSquare({ size = 18 }: { size?: number }) {
+function IconIOSAddSquare({ size = 16 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -151,7 +181,7 @@ function IconIOSAddSquare({ size = 18 }: { size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="2.1"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -176,7 +206,9 @@ export interface LibraryOnboardingFlowProps {
   dailyReminderTime: string;
   isSignedIn: boolean;
   onSessionInteract?: () => void;
-  onLightStudyWithTheme: (chosenTheme: 'dark' | 'light') => void;
+  onCameraStageChange?: (stage: OnboardingCameraStage) => void;
+  onLiveDraftShelfName?: (draft: string | null) => void;
+  onPullLampChainWithTheme: (chosenTheme: 'dark' | 'light') => void;
   onSaveShelfName: (name: string) => Promise<void> | void;
   onPickStarterOrResolvedBook: (book: ResolvedBookData, dominantColor?: string) => Promise<void>;
   onOpenFullAddBookScanner: () => void;
@@ -185,6 +217,14 @@ export interface LibraryOnboardingFlowProps {
   onChangeDailyReminderTime: (time: string) => void;
   onCompleteOnboarding: () => void;
 }
+
+const ORDERED_STEPS: OnboardingStep[] = [
+  'homescreen',
+  'lighting',
+  'shelf-name',
+  'first-book',
+  'ready'
+];
 
 export function LibraryOnboardingFlow({
   isOpen,
@@ -200,7 +240,9 @@ export function LibraryOnboardingFlow({
   dailyReminderTime,
   isSignedIn,
   onSessionInteract,
-  onLightStudyWithTheme,
+  onCameraStageChange,
+  onLiveDraftShelfName,
+  onPullLampChainWithTheme,
   onSaveShelfName,
   onPickStarterOrResolvedBook,
   onOpenFullAddBookScanner,
@@ -213,13 +255,10 @@ export function LibraryOnboardingFlow({
   const hostPlatform = useMemo(() => detectHostPlatform(), []);
   const isLight = theme === 'light';
 
-  // On genuine first visit:
-  // - If running in a browser (!isStandalone), start at Step 0 ("Add to Home Screen")!
-  // - If ALREADY launched from the Home Screen icon (isStandalone) and NOT a manual Settings replay,
-  //   start directly at Step 1 ("Light Your Study") with a celebratory "✓ Home Screen App" badge!
   const [step, setStep] = useState<OnboardingStep>(() =>
     !detectStandaloneMode() || isReplay ? 'homescreen' : 'lighting'
   );
+  const [transitionDir, setTransitionDir] = useState<'fwd' | 'back'>('fwd');
 
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
     () => (typeof window !== 'undefined' ? window.__SHELF_INSTALL_PROMPT__ || null : null)
@@ -228,15 +267,86 @@ export function LibraryOnboardingFlow({
 
   const [editedShelfName, setEditedShelfName] = useState<string | null>(null);
   const shelfNameDraft = editedShelfName ?? (initialShelfName || 'Main Shelf');
+
   const [bookSearchInput, setBookSearchInput] = useState('');
   const [searchResults, setSearchResults] = useState<ResolvedBookData[]>([]);
   const [isSearchingBooks, setIsSearchingBooks] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [isSavingBook, setIsSavingBook] = useState(false);
 
-  // Track book placement transition so dropping Book #1 onto the 3D shelf auto-advances to 'ready'
+  // Smooth height morphing container driven by ResizeObserver on the active inner stage
+  const stageMeasureRef = useRef<HTMLDivElement>(null);
+  const [morphHeight, setMorphHeight] = useState<number | null>(null);
+
   const wasPlacingRef = useRef(false);
   const booksBaselineRef = useRef(booksCount);
+  const swipeStartRef = useRef<{ x: number; y: number; inCarousel: boolean } | null>(null);
+
+  const navigateToStep = useCallback(
+    (nextStep: OnboardingStep) => {
+      onSessionInteract?.();
+      const curIdx = ORDERED_STEPS.indexOf(step);
+      const nextIdx = ORDERED_STEPS.indexOf(nextStep);
+      setTransitionDir(nextIdx >= curIdx ? 'fwd' : 'back');
+      setStep(nextStep);
+    },
+    [step, onSessionInteract]
+  );
+
+  // Sync live 3D camera choreography stage to App.tsx
+  useEffect(() => {
+    if (!isOpen) {
+      onCameraStageChange?.(null);
+      onLiveDraftShelfName?.(null);
+      return;
+    }
+    let camStage: OnboardingCameraStage = 'homescreen';
+    if (step === 'homescreen') {
+      camStage = 'homescreen';
+    } else if (step === 'lighting') {
+      camStage = isStudyLit ? 'lamp-lit' : 'lamp-unlit';
+    } else if (step === 'shelf-name') {
+      camStage = 'shelf-name';
+    } else if (step === 'first-book') {
+      camStage = 'first-book';
+    } else if (step === 'ready') {
+      camStage = 'ready';
+    }
+    onCameraStageChange?.(camStage);
+  }, [isOpen, step, isStudyLit, onCameraStageChange, onLiveDraftShelfName]);
+
+  // Live-engrave the 3D brushed-brass shelf plaque while editing shelfNameDraft
+  useEffect(() => {
+    if (!isOpen) return;
+    if (step === 'shelf-name' || editedShelfName !== null) {
+      onLiveDraftShelfName?.(shelfNameDraft.trim() || 'Main Shelf');
+    }
+  }, [isOpen, step, shelfNameDraft, editedShelfName, onLiveDraftShelfName]);
+
+  // Measure active stage content height for seamless Dynamic-Island-style Liquid Glass morphing
+  const hasSearchMessage = Boolean(searchMessage);
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const el = stageMeasureRef.current;
+    if (!el) return;
+    const syncH = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 20) setMorphHeight((prev) => (prev === h ? prev : h));
+    };
+    syncH();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncH);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [
+    isOpen,
+    step,
+    isStudyLit,
+    isStandalone,
+    searchResults.length,
+    hasSearchMessage,
+    isHoldingPlacingBook
+  ]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return;
@@ -251,7 +361,7 @@ export function LibraryOnboardingFlow({
       const nowStandalone = detectStandaloneMode();
       setIsStandalone(nowStandalone);
       if (nowStandalone && step === 'homescreen' && !isReplay) {
-        setStep('lighting');
+        navigateToStep('lighting');
       }
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
@@ -260,8 +370,9 @@ export function LibraryOnboardingFlow({
       window.removeEventListener('beforeinstallprompt', onPrompt);
       mq?.removeEventListener?.('change', onDisplayChange);
     };
-  }, [isOpen, step, isReplay]);
+  }, [isOpen, step, isReplay, navigateToStep]);
 
+  // Auto-advance smoothly from 'first-book' -> 'ready' the moment Book #1 lands on the 3D shelf
   useEffect(() => {
     if (!isOpen) return;
     if (step === 'first-book') {
@@ -270,6 +381,8 @@ export function LibraryOnboardingFlow({
       } else if (!isHoldingPlacingBook && wasPlacingRef.current) {
         wasPlacingRef.current = false;
         if (booksCount > booksBaselineRef.current) {
+          audioManager.playMilestoneChime();
+          setTransitionDir('fwd');
           setStep('ready');
         }
       }
@@ -281,6 +394,7 @@ export function LibraryOnboardingFlow({
 
   const handleNativeInstallClick = useCallback(async () => {
     audioManager.playButtonHum();
+    onSessionInteract?.();
     if (!deferredPrompt) return;
     try {
       await deferredPrompt.prompt();
@@ -288,12 +402,12 @@ export function LibraryOnboardingFlow({
       if (choice.outcome === 'accepted') {
         window.__SHELF_INSTALL_PROMPT__ = null;
         setDeferredPrompt(null);
-        setStep('lighting');
+        navigateToStep('lighting');
       }
     } catch {
-      // ignore prompt dismissal
+      // ignore
     }
-  }, [deferredPrompt]);
+  }, [deferredPrompt, navigateToStep, onSessionInteract]);
 
   const handleCopyCanonicalLink = useCallback(async () => {
     audioManager.playButtonHum();
@@ -301,9 +415,9 @@ export function LibraryOnboardingFlow({
     try {
       await navigator.clipboard.writeText(cleanUrl);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2400);
+      window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   }, []);
 
@@ -311,6 +425,7 @@ export function LibraryOnboardingFlow({
     const trimmed = bookSearchInput.trim();
     if (!trimmed) return;
     audioManager.playButtonHum();
+    onSessionInteract?.();
     setIsSearchingBooks(true);
     setSearchMessage(null);
     setSearchResults([]);
@@ -322,21 +437,21 @@ export function LibraryOnboardingFlow({
         if (found) {
           setSearchResults([found]);
         } else {
-          setSearchMessage('ISBN not found — try searching by title or pick a classic below.');
+          setSearchMessage('Edition not found — try a title or tap a volume below.');
         }
       } else {
         const list = await searchBooksByQuery(trimmed);
-        setSearchResults(list.slice(0, 5));
+        setSearchResults(list.slice(0, 6));
         if (list.length === 0) {
-          setSearchMessage('No matches found — try another title or pick a classic below.');
+          setSearchMessage('No matches — try another title or tap a volume below.');
         }
       }
     } catch {
-      setSearchMessage('Lookup unavailable offline — pick a starter classic below.');
+      setSearchMessage('Offline — tap any starter volume below.');
     } finally {
       setIsSearchingBooks(false);
     }
-  }, [bookSearchInput]);
+  }, [bookSearchInput, onSessionInteract]);
 
   const handleChooseStarterClassic = useCallback(
     async (classic: StarterClassicSpec) => {
@@ -379,106 +494,126 @@ export function LibraryOnboardingFlow({
 
   if (!isOpen) return null;
 
-  // While the user is actively gliding/placing their chosen book onto the 3D wooden shelf,
-  // clear the onboarding card completely so App.tsx's built-in placement prompt & dock have the full stage!
-  if (step === 'first-book' && isHoldingPlacingBook) {
-    return null;
-  }
-
-  const orderedSteps: OnboardingStep[] = [
-    'homescreen',
-    'lighting',
-    'shelf-name',
-    'first-book',
-    'ready'
-  ];
-  const activeStepIndex = orderedSteps.indexOf(step);
-  const showSoftScrim = step === 'homescreen' || step === 'ready';
+  // When holding/gliding Book #1 onto the 3D wooden shelf, smoothly tuck the vessel out of sight
+  // without unmounting so it glides right back up for Act V the moment the book lands!
+  const isTuckedFor3DPlacement = step === 'first-book' && isHoldingPlacingBook;
+  const activeStepIndex = ORDERED_STEPS.indexOf(step);
+  const stageAnimKey = `${step}-${step === 'lighting' ? (isStudyLit ? 'lit' : 'unlit') : 's'}`;
 
   return (
     <div
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 165,
-        pointerEvents: showSoftScrim ? 'auto' : 'none',
-        background: showSoftScrim
-          ? isLight
-            ? 'rgba(34, 26, 18, 0.18)'
-            : 'rgba(6, 5, 4, 0.44)'
-          : 'transparent',
-        transition: 'background-color 0.28s ease',
+        // Keep upper 3D canvas 100% interactive so users can directly pull the 3D brass lamp chain!
+        pointerEvents: 'none',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent:
-          step === 'lighting' || step === 'shelf-name'
-            ? 'flex-end'
-            : 'center',
-        padding:
-          'calc(env(safe-area-inset-top, 0px) + 14px) 14px calc(env(safe-area-inset-bottom, 16px) + 14px)',
-        boxSizing: 'border-box'
+        justifyContent: 'flex-end',
+        padding: isMobile
+          ? 'calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 16px) + 12px)'
+          : '24px 24px 26px',
+        boxSizing: 'border-box',
+        background:
+          step === 'homescreen'
+            ? isLight
+              ? 'linear-gradient(180deg, rgba(36, 28, 20, 0.04) 0%, rgba(36, 28, 20, 0.22) 100%)'
+              : 'linear-gradient(180deg, rgba(6, 5, 4, 0.08) 0%, rgba(6, 5, 4, 0.56) 100%)'
+            : 'linear-gradient(180deg, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.28) 100%)',
+        transition: 'background 0.45s ease'
       }}
     >
+      {/* ONE Persistent Shape-Shifting Liquid Glass Vessel */}
       <div
-        key={step}
-        className="lg-materialize"
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          const t = e.touches[0];
+          const targetEl = e.target as HTMLElement | null;
+          if (!t) return;
+          swipeStartRef.current = {
+            x: t.clientX,
+            y: t.clientY,
+            inCarousel: Boolean(targetEl?.closest?.('[data-ob-carousel="1"], input'))
+          };
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStartRef.current;
+          swipeStartRef.current = null;
+          if (!start || start.inCarousel) return;
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            if (dx < 0 && activeStepIndex < ORDERED_STEPS.length - 1) {
+              audioManager.playButtonHum();
+              if (activeStepIndex === 1 && !isStudyLit) {
+                onPullLampChainWithTheme(theme);
+              }
+              if (step === 'shelf-name') {
+                void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
+              }
+              navigateToStep(ORDERED_STEPS[activeStepIndex + 1]);
+            } else if (dx > 0 && activeStepIndex > 0) {
+              audioManager.playButtonHum();
+              navigateToStep(ORDERED_STEPS[activeStepIndex - 1]);
+            }
+          }
+        }}
         style={{
-          pointerEvents: 'auto',
+          pointerEvents: isTuckedFor3DPlacement ? 'none' : 'auto',
           width: '100%',
           maxWidth: 382,
           maxHeight:
-            'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
+            'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 26px)',
           overflow: 'hidden',
-          background:
-            step === 'lighting' || step === 'shelf-name'
-              ? 'var(--lg-glass-thick)'
-              : 'var(--lg-sheet-surface)',
-          backdropFilter:
-            step === 'lighting' || step === 'shelf-name'
-              ? 'var(--lg-backdrop-strong)'
-              : 'none',
-          WebkitBackdropFilter:
-            step === 'lighting' || step === 'shelf-name'
-              ? 'var(--lg-backdrop-strong)'
-              : 'none',
+          background: 'var(--lg-glass-thick)',
+          backdropFilter: 'var(--lg-backdrop-strong)',
+          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
           border: uiPillBorder,
-          borderRadius: 26,
+          borderRadius: 28,
           boxShadow: 'var(--lg-shadow-float)',
           color: 'var(--lg-label)',
           display: 'flex',
-          flexDirection: 'column'
+          flexDirection: 'column',
+          opacity: isTuckedFor3DPlacement ? 0 : 1,
+          transform: isTuckedFor3DPlacement
+            ? 'translate3d(0, 36px, 0) scale3d(0.95, 0.95, 1)'
+            : 'translate3d(0, 0, 0) scale3d(1, 1, 1)',
+          transition:
+            'opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+          backfaceVisibility: 'hidden',
+          WebkitBackfaceVisibility: 'hidden'
         }}
       >
-        {/* Pinned Non-Scrolling Header: Progress Dots + Skip */}
+        {/* Persistent Top Whisper Header: Morphing Step Pills + Skip */}
         <div
           style={{
             flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '13px 16px 10px',
-            borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
+            padding: '11px 15px 8px'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            {orderedSteps.map((st, idx) => {
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {ORDERED_STEPS.map((st, idx) => {
               const isCurrent = idx === activeStepIndex;
               const isPast = idx < activeStepIndex;
               return (
                 <button
                   key={st}
                   type="button"
-                  aria-label={`Onboarding step ${idx + 1}`}
+                  aria-label={`Step ${idx + 1}`}
                   onClick={() => {
                     audioManager.playButtonHum();
-                    onSessionInteract?.();
                     if (idx >= 2 && !isStudyLit) {
-                      onLightStudyWithTheme(theme);
+                      onPullLampChainWithTheme(theme);
                     }
-                    setStep(st);
+                    navigateToStep(st);
                   }}
                   style={{
                     height: 22,
@@ -493,15 +628,15 @@ export function LibraryOnboardingFlow({
                   <span
                     style={{
                       display: 'block',
-                      width: isCurrent ? 20 : 7,
-                      height: 7,
+                      width: isCurrent ? 22 : 6,
+                      height: 6,
                       borderRadius: 999,
                       background: isCurrent
                         ? 'var(--lg-accent-label)'
                         : isPast
                         ? 'rgba(132, 169, 140, 0.52)'
-                        : 'rgba(var(--lg-ink), 0.18)',
-                      transition: 'width 0.24s var(--lg-spring), background-color 0.2s ease'
+                        : 'rgba(var(--lg-ink), 0.2)',
+                      transition: 'width 0.3s var(--lg-spring), background-color 0.22s ease'
                     }}
                   />
                 </button>
@@ -513,19 +648,19 @@ export function LibraryOnboardingFlow({
             type="button"
             onClick={() => {
               audioManager.playButtonHum();
-              if (!isStudyLit) onLightStudyWithTheme(theme);
+              if (!isStudyLit) onPullLampChainWithTheme(theme);
               onCompleteOnboarding();
             }}
             className="hig-press"
             style={{
-              minHeight: 32,
-              minWidth: 52,
-              padding: '0 11px',
+              minHeight: 28,
+              minWidth: 48,
+              padding: '0 10px',
               borderRadius: 999,
-              border: '1px solid rgba(var(--lg-ink), 0.12)',
+              border: '1px solid rgba(var(--lg-ink), 0.11)',
               background: 'rgba(var(--lg-ink), 0.05)',
               color: 'var(--lg-label-2)',
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: 600,
               cursor: 'pointer'
             }}
@@ -534,36 +669,146 @@ export function LibraryOnboardingFlow({
           </button>
         </div>
 
-        {/* Scrollable Step Body */}
+        {/* Fluid Height-Morphing Stage Viewport */}
         <div
-          className="seamless-glass-scroll"
           style={{
-            flex: '1 1 auto',
-            minHeight: 0,
+            height: morphHeight !== null ? `${morphHeight}px` : 'auto',
+            maxHeight:
+              'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 82px)',
+            transition: 'height 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
             overflowY: 'auto',
             overflowX: 'hidden',
-            WebkitOverflowScrolling: 'touch',
-            padding: isMobile ? '15px 16px 17px' : '18px 20px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 13
+            WebkitOverflowScrolling: 'touch'
           }}
+          className="ob-carousel-scroll"
         >
-          {/* ===============================================================
-              STEP 0: ADD TO HOME SCREEN FIRST
-              =============================================================== */}
-          {step === 'homescreen' && (
-            <>
-              <div
-                style={{
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 13
-                }}
-              >
-                <AppLogoBadge size={52} isLight={isLight} />
-                <div style={{ flex: 1, minWidth: 0 }}>
+          <div
+            key={stageAnimKey}
+            ref={stageMeasureRef}
+            className={transitionDir === 'back' ? 'ob-stage-back' : 'ob-stage-fwd'}
+            style={{
+              padding: isMobile ? '4px 16px 16px' : '6px 20px 18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 11
+            }}
+          >
+            {/* =============================================================
+                ACT I: LIVING "HOME SCREEN DOCK DROP" MICRO-CINEMA
+                ============================================================= */}
+            {step === 'homescreen' && (
+              <>
+                {/* Pure-GPU Animated Share -> Home Screen Dock Micro-Stage */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'relative',
+                    height: 68,
+                    borderRadius: 18,
+                    background: isLight
+                      ? 'linear-gradient(135deg, rgba(40,32,24,0.05) 0%, rgba(132,169,140,0.12) 100%)'
+                      : 'linear-gradient(135deg, rgba(255,248,240,0.04) 0%, rgba(132,169,140,0.13) 100%)',
+                    border: '1px solid rgba(var(--lg-ink), 0.09)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden'
+                  }}
+                >
+                  {/* Left: Safari Share Portal */}
+                  <div
+                    className="ob-share-pulse"
+                    style={{
+                      position: 'absolute',
+                      left: 'calc(50% - 96px)',
+                      width: 36,
+                      height: 36,
+                      borderRadius: 11,
+                      background: 'rgba(132, 169, 140, 0.18)',
+                      border: '1px solid rgba(132, 169, 140, 0.4)',
+                      color: 'var(--lg-accent-label)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                  >
+                    <IconIOSShare size={16} />
+                  </div>
+
+                  {/* Dotted Flight Arc Hint */}
+                  <svg
+                    width="88"
+                    height="28"
+                    viewBox="0 0 88 28"
+                    fill="none"
+                    style={{ opacity: 0.35, transform: 'translateX(-8px)' }}
+                  >
+                    <path
+                      d="M4 22 Q44 -4 84 22"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 4"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+
+                  {/* Right: Miniature iPhone Home Screen Dock */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 'calc(50% + 14px)',
+                      padding: '5px 8px',
+                      borderRadius: 14,
+                      background: 'rgba(var(--lg-ink), 0.07)',
+                      border: '1px solid rgba(var(--lg-ink), 0.13)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 6,
+                        background: 'rgba(var(--lg-ink), 0.1)'
+                      }}
+                    />
+                    <span
+                      className="ob-dock-glow"
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 7,
+                        border: '1.5px dashed rgba(132, 169, 140, 0.55)',
+                        background: 'rgba(132, 169, 140, 0.14)'
+                      }}
+                    />
+                    <span
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 6,
+                        background: 'rgba(var(--lg-ink), 0.1)'
+                      }}
+                    />
+                  </div>
+
+                  {/* Flying 3D Beveled Shelf App Icon */}
+                  <div
+                    className="ob-icon-flight"
+                    style={{
+                      position: 'absolute',
+                      left: 'calc(50% - 14px)',
+                      top: 'calc(50% - 14px)',
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <AppLogoBadge size={28} isLight={isLight} />
+                  </div>
+                </div>
+
+                <div>
                   <div
                     style={{
                       fontSize: 18,
@@ -572,7 +817,7 @@ export function LibraryOnboardingFlow({
                       lineHeight: 1.2
                     }}
                   >
-                    {isStandalone ? 'On Your Home Screen' : 'Add Shelf to Home Screen'}
+                    {isStandalone ? 'Installed on Home Screen' : 'Pin Shelf to Your Home Screen'}
                   </div>
                   <div
                     style={{
@@ -583,185 +828,125 @@ export function LibraryOnboardingFlow({
                     }}
                   >
                     {isStandalone
-                      ? 'Full-screen 3D library, offline storage & reading reminders are unlocked.'
-                      : 'Do this first so your books save in the full-screen app & reminders work.'}
+                      ? 'Edge-to-edge 3D immersion, permanent storage & reading nudges are active.'
+                      : 'Add Shelf first so your library opens edge-to-edge & reading nudges work.'}
                   </div>
                 </div>
-              </div>
 
-              {isStandalone ? (
-                <div
-                  style={{
-                    flexShrink: 0,
-                    padding: '12px 13px',
-                    borderRadius: 15,
-                    background: 'rgba(132, 169, 140, 0.14)',
-                    border: '1px solid rgba(132, 169, 140, 0.36)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: '50%',
-                      background: 'rgba(132, 169, 140, 0.25)',
-                      color: 'var(--lg-accent-label)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontWeight: 700,
-                      fontSize: 14,
-                      flexShrink: 0
-                    }}
-                  >
-                    ✓
-                  </span>
-                  <div style={{ fontSize: 13, lineHeight: 1.35, color: 'var(--lg-label)' }}>
-                    <strong>Installed &amp; ready.</strong> You’re running Shelf directly from your
-                    Home Screen.
-                  </div>
-                </div>
-              ) : hostPlatform === 'ios-safari' || hostPlatform === 'ios-other' ? (
-                <div
-                  style={{
-                    flexShrink: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    padding: '11px 12px',
-                    borderRadius: 16,
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)'
-                  }}
-                >
-                  {hostPlatform === 'ios-other' && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '8px 10px',
-                        borderRadius: 11,
-                        background: 'rgba(227, 168, 97, 0.13)',
-                        border: '1px solid rgba(227, 168, 97, 0.3)',
-                        fontSize: 12,
-                        color: 'var(--lg-warm-label)'
-                      }}
-                    >
-                      <span>Open this link in Safari for best iPhone setup</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyCanonicalLink()}
-                        className="hig-press"
+                {!isStandalone && (hostPlatform === 'ios-safari' || hostPlatform === 'ios-other') && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {hostPlatform === 'ios-other' && (
+                      <div
                         style={{
-                          flexShrink: 0,
-                          height: 28,
-                          padding: '0 10px',
-                          borderRadius: 999,
-                          border: '1px solid rgba(227, 168, 97, 0.42)',
-                          background: 'rgba(227, 168, 97, 0.18)',
-                          color: 'var(--lg-warm-label)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 10px',
+                          borderRadius: 11,
+                          background: 'rgba(227, 168, 97, 0.13)',
+                          border: '1px solid rgba(227, 168, 97, 0.3)',
                           fontSize: 11.5,
-                          fontWeight: 700,
-                          cursor: 'pointer'
+                          color: 'var(--lg-warm-label)'
                         }}
                       >
-                        {copiedLink ? '✓ Copied' : 'Copy Link'}
-                      </button>
-                    </div>
-                  )}
+                        <span>Open in Safari first on iPhone</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyCanonicalLink()}
+                          className="hig-press"
+                          style={{
+                            height: 26,
+                            padding: '0 9px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(227, 168, 97, 0.42)',
+                            background: 'rgba(227, 168, 97, 0.18)',
+                            color: 'var(--lg-warm-label)',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {copiedLink ? '✓ Copied' : 'Copy Link'}
+                        </button>
+                      </div>
+                    )}
 
-                  {/* Step 1: Share */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                    <span
+                    <div
                       style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 10,
-                        background: 'rgba(132, 169, 140, 0.16)',
-                        border: '1px solid rgba(132, 169, 140, 0.36)',
-                        color: 'var(--lg-accent-label)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr 1fr',
+                        gap: 6
                       }}
                     >
-                      <IconIOSShare size={17} />
-                    </span>
-                    <div style={{ fontSize: 13, lineHeight: 1.32 }}>
-                      <strong>1. Tap Share</strong>{' '}
-                      <span style={{ color: 'var(--lg-label-2)' }}>
-                        in Safari’s bar (or tap <strong>⋯</strong> then Share)
-                      </span>
-                    </div>
-                  </div>
+                      <div
+                        style={{
+                          padding: '8px 7px',
+                          borderRadius: 13,
+                          background: 'rgba(var(--lg-ink), 0.045)',
+                          border: '1px solid rgba(var(--lg-ink), 0.09)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          textAlign: 'center',
+                          gap: 5
+                        }}
+                      >
+                        <span style={{ color: 'var(--lg-accent-label)', display: 'inline-flex' }}>
+                          <IconIOSShare size={16} />
+                        </span>
+                        <span style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.22 }}>
+                          1. Share
+                        </span>
+                      </div>
 
-                  {/* Step 2: Add to Home Screen */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                    <span
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 10,
-                        background: 'rgba(132, 169, 140, 0.16)',
-                        border: '1px solid rgba(132, 169, 140, 0.36)',
-                        color: 'var(--lg-accent-label)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                      }}
-                    >
-                      <IconIOSAddSquare size={17} />
-                    </span>
-                    <div style={{ fontSize: 13, lineHeight: 1.32 }}>
-                      <strong>2. Tap “Add to Home Screen”</strong>{' '}
-                      <span style={{ color: 'var(--lg-label-2)' }}>and confirm Add</span>
-                    </div>
-                  </div>
+                      <div
+                        style={{
+                          padding: '8px 7px',
+                          borderRadius: 13,
+                          background: 'rgba(var(--lg-ink), 0.045)',
+                          border: '1px solid rgba(var(--lg-ink), 0.09)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          textAlign: 'center',
+                          gap: 5
+                        }}
+                      >
+                        <span style={{ color: 'var(--lg-accent-label)', display: 'inline-flex' }}>
+                          <IconIOSAddSquare size={16} />
+                        </span>
+                        <span style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.22 }}>
+                          2. Add to Home
+                        </span>
+                      </div>
 
-                  {/* Step 3: Launch from Home Screen */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
-                    <span
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 10,
-                        background: 'rgba(var(--lg-ink), 0.06)',
-                        border: '1px solid rgba(var(--lg-ink), 0.12)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0
-                      }}
-                    >
-                      <AppLogoBadge size={22} isLight={isLight} />
-                    </span>
-                    <div style={{ fontSize: 13, lineHeight: 1.32 }}>
-                      <strong>3. Open Shelf from Home Screen</strong>{' '}
-                      <span style={{ color: 'var(--lg-label-2)' }}>to set up your library</span>
+                      <div
+                        style={{
+                          padding: '8px 7px',
+                          borderRadius: 13,
+                          background: 'rgba(var(--lg-ink), 0.045)',
+                          border: '1px solid rgba(var(--lg-ink), 0.09)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          textAlign: 'center',
+                          gap: 5
+                        }}
+                      >
+                        <AppLogoBadge size={17} isLight={isLight} />
+                        <span style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.22 }}>
+                          3. Open Icon
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ) : (
-                <div
-                  style={{
-                    flexShrink: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 9,
-                    padding: '12px 13px',
-                    borderRadius: 16,
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)'
-                  }}
-                >
-                  {deferredPrompt ? (
+                )}
+
+                {!isStandalone &&
+                  hostPlatform !== 'ios-safari' &&
+                  hostPlatform !== 'ios-other' &&
+                  (deferredPrompt ? (
                     <button
                       type="button"
                       onClick={() => void handleNativeInstallClick()}
@@ -773,911 +958,868 @@ export function LibraryOnboardingFlow({
                         border: '1px solid rgba(132, 169, 140, 0.5)',
                         background: 'rgba(132, 169, 140, 0.24)',
                         color: 'var(--lg-accent-label)',
-                        fontSize: 14,
+                        fontSize: 13.5,
                         fontWeight: 700,
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        gap: 8
+                        gap: 7
                       }}
                     >
-                      <IconIOSAddSquare size={17} />
+                      <IconIOSAddSquare size={16} />
                       <span>Install Shelf to Home Screen</span>
                     </button>
                   ) : (
-                    <div style={{ fontSize: 13, lineHeight: 1.4, color: 'var(--lg-label-2)' }}>
-                      Tap your browser’s <strong style={{ color: 'var(--lg-label)' }}>⋮ menu</strong>{' '}
-                      (or address-bar install icon) and choose{' '}
-                      <strong style={{ color: 'var(--lg-label)' }}>
-                        Add to Home Screen / Install app
-                      </strong>{' '}
-                      for the full-screen 3D experience.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  audioManager.playButtonHum();
-                  onSessionInteract?.();
-                  setStep('lighting');
-                }}
-                className="hig-press"
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  minHeight: 46,
-                  borderRadius: 14,
-                  border: isStandalone
-                    ? '1px solid rgba(132, 169, 140, 0.5)'
-                    : '1px solid rgba(var(--lg-ink), 0.18)',
-                  background: isStandalone
-                    ? 'rgba(132, 169, 140, 0.24)'
-                    : 'rgba(var(--lg-ink), 0.09)',
-                  color: isStandalone ? 'var(--lg-accent-label)' : 'var(--lg-label)',
-                  fontSize: 14.5,
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                {isStandalone ? 'Next: Light Your Study →' : 'Continue Setup Here →'}
-              </button>
-
-              {!isSignedIn && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    onOpenAccountSignIn();
-                  }}
-                  className="hig-press"
-                  style={{
-                    flexShrink: 0,
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--lg-label-2)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    padding: '4px 8px',
-                    cursor: 'pointer',
-                    textAlign: 'center'
-                  }}
-                >
-                  Already have an account? <span style={{ color: 'var(--lg-accent-label)' }}>Sign in</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {/* ===============================================================
-              STEP 1: LIGHT YOUR STUDY (3D LAMP & THEME REVEAL)
-              =============================================================== */}
-          {step === 'lighting' && (
-            <>
-              {isStandalone && !isReplay && (
-                <div
-                  style={{
-                    flexShrink: 0,
-                    alignSelf: 'flex-start',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    background: 'rgba(132, 169, 140, 0.2)',
-                    border: '1px solid rgba(132, 169, 140, 0.38)',
-                    color: 'var(--lg-accent-label)'
-                  }}
-                >
-                  ✓ Home Screen App Ready
-                </div>
-              )}
-
-              <div style={{ flexShrink: 0 }}>
-                <div
-                  style={{
-                    fontSize: 19,
-                    fontWeight: 700,
-                    letterSpacing: '-0.018em',
-                    lineHeight: 1.2
-                  }}
-                >
-                  Light Your Study
-                </div>
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--lg-label-2)',
-                    marginTop: 3,
-                    lineHeight: 1.35
-                  }}
-                >
-                  Tap an atmosphere to switch on the 3D library lights. You can switch anytime.
-                </div>
-              </div>
-
-              <div
-                style={{
-                  flexShrink: 0,
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  gap: 10
-                }}
-              >
-                {/* Midnight Study (Dark Walnut + Brass Lamp) */}
-                <button
-                  type="button"
-                  onClick={() => onLightStudyWithTheme('dark')}
-                  className="hig-press"
-                  style={{
-                    padding: '13px 12px',
-                    borderRadius: 16,
-                    border:
-                      isStudyLit && theme === 'dark'
-                        ? '1.5px solid rgba(235, 191, 118, 0.72)'
-                        : '1px solid rgba(var(--lg-ink), 0.14)',
-                    background:
-                      'linear-gradient(155deg, rgba(28, 22, 17, 0.94) 0%, rgba(52, 38, 27, 0.92) 100%)',
-                    color: '#f8f3eb',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    boxShadow:
-                      isStudyLit && theme === 'dark'
-                        ? '0 8px 22px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 220, 165, 0.35)'
-                        : '0 4px 12px rgba(0, 0, 0, 0.18)'
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
-                    }}
-                  >
-                    <span
+                    <div
                       style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '50%',
-                        background: 'rgba(244, 196, 122, 0.22)',
-                        border: '1px solid rgba(244, 196, 122, 0.45)',
-                        color: '#f6cf92',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
+                        padding: '9px 11px',
+                        borderRadius: 13,
+                        background: 'rgba(var(--lg-ink), 0.045)',
+                        border: '1px solid rgba(var(--lg-ink), 0.09)',
+                        fontSize: 12,
+                        lineHeight: 1.35,
+                        color: 'var(--lg-label-2)'
                       }}
                     >
-                      <svg
-                        width="15"
-                        height="15"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                      </svg>
-                    </span>
-                    {isStudyLit && theme === 'dark' && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '2px 7px',
-                          borderRadius: 999,
-                          background: 'rgba(244, 196, 122, 0.22)',
-                          color: '#f6cf92'
-                        }}
-                      >
-                        Lit
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 700 }}>Midnight Study</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(248, 243, 235, 0.68)', marginTop: 2 }}>
-                      Roasted walnut &amp; warm brass lamps
+                      Open your browser menu <strong style={{ color: 'var(--lg-label)' }}>⋮</strong>{' '}
+                      → <strong style={{ color: 'var(--lg-label)' }}>Add to Home Screen</strong> for
+                      the full-screen app.
                     </div>
-                  </div>
-                </button>
+                  ))}
 
-                {/* Morning Study (Honey Oak + Daylight) */}
-                <button
-                  type="button"
-                  onClick={() => onLightStudyWithTheme('light')}
-                  className="hig-press"
-                  style={{
-                    padding: '13px 12px',
-                    borderRadius: 16,
-                    border:
-                      isStudyLit && theme === 'light'
-                        ? '1.5px solid rgba(92, 138, 102, 0.72)'
-                        : '1px solid rgba(var(--lg-ink), 0.14)',
-                    background:
-                      'linear-gradient(155deg, rgba(249, 244, 236, 0.96) 0%, rgba(229, 217, 199, 0.95) 100%)',
-                    color: '#1e1914',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    boxShadow:
-                      isStudyLit && theme === 'light'
-                        ? '0 8px 22px rgba(42, 31, 20, 0.18), inset 0 1px 0 #ffffff'
-                        : '0 4px 12px rgba(0, 0, 0, 0.12)'
-                  }}
-                >
-                  <div
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioManager.playButtonHum();
+                      navigateToStep('lighting');
+                    }}
+                    className="hig-press"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
+                      flex: 1,
+                      minHeight: 44,
+                      borderRadius: 14,
+                      border: '1px solid rgba(132, 169, 140, 0.48)',
+                      background: 'rgba(132, 169, 140, 0.22)',
+                      color: 'var(--lg-accent-label)',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: 'pointer'
                     }}
                   >
-                    <span
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '50%',
-                        background: 'rgba(196, 146, 68, 0.18)',
-                        border: '1px solid rgba(176, 128, 54, 0.36)',
-                        color: '#8c5d18',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}
-                    >
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <circle cx="12" cy="12" r="4.5" />
-                        <line x1="12" y1="2" x2="12" y2="4" />
-                        <line x1="12" y1="20" x2="12" y2="22" />
-                        <line x1="4.93" y1="4.93" x2="6.34" y2="6.34" />
-                        <line x1="17.66" y1="17.66" x2="19.07" y2="19.07" />
-                        <line x1="2" y1="12" x2="4" y2="12" />
-                        <line x1="20" y1="12" x2="22" y2="12" />
-                      </svg>
-                    </span>
-                    {isStudyLit && theme === 'light' && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '2px 7px',
-                          borderRadius: 999,
-                          background: 'rgba(42, 98, 58, 0.16)',
-                          color: '#1f5a33'
-                        }}
-                      >
-                        Lit
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 700 }}>Morning Study</div>
-                    <div style={{ fontSize: 11.5, color: 'rgba(30, 25, 20, 0.66)', marginTop: 2 }}>
-                      Honey oak &amp; soft natural daylight
-                    </div>
-                  </div>
-                </button>
-              </div>
+                    {isStandalone ? 'Step Into Study →' : 'Continue Here →'}
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isStudyLit) {
-                    onLightStudyWithTheme(theme);
-                  } else {
-                    audioManager.playButtonHum();
-                  }
-                  setStep('shelf-name');
-                }}
-                className="hig-press"
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  minHeight: 46,
-                  borderRadius: 14,
-                  border: '1px solid rgba(132, 169, 140, 0.5)',
-                  background: 'rgba(132, 169, 140, 0.24)',
-                  color: 'var(--lg-accent-label)',
-                  fontSize: 14.5,
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                {isStudyLit ? 'Next: Name Your Shelf →' : 'Turn On Lights & Continue →'}
-              </button>
-
-              {!isSignedIn && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isStudyLit) onLightStudyWithTheme(theme);
-                    onOpenAccountSignIn();
-                  }}
-                  className="hig-press"
-                  style={{
-                    flexShrink: 0,
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--lg-label-2)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    padding: '3px 8px',
-                    cursor: 'pointer',
-                    textAlign: 'center'
-                  }}
-                >
-                  Returning reader?{' '}
-                  <span style={{ color: 'var(--lg-accent-label)' }}>Sign in &amp; restore shelf</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {/* ===============================================================
-              STEP 2: NAME YOUR FIRST SHELF
-              =============================================================== */}
-          {step === 'shelf-name' && (
-            <>
-              <div style={{ flexShrink: 0 }}>
-                <div
-                  style={{
-                    fontSize: 19,
-                    fontWeight: 700,
-                    letterSpacing: '-0.018em',
-                    lineHeight: 1.2
-                  }}
-                >
-                  Name Your First Shelf
-                </div>
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--lg-label-2)',
-                    marginTop: 3,
-                    lineHeight: 1.35
-                  }}
-                >
-                  Give this bookcase a name. You can add more shelves anytime.
-                </div>
-              </div>
-
-              <input
-                type="text"
-                aria-label="Shelf collection name"
-                placeholder="e.g. Main Shelf, Nightstand…"
-                value={shelfNameDraft}
-                onChange={(e) => setEditedShelfName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    audioManager.playButtonHum();
-                    onSessionInteract?.();
-                    void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
-                    setStep('first-book');
-                  }
-                }}
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  height: 44,
-                  boxSizing: 'border-box',
-                  padding: '0 13px',
-                  borderRadius: 12,
-                  border: '1px solid rgba(var(--lg-ink), 0.18)',
-                  background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(var(--lg-ink), 0.07)',
-                  color: 'var(--lg-label)',
-                  fontSize: 16,
-                  fontWeight: 600,
-                  outline: 'none'
-                }}
-              />
-
-              <div
-                style={{
-                  flexShrink: 0,
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 6
-                }}
-              >
-                {SHELF_NAME_PRESETS.map((preset) => {
-                  const chosen = shelfNameDraft.trim().toLowerCase() === preset.toLowerCase();
-                  return (
+                  {!isSignedIn && (
                     <button
-                      key={preset}
                       type="button"
                       onClick={() => {
                         audioManager.playButtonHum();
-                        setEditedShelfName(preset);
+                        onOpenAccountSignIn();
                       }}
                       className="hig-press"
                       style={{
-                        height: 32,
-                        padding: '0 11px',
-                        borderRadius: 999,
-                        border: chosen
-                          ? '1px solid rgba(132, 169, 140, 0.55)'
-                          : '1px solid rgba(var(--lg-ink), 0.14)',
-                        background: chosen
-                          ? 'rgba(132, 169, 140, 0.22)'
-                          : 'rgba(var(--lg-ink), 0.05)',
-                        color: chosen ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                        fontSize: 12,
+                        minHeight: 44,
+                        padding: '0 13px',
+                        borderRadius: 14,
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        background: 'rgba(var(--lg-ink), 0.06)',
+                        color: 'var(--lg-label)',
+                        fontSize: 12.5,
                         fontWeight: 600,
                         cursor: 'pointer'
                       }}
                     >
-                      {preset}
+                      Sign In
                     </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  audioManager.playButtonHum();
-                  onSessionInteract?.();
-                  void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
-                  setStep('first-book');
-                }}
-                className="hig-press"
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  minHeight: 46,
-                  borderRadius: 14,
-                  border: '1px solid rgba(132, 169, 140, 0.5)',
-                  background: 'rgba(132, 169, 140, 0.24)',
-                  color: 'var(--lg-accent-label)',
-                  fontSize: 14.5,
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                Next: Place Your First Book →
-              </button>
-            </>
-          )}
-
-          {/* ===============================================================
-              STEP 3: PLACE YOUR FIRST BOOK ON THE 3D SHELF
-              =============================================================== */}
-          {step === 'first-book' && (
-            <>
-              <div style={{ flexShrink: 0 }}>
-                <div
-                  style={{
-                    fontSize: 19,
-                    fontWeight: 700,
-                    letterSpacing: '-0.018em',
-                    lineHeight: 1.2
-                  }}
-                >
-                  Place Your First Book
+                  )}
                 </div>
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--lg-label-2)',
-                    marginTop: 3,
-                    lineHeight: 1.35
-                  }}
-                >
-                  Search any book you’re reading—or pick a classic below—and drop it onto the shelf.
-                </div>
-              </div>
+              </>
+            )}
 
-              {/* Inline Book Search Bar */}
-              <div
-                style={{
-                  flexShrink: 0,
-                  display: 'flex',
-                  gap: 7
-                }}
-              >
-                <div
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: 43,
-                    padding: '0 11px',
-                    borderRadius: 12,
-                    border: '1px solid rgba(var(--lg-ink), 0.16)',
-                    background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(var(--lg-ink), 0.06)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8
-                  }}
-                >
-                  <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex', flexShrink: 0 }}>
-                    <IconSearch size={15} />
-                  </span>
-                  <input
-                    type="search"
-                    placeholder="Title, author, or ISBN…"
-                    value={bookSearchInput}
-                    onChange={(e) => setBookSearchInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleBookLookup();
-                      }
-                    }}
-                    style={{
-                      width: '100%',
-                      background: 'transparent',
-                      border: 'none',
-                      outline: 'none',
-                      color: 'var(--lg-label)',
-                      fontSize: 16
-                    }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={isSearchingBooks || !bookSearchInput.trim()}
-                  onClick={() => void handleBookLookup()}
-                  className="hig-press"
-                  style={{
-                    flexShrink: 0,
-                    height: 43,
-                    padding: '0 14px',
-                    borderRadius: 12,
-                    border: '1px solid rgba(132, 169, 140, 0.45)',
-                    background: 'rgba(132, 169, 140, 0.2)',
-                    color: 'var(--lg-accent-label)',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: isSearchingBooks || !bookSearchInput.trim() ? 'default' : 'pointer',
-                    opacity: !bookSearchInput.trim() ? 0.5 : 1
-                  }}
-                >
-                  {isSearchingBooks ? '…' : 'Find'}
-                </button>
-              </div>
-
-              {searchMessage && (
-                <div style={{ flexShrink: 0, fontSize: 12, color: 'var(--lg-warm-label)' }}>
-                  {searchMessage}
-                </div>
-              )}
-
-              {/* Live Search Results */}
-              {searchResults.length > 0 && (
-                <div
-                  style={{
-                    flexShrink: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6
-                  }}
-                >
-                  {searchResults.map((res, idx) => (
-                    <button
-                      key={`${res.isbn || res.title}-${idx}`}
-                      type="button"
-                      disabled={isSavingBook}
-                      onClick={() => void handleChooseSearchResult(res)}
-                      className="hig-press"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '8px 10px',
-                        borderRadius: 13,
-                        border: '1px solid rgba(132, 169, 140, 0.34)',
-                        background: 'rgba(132, 169, 140, 0.11)',
-                        color: 'var(--lg-label)',
-                        cursor: 'pointer',
-                        textAlign: 'left'
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: 28,
-                          height: 40,
-                          borderRadius: 4,
-                          overflow: 'hidden',
-                          flexShrink: 0,
-                          background: 'rgba(var(--lg-ink), 0.12)',
-                          border: '1px solid rgba(var(--lg-ink), 0.16)'
-                        }}
-                      >
-                        {res.coverUrl && (
-                          <img
-                            src={res.coverUrl}
-                            alt=""
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                          />
-                        )}
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}
-                        >
-                          {res.title}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 11.5,
-                            color: 'var(--lg-label-2)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}
-                        >
-                          {res.author}
-                          {res.pageCount ? ` · ${res.pageCount} p` : ''}
-                        </div>
-                      </div>
-                      <span
-                        style={{
-                          flexShrink: 0,
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          color: 'var(--lg-accent-label)',
-                          padding: '4px 9px',
-                          borderRadius: 999,
-                          background: 'rgba(132, 169, 140, 0.2)'
-                        }}
-                      >
-                        Place →
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* 1-Tap Timeless Starter Classics */}
-              <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    letterSpacing: '0.04em',
-                    textTransform: 'uppercase',
-                    color: 'var(--lg-label-3)'
-                  }}
-                >
-                  Or try placing a starter classic
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {STARTER_CLASSICS.map((classic) => (
-                    <button
-                      key={classic.id}
-                      type="button"
-                      disabled={isSavingBook}
-                      onClick={() => void handleChooseStarterClassic(classic)}
-                      className="hig-press"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 11,
-                        padding: '8px 11px',
-                        borderRadius: 13,
-                        border: '1px solid rgba(var(--lg-ink), 0.11)',
-                        background: 'rgba(var(--lg-ink), 0.045)',
-                        color: 'var(--lg-label)',
-                        cursor: 'pointer',
-                        textAlign: 'left'
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 24,
-                          height: 35,
-                          borderRadius: '3px 5px 5px 3px',
-                          background: `linear-gradient(145deg, ${classic.spineColor}, #1e1814)`,
-                          border: `1px solid ${classic.accentColor}66`,
-                          boxShadow: '2px 2px 0 #efe6d4, 0 3px 7px rgba(0,0,0,0.28)',
-                          flexShrink: 0
-                        }}
-                      />
-                      <span style={{ flex: 1, minWidth: 0 }}>
-                        <span
-                          style={{
-                            display: 'block',
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}
-                        >
-                          {classic.title}
-                        </span>
-                        <span
-                          style={{
-                            display: 'block',
-                            fontSize: 11.5,
-                            color: 'var(--lg-label-2)',
-                            marginTop: 1
-                          }}
-                        >
-                          {classic.author} · {classic.pageCount} p
-                        </span>
-                      </span>
-                      <span
-                        style={{
-                          flexShrink: 0,
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          color: 'var(--lg-accent-label)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4
-                        }}
-                      >
-                        <IconPlus size={13} />
-                        <span>Place</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ flexShrink: 0, display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    booksBaselineRef.current = booksCount;
-                    onOpenFullAddBookScanner();
-                  }}
-                  className="hig-press"
-                  style={{
-                    flex: 1,
-                    minHeight: 40,
-                    borderRadius: 12,
-                    border: '1px solid rgba(var(--lg-ink), 0.15)',
-                    background: 'rgba(var(--lg-ink), 0.06)',
-                    color: 'var(--lg-label)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Scan Barcode / Custom
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    setStep('ready');
-                  }}
-                  className="hig-press"
-                  style={{
-                    minHeight: 40,
-                    padding: '0 13px',
-                    borderRadius: 12,
-                    border: '1px solid rgba(var(--lg-ink), 0.12)',
-                    background: 'transparent',
-                    color: 'var(--lg-label-2)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {booksCount > 0 ? 'Keep Current →' : 'Skip →'}
-                </button>
-              </div>
-            </>
-          )}
-
-          {/* ===============================================================
-              STEP 4: YOUR LIBRARY IS READY (GESTURES + OPTIONAL DAILY HABIT)
-              =============================================================== */}
-          {step === 'ready' && (
-            <>
-              <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 11 }}>
-                <span
-                  style={{
-                    width: 40,
-                    height: 40,
-                    borderRadius: 13,
-                    background: 'rgba(132, 169, 140, 0.2)',
-                    border: '1px solid rgba(132, 169, 140, 0.42)',
-                    color: 'var(--lg-accent-label)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0
-                  }}
-                >
-                  <IconSparkles size={19} />
-                </span>
+            {/* =============================================================
+                ACT II: PULL THE 3D BRASS LAMP CHAIN -> LIVE MOOD GLIDER
+                ============================================================= */}
+            {step === 'lighting' && !isStudyLit && (
+              <>
                 <div>
                   <div
                     style={{
-                      fontSize: 19,
+                      fontSize: 18,
                       fontWeight: 700,
                       letterSpacing: '-0.018em',
                       lineHeight: 1.2
                     }}
                   >
-                    Your Library Is Ready
+                    Wake Your Study
                   </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--lg-label-2)', marginTop: 2 }}>
-                    Three tactile ways to enjoy your books:
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: 'var(--lg-label-2)',
+                      marginTop: 3,
+                      lineHeight: 1.35
+                    }}
+                  >
+                    Tap the swaying brass lamp chain above—or pull below—to illuminate your shelves.
                   </div>
                 </div>
-              </div>
 
-              <div
-                style={{
-                  flexShrink: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                  padding: '11px 12px',
-                  borderRadius: 15,
-                  background: 'rgba(var(--lg-ink), 0.045)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)'
-                }}
-              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSessionInteract?.();
+                      onPullLampChainWithTheme(theme);
+                    }}
+                    className="hig-press"
+                    style={{
+                      flex: 1,
+                      minHeight: 45,
+                      borderRadius: 14,
+                      border: '1px solid rgba(242, 194, 118, 0.55)',
+                      background:
+                        'linear-gradient(135deg, rgba(242, 194, 118, 0.26) 0%, rgba(196, 138, 62, 0.22) 100%)',
+                      color: 'var(--lg-warm-label)',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8
+                    }}
+                  >
+                    <span>Pull Brass Chain</span>
+                  </button>
+
+                  {!isSignedIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPullLampChainWithTheme(theme);
+                        onOpenAccountSignIn();
+                      }}
+                      className="hig-press"
+                      style={{
+                        minHeight: 45,
+                        padding: '0 13px',
+                        borderRadius: 14,
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        background: 'rgba(var(--lg-ink), 0.06)',
+                        color: 'var(--lg-label)',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Sign In
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {step === 'lighting' && isStudyLit && (
+              <>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      letterSpacing: '-0.018em',
+                      lineHeight: 1.2
+                    }}
+                  >
+                    Choose Your Atmosphere
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: 'var(--lg-label-2)',
+                      marginTop: 2,
+                      lineHeight: 1.32
+                    }}
+                  >
+                    Glide between walnut candlelight and daylight oak anytime.
+                  </div>
+                </div>
+
+                {/* 120fps GPU-Sliding Atmosphere Glider */}
+                <div
+                  role="tablist"
+                  aria-label="Library atmosphere"
+                  style={{
+                    position: 'relative',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    padding: 4,
+                    borderRadius: 15,
+                    background: 'rgba(var(--lg-ink), 0.07)',
+                    border: '1px solid rgba(var(--lg-ink), 0.11)'
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      bottom: 4,
+                      left: 4,
+                      width: 'calc(50% - 4px)',
+                      borderRadius: 11,
+                      background:
+                        theme === 'light'
+                          ? 'rgba(255, 255, 255, 0.9)'
+                          : 'rgba(244, 196, 122, 0.22)',
+                      border:
+                        theme === 'light'
+                          ? '1px solid rgba(40, 32, 24, 0.14)'
+                          : '1px solid rgba(244, 196, 122, 0.44)',
+                      boxShadow: '0 2px 8px rgba(0, 0, 0, 0.14)',
+                      transform:
+                        theme === 'light'
+                          ? 'translate3d(100%, 0, 0)'
+                          : 'translate3d(0%, 0, 0)',
+                      transition: 'transform 0.28s var(--lg-spring), background-color 0.22s ease',
+                      backfaceVisibility: 'hidden',
+                      WebkitBackfaceVisibility: 'hidden',
+                      pointerEvents: 'none'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={theme === 'dark'}
+                    onClick={() => onPullLampChainWithTheme('dark')}
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      minHeight: 38,
+                      border: 'none',
+                      background: 'transparent',
+                      color: theme === 'dark' ? 'var(--lg-warm-label)' : 'var(--lg-label-2)',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Midnight Walnut
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={theme === 'light'}
+                    onClick={() => onPullLampChainWithTheme('light')}
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      minHeight: 38,
+                      border: 'none',
+                      background: 'transparent',
+                      color: theme === 'light' ? '#1f5a33' : 'var(--lg-label-2)',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Morning Oak
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    navigateToStep('shelf-name');
+                  }}
+                  className="hig-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 44,
+                    borderRadius: 14,
+                    border: '1px solid rgba(132, 169, 140, 0.5)',
+                    background: 'rgba(132, 169, 140, 0.24)',
+                    color: 'var(--lg-accent-label)',
+                    fontSize: 14,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Engrave Your Shelf →
+                </button>
+              </>
+            )}
+
+            {/* =============================================================
+                ACT III: LIVE 3D BRASS NAMEPLATE ENGRAVER
+                ============================================================= */}
+            {step === 'shelf-name' && (
+              <>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      letterSpacing: '-0.018em',
+                      lineHeight: 1.2
+                    }}
+                  >
+                    Engrave the Brass Plaque
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: 'var(--lg-label-2)',
+                      marginTop: 2,
+                      lineHeight: 1.32
+                    }}
+                  >
+                    Watch the brass plate on your wooden shelf update live as you type.
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  aria-label="Shelf plaque title"
+                  maxLength={24}
+                  placeholder="e.g. Nightstand, Main Shelf…"
+                  value={shelfNameDraft}
+                  onChange={(e) => {
+                    onSessionInteract?.();
+                    setEditedShelfName(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      audioManager.playButtonHum();
+                      void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
+                      navigateToStep('first-book');
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    height: 43,
+                    boxSizing: 'border-box',
+                    padding: '0 13px',
+                    borderRadius: 13,
+                    border: '1px solid rgba(223, 180, 106, 0.36)',
+                    background: isLight
+                      ? 'rgba(255, 255, 255, 0.76)'
+                      : 'rgba(var(--lg-ink), 0.07)',
+                    color: 'var(--lg-label)',
+                    fontSize: 16,
+                    fontWeight: 600,
+                    outline: 'none'
+                  }}
+                />
+
+                <div
+                  data-ob-carousel="1"
+                  className="ob-carousel-scroll"
+                  style={{
+                    display: 'flex',
+                    gap: 6,
+                    overflowX: 'auto',
+                    paddingBottom: 2
+                  }}
+                >
+                  {SHELF_NAME_PRESETS.map((preset) => {
+                    const chosen = shelfNameDraft.trim().toLowerCase() === preset.toLowerCase();
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          audioManager.playSpineTick();
+                          onSessionInteract?.();
+                          setEditedShelfName(preset);
+                        }}
+                        className="hig-press"
+                        style={{
+                          flexShrink: 0,
+                          height: 31,
+                          padding: '0 11px',
+                          borderRadius: 999,
+                          border: chosen
+                            ? '1px solid rgba(223, 180, 106, 0.55)'
+                            : '1px solid rgba(var(--lg-ink), 0.14)',
+                          background: chosen
+                            ? 'rgba(223, 180, 106, 0.2)'
+                            : 'rgba(var(--lg-ink), 0.05)',
+                          color: chosen ? 'var(--lg-warm-label)' : 'var(--lg-label-2)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
+                    navigateToStep('first-book');
+                  }}
+                  className="hig-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 44,
+                    borderRadius: 14,
+                    border: '1px solid rgba(132, 169, 140, 0.5)',
+                    background: 'rgba(132, 169, 140, 0.24)',
+                    color: 'var(--lg-accent-label)',
+                    fontSize: 14,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Place Your First Book →
+                </button>
+              </>
+            )}
+
+            {/* =============================================================
+                ACT IV: SWIPEABLE 3D-TILTED BOOK SHOWCASE + LIVE SEARCH
+                ============================================================= */}
+            {step === 'first-book' && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+                  <div
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      letterSpacing: '-0.018em',
+                      lineHeight: 1.2
+                    }}
+                  >
+                    Pick a Volume to Place
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioManager.playButtonHum();
+                      navigateToStep('ready');
+                    }}
+                    className="hig-press"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--lg-label-2)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      padding: '2px 4px'
+                    }}
+                  >
+                    {booksCount > 0 ? 'Keep Current →' : 'Later →'}
+                  </button>
+                </div>
+
+                {/* Compact Pill Search + Barcode Trigger */}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      height: 40,
+                      padding: '0 11px',
+                      borderRadius: 12,
+                      border: '1px solid rgba(var(--lg-ink), 0.15)',
+                      background: isLight
+                        ? 'rgba(255, 255, 255, 0.74)'
+                        : 'rgba(var(--lg-ink), 0.06)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7
+                    }}
+                  >
+                    <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex', flexShrink: 0 }}>
+                      <IconSearch size={14} />
+                    </span>
+                    <input
+                      type="search"
+                      placeholder="Search any book or ISBN…"
+                      value={bookSearchInput}
+                      onChange={(e) => setBookSearchInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleBookLookup();
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        background: 'transparent',
+                        border: 'none',
+                        outline: 'none',
+                        color: 'var(--lg-label)',
+                        fontSize: 16
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSearchingBooks || !bookSearchInput.trim()}
+                    onClick={() => void handleBookLookup()}
+                    className="hig-press"
+                    style={{
+                      flexShrink: 0,
+                      height: 40,
+                      padding: '0 12px',
+                      borderRadius: 12,
+                      border: '1px solid rgba(132, 169, 140, 0.44)',
+                      background: 'rgba(132, 169, 140, 0.2)',
+                      color: 'var(--lg-accent-label)',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: isSearchingBooks || !bookSearchInput.trim() ? 'default' : 'pointer',
+                      opacity: !bookSearchInput.trim() ? 0.5 : 1
+                    }}
+                  >
+                    {isSearchingBooks ? '…' : 'Find'}
+                  </button>
+                  <button
+                    type="button"
+                    title="Scan Barcode or Custom Book"
+                    aria-label="Scan Barcode or Custom Book"
+                    onClick={() => {
+                      audioManager.playButtonHum();
+                      booksBaselineRef.current = booksCount;
+                      onOpenFullAddBookScanner();
+                    }}
+                    className="hig-press"
+                    style={{
+                      flexShrink: 0,
+                      width: 40,
+                      height: 40,
+                      borderRadius: 12,
+                      border: '1px solid rgba(var(--lg-ink), 0.15)',
+                      background: 'rgba(var(--lg-ink), 0.06)',
+                      color: 'var(--lg-label)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    >
+                      <path d="M3 5v14M7 5v14M11 5v14M16 5v14M20 5v14" />
+                    </svg>
+                  </button>
+                </div>
+
+                {searchMessage && (
+                  <div style={{ fontSize: 11.5, color: 'var(--lg-warm-label)' }}>{searchMessage}</div>
+                )}
+
+                {/* Horizontal Swipeable 3D-Tilted Book Showcase */}
+                <div
+                  data-ob-carousel="1"
+                  className="ob-carousel-scroll"
+                  style={{
+                    display: 'flex',
+                    gap: 11,
+                    overflowX: 'auto',
+                    scrollSnapType: 'x proximity',
+                    WebkitOverflowScrolling: 'touch',
+                    padding: '4px 2px 6px'
+                  }}
+                >
+                  {searchResults.length > 0
+                    ? searchResults.map((res, idx) => (
+                        <button
+                          key={`${res.isbn || res.title}-${idx}`}
+                          type="button"
+                          disabled={isSavingBook}
+                          onClick={() => void handleChooseSearchResult(res)}
+                          className="hig-press"
+                          style={{
+                            scrollSnapAlign: 'start',
+                            flexShrink: 0,
+                            width: 108,
+                            padding: '8px 7px',
+                            borderRadius: 15,
+                            border: '1px solid rgba(132, 169, 140, 0.34)',
+                            background: 'rgba(132, 169, 140, 0.1)',
+                            color: 'var(--lg-label)',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 7,
+                            textAlign: 'center'
+                          }}
+                        >
+                          <div
+                            style={{
+                              position: 'relative',
+                              width: 66,
+                              height: 96,
+                              borderRadius: '2px 5px 5px 2px',
+                              background: '#3d3028',
+                              transform: 'perspective(540px) rotateY(-12deg)',
+                              boxShadow: '-4px 6px 12px rgba(0,0,0,0.34), 4px 2px 0 #f2e9d8',
+                              overflow: 'hidden'
+                            }}
+                          >
+                            {res.coverUrl ? (
+                              <img
+                                src={res.coverUrl}
+                                alt=""
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  padding: 6,
+                                  fontSize: 9.5,
+                                  fontWeight: 700,
+                                  color: '#f5e8d0',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  height: '100%'
+                                }}
+                              >
+                                {res.title.slice(0, 26)}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ width: '100%' }}>
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis'
+                              }}
+                            >
+                              {res.title}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 10,
+                                color: 'var(--lg-accent-label)',
+                                fontWeight: 700,
+                                marginTop: 1
+                              }}
+                            >
+                              Tap to Place →
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    : STARTER_CLASSICS.map((classic) => (
+                        <button
+                          key={classic.id}
+                          type="button"
+                          disabled={isSavingBook}
+                          onClick={() => void handleChooseStarterClassic(classic)}
+                          className="hig-press"
+                          style={{
+                            scrollSnapAlign: 'start',
+                            flexShrink: 0,
+                            width: 106,
+                            padding: '9px 7px 8px',
+                            borderRadius: 16,
+                            border: '1px solid rgba(var(--lg-ink), 0.11)',
+                            background: 'rgba(var(--lg-ink), 0.045)',
+                            color: 'var(--lg-label)',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 7,
+                            textAlign: 'center'
+                          }}
+                        >
+                          {/* Miniature 3D Clothbound Foil Volume */}
+                          <div
+                            style={{
+                              position: 'relative',
+                              width: 66,
+                              height: 96,
+                              borderRadius: '2px 6px 6px 2px',
+                              background: `linear-gradient(155deg, ${classic.spineColor} 0%, ${classic.coverGradEnd} 100%)`,
+                              border: `1px solid ${classic.foilColor}44`,
+                              transform: 'perspective(540px) rotateY(-13deg)',
+                              boxShadow: '-4px 7px 14px rgba(0,0,0,0.36), 5px 2px 0 #efe5d2, 6px 3px 6px rgba(0,0,0,0.22)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '9px 6px 7px',
+                              boxSizing: 'border-box',
+                              overflow: 'hidden'
+                            }}
+                          >
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: '0 auto 0 0',
+                                width: 7,
+                                background:
+                                  'linear-gradient(90deg, rgba(0,0,0,0.4) 0%, rgba(255,255,255,0.18) 55%, transparent 100%)'
+                              }}
+                            />
+                            <span
+                              style={{
+                                fontFamily: 'var(--font-serif)',
+                                fontSize: classic.shortCoverTitle.length > 9 ? 7.1 : 8.5,
+                                fontWeight: 700,
+                                letterSpacing:
+                                  classic.shortCoverTitle.length > 9 ? '0.02em' : '0.06em',
+                                lineHeight: 1.25,
+                                color: classic.foilColor,
+                                textAlign: 'center',
+                                paddingLeft: 4
+                              }}
+                            >
+                              {classic.shortCoverTitle}
+                            </span>
+                            <span
+                              style={{
+                                width: 18,
+                                height: 1,
+                                background: `${classic.foilColor}66`
+                              }}
+                            />
+                            <span
+                              style={{
+                                fontSize: 7.5,
+                                color: `${classic.foilColor}cc`,
+                                fontWeight: 500,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                maxWidth: '100%'
+                              }}
+                            >
+                              {classic.author.split(' ').slice(-1)[0]}
+                            </span>
+                          </div>
+
+                          <div style={{ width: '100%' }}>
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis'
+                              }}
+                            >
+                              {classic.title}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 10,
+                                color: 'var(--lg-accent-label)',
+                                fontWeight: 700,
+                                marginTop: 1
+                              }}
+                            >
+                              Hold &amp; Drop →
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                </div>
+              </>
+            )}
+
+            {/* =============================================================
+                ACT V: HERO PORTRAIT FINALE OVER YOUR PLACED BOOK
+                ============================================================= */}
+            {step === 'ready' && (
+              <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span
                     style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 9,
-                      background: 'rgba(var(--lg-ink), 0.08)',
-                      color: 'var(--lg-label)',
+                      width: 36,
+                      height: 36,
+                      borderRadius: 12,
+                      background: 'rgba(132, 169, 140, 0.2)',
+                      border: '1px solid rgba(132, 169, 140, 0.42)',
+                      color: 'var(--lg-accent-label)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       flexShrink: 0
                     }}
                   >
-                    <IconShelf3D size={15} />
+                    <IconSparkles size={17} />
                   </span>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.32 }}>
-                    <strong>Tap any book</strong>{' '}
-                    <span style={{ color: 'var(--lg-label-2)' }}>
-                      to inspect in 3D, flip its cover, or scan quotes
-                    </span>
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 18,
+                        fontWeight: 700,
+                        letterSpacing: '-0.018em',
+                        lineHeight: 1.2
+                      }}
+                    >
+                      Your Library Awaits
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
+                      Tap any book for 3D Spotlight, the Fireplace Timer, or Quote Scan.
+                    </div>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span
+                {/* Compact 3-Pill Visual Capabilities Strip */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr 1fr',
+                    gap: 6
+                  }}
+                >
+                  <div
                     style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 9,
-                      background: 'rgba(227, 168, 97, 0.16)',
-                      color: 'var(--lg-warm-label)',
-                      display: 'inline-flex',
+                      padding: '8px 6px',
+                      borderRadius: 12,
+                      background: 'rgba(var(--lg-ink), 0.045)',
+                      border: '1px solid rgba(var(--lg-ink), 0.09)',
+                      display: 'flex',
+                      flexDirection: 'column',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
+                      gap: 4,
+                      textAlign: 'center'
+                    }}
+                  >
+                    <IconShelf3D size={15} />
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>3D Spotlight</span>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '8px 6px',
+                      borderRadius: 12,
+                      background: 'rgba(227, 168, 97, 0.1)',
+                      border: '1px solid rgba(227, 168, 97, 0.24)',
+                      color: 'var(--lg-warm-label)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 4,
+                      textAlign: 'center'
                     }}
                   >
                     <svg
@@ -1688,126 +1830,107 @@ export function LibraryOnboardingFlow({
                       stroke="currentColor"
                       strokeWidth="2.1"
                       strokeLinecap="round"
-                      strokeLinejoin="round"
                     >
                       <circle cx="12" cy="13" r="8" />
                       <polyline points="12 9 12 13 14.8 14.8" />
                       <line x1="10" y1="2" x2="14" y2="2" />
                     </svg>
-                  </span>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.32 }}>
-                    <strong>Reading Table</strong>{' '}
-                    <span style={{ color: 'var(--lg-label-2)' }}>
-                      opens your book by the fire with a live Timer or Stopwatch
-                    </span>
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>Fire Timer</span>
                   </div>
-                </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span
+                  <div
                     style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 9,
-                      background: 'rgba(132, 169, 140, 0.18)',
+                      padding: '8px 6px',
+                      borderRadius: 12,
+                      background: 'rgba(132, 169, 140, 0.12)',
+                      border: '1px solid rgba(132, 169, 140, 0.26)',
                       color: 'var(--lg-accent-label)',
-                      display: 'inline-flex',
+                      display: 'flex',
+                      flexDirection: 'column',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0
+                      gap: 4,
+                      textAlign: 'center'
                     }}
                   >
                     <IconBookOpen size={15} />
-                  </span>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.32 }}>
-                    <strong>Reading Room</strong>{' '}
-                    <span style={{ color: 'var(--lg-label-2)' }}>
-                      tracks your streak, Spine Spectrum &amp; Saved Pages
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>Streaks</span>
+                  </div>
+                </div>
+
+                {/* Optional Daily Reading Nudge Row */}
+                <div
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 13,
+                    background: 'rgba(var(--lg-ink), 0.045)',
+                    border: '1px solid rgba(var(--lg-ink), 0.09)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <span style={{ color: 'var(--lg-accent-label)', display: 'inline-flex' }}>
+                      <IconBell size={14} />
                     </span>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Daily Reading Nudge</span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="time"
+                      aria-label="Daily reminder time"
+                      value={dailyReminderTime}
+                      onChange={(e) => {
+                        if (e.target.value) onChangeDailyReminderTime(e.target.value);
+                      }}
+                      style={{
+                        height: 31,
+                        padding: '0 6px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        background: 'rgba(var(--lg-ink), 0.06)',
+                        color: 'var(--lg-label)',
+                        fontSize: 12,
+                        fontFamily: 'inherit',
+                        fontVariantNumeric: 'tabular-nums',
+                        colorScheme: isLight ? 'light' : 'dark'
+                      }}
+                    />
+                    <HigSwitch
+                      checked={dailyReminderEnabled}
+                      isLight={isLight}
+                      ariaLabel="Toggle daily reading reminder"
+                      onChange={onToggleDailyReminder}
+                    />
                   </div>
                 </div>
-              </div>
 
-              {/* Optional Daily Reading Habit Row */}
-              <div
-                style={{
-                  flexShrink: 0,
-                  padding: '9px 11px',
-                  borderRadius: 14,
-                  background: 'rgba(var(--lg-ink), 0.045)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <span style={{ color: 'var(--lg-accent-label)', display: 'inline-flex' }}>
-                    <IconBell size={15} />
-                  </span>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>Daily Reading Nudge</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--lg-label-2)' }}>
-                      Optional streak reminder
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                  <input
-                    type="time"
-                    aria-label="Daily reminder time"
-                    value={dailyReminderTime}
-                    onChange={(e) => {
-                      if (e.target.value) onChangeDailyReminderTime(e.target.value);
-                    }}
-                    style={{
-                      height: 34,
-                      padding: '0 7px',
-                      borderRadius: 9,
-                      border: '1px solid rgba(var(--lg-ink), 0.15)',
-                      background: 'rgba(var(--lg-ink), 0.06)',
-                      color: 'var(--lg-label)',
-                      fontSize: 12.5,
-                      fontFamily: 'inherit',
-                      fontVariantNumeric: 'tabular-nums',
-                      colorScheme: isLight ? 'light' : 'dark'
-                    }}
-                  />
-                  <HigSwitch
-                    checked={dailyReminderEnabled}
-                    isLight={isLight}
-                    ariaLabel="Toggle daily reading reminder"
-                    onChange={onToggleDailyReminder}
-                  />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  audioManager.playMilestoneChime();
-                  onCompleteOnboarding();
-                }}
-                className="hig-press"
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  minHeight: 47,
-                  borderRadius: 14,
-                  border: '1px solid rgba(132, 169, 140, 0.55)',
-                  background: 'rgba(132, 169, 140, 0.28)',
-                  color: 'var(--lg-accent-label)',
-                  fontSize: 15,
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                Enter My Library
-              </button>
-            </>
-          )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    onCompleteOnboarding();
+                  }}
+                  className="hig-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 45,
+                    borderRadius: 14,
+                    border: '1px solid rgba(132, 169, 140, 0.55)',
+                    background: 'rgba(132, 169, 140, 0.28)',
+                    color: 'var(--lg-accent-label)',
+                    fontSize: 14.5,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Begin Exploring
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
