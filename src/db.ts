@@ -30,12 +30,16 @@ export interface BookPageEntry {
   sourcePhotoThumb?: string;
   isFavorite?: boolean;
   createdAt: number;
+  syncId?: string;
+  updatedAt?: number;
 }
 
 export interface ShelfCollection {
   id?: number;
   name: string;
   createdAt: number;
+  syncId?: string;
+  updatedAt?: number;
 }
 
 export type ReadingSessionMode = 'timer' | 'stopwatch' | 'manual';
@@ -47,6 +51,8 @@ export interface BookReadingSession {
   dateKey: string; // Local calendar date 'YYYY-MM-DD'
   mode: ReadingSessionMode;
   createdAt: number;
+  syncId?: string;
+  updatedAt?: number;
 }
 
 export interface SavedBook {
@@ -76,6 +82,20 @@ export interface SavedBook {
   shelfRow?: number;
   shelfIndex?: number;
   dateAdded: number;
+  syncId?: string;
+  updatedAt?: number;
+}
+
+export interface SyncMetaRecord {
+  key: string;
+  value: string;
+}
+
+export interface SyncTombstoneRecord {
+  id?: number;
+  entityType: 'shelf' | 'book' | 'entry' | 'session';
+  syncId: string;
+  deletedAt: number;
 }
 
 export class BooksDatabase extends Dexie {
@@ -83,6 +103,8 @@ export class BooksDatabase extends Dexie {
   entries!: Table<BookPageEntry, number>;
   shelves!: Table<ShelfCollection, number>;
   sessions!: Table<BookReadingSession, number>;
+  syncMeta!: Table<SyncMetaRecord, string>;
+  syncTombstones!: Table<SyncTombstoneRecord, number>;
 
   constructor() {
     super('BooksAppV3DB');
@@ -103,6 +125,14 @@ export class BooksDatabase extends Dexie {
       entries: '++id, bookId, pageNumber, createdAt, isFavorite',
       shelves: '++id, name, createdAt',
       sessions: '++id, bookId, dateKey, createdAt'
+    });
+    this.version(9).stores({
+      books: '++id, syncId, shelfCollectionId, isbn, title, shelfRow, shelfIndex, dateAdded, readingStatus',
+      entries: '++id, syncId, bookId, pageNumber, createdAt, isFavorite',
+      shelves: '++id, syncId, name, createdAt',
+      sessions: '++id, syncId, bookId, dateKey, createdAt',
+      syncMeta: 'key',
+      syncTombstones: '++id, [entityType+syncId], deletedAt'
     });
   }
 }

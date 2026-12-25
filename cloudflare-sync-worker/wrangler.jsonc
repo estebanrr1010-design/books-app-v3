@@ -1,0 +1,32 @@
+{
+  // Cloudflare Worker configuration for Shelf Cross-Platform Accounts & Cloud Sync
+  "name": "shelf-cloud-sync",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shelf-accounts-db",
+      "database_id": "40f77a81-f9ef-4a6a-ab4d-02e5d86da041"
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGIN": "*"
+  }
+  // Optional OAuth Client IDs (configure via `wrangler secret put` or Worker vars to activate social sign-in):
+  // GOOGLE_CLIENT_ID
+  // APPLE_CLIENT_ID
+  // APPLE_REDIRECT_URI
+}

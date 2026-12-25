@@ -1,4 +1,12 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  useSyncExternalStore
+} from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -101,6 +109,11 @@ import {
   type BookReminderDraft
 } from './components/BookReminderModal';
 import {
+  UserAccountModal,
+  UserProfileAvatarButton
+} from './components/UserAccountModal';
+import { cloudSyncManager } from './sync/cloudSyncManager';
+import {
   clearPersistedReadingSession,
   liveReadingActivity,
   loadPersistedReadingSession,
@@ -149,7 +162,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.8';
+const APP_BUILD_VERSION = 'v3.1.0';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1235,6 +1248,14 @@ function MainShelfApp() {
 
   // Settings & Audio States
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const cloudAuth = useSyncExternalStore(
+    cloudSyncManager.subscribe,
+    cloudSyncManager.getSnapshot
+  );
+  useEffect(() => {
+    void cloudSyncManager.init();
+  }, []);
   const [isGraphicsExpanded, setIsGraphicsExpanded] = useState(false);
   const [settingsPopup, setSettingsPopup] = useState<'notifications' | 'data-update' | null>(null);
   const [bgMusicEnabled, setBgMusicEnabled] = useState(true);
@@ -1427,7 +1448,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v9');
+          const shellCache = await window.caches.open('books-app-v3-shell-v10');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2116,6 +2137,7 @@ function MainShelfApp() {
       }
       setSettingsPopup(null);
       setIsSettingsOpen(false);
+      setIsAccountModalOpen(false);
       setIsModalOpen(false);
       setModalEditingBook(null);
       setBookReminderModalState({ open: false, initialBook: null, existingRule: null });
@@ -6917,11 +6939,15 @@ function MainShelfApp() {
                     {APP_BUILD_VERSION}
                   </span>
                 </div>
-                <HigCloseButton
-                  title="Close Settings"
+                <UserProfileAvatarButton
+                  user={cloudAuth.user}
+                  syncStatus={cloudAuth.syncStatus}
+                  size={34}
                   onClick={() => {
+                    audioManager.playButtonHum();
                     setIsSettingsOpen(false);
                     setIsGraphicsExpanded(false);
+                    setIsAccountModalOpen(true);
                   }}
                 />
               </div>
@@ -7655,6 +7681,27 @@ function MainShelfApp() {
         onSave={handleSaveBookReminder}
         onDelete={handleDeleteBookReminder}
         onTestPush={handleTestBookReminderPush}
+      />
+
+      {/* OPTIONAL USER ACCOUNT, PROFILE IMAGE & CLOUD SYNC MODAL */}
+      <UserAccountModal
+        isOpen={isAccountModalOpen}
+        isLight={isLight}
+        uiPillBorder={uiPillBorder}
+        authSnapshot={cloudAuth}
+        localCounts={{
+          books: allBooks.length,
+          shelves: shelves.length,
+          entries: allEntries.length,
+          sessions: allSessions.length
+        }}
+        onBackToSettings={() => {
+          setIsAccountModalOpen(false);
+          setIsSettingsOpen(true);
+        }}
+        onClose={() => {
+          setIsAccountModalOpen(false);
+        }}
       />
     </div>
   );
