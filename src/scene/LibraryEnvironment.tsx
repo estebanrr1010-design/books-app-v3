@@ -33,6 +33,8 @@ export type OnboardingCameraStage =
   | 'lamp-lit'
   | 'shelf-name'
   | 'first-book'
+  | 'second-book'
+  | 'browse-tour'
   | 'ready'
   | null;
 
@@ -287,6 +289,9 @@ export const CameraController = React.memo(function CameraController({
   const wasPickingPosition = useRef(false);
   const wasOnboardingRef = useRef(false);
   const onboardingElapsedRef = useRef(0);
+  const onboardingCamVelRef = useRef(new THREE.Vector3());
+  const onboardingLookVelRef = useRef(new THREE.Vector3());
+  const onboardingLookTargetRef = useRef(new THREE.Vector3());
   const lastNeutralSignature = useRef<string>('');
 
   useEffect(() => {
@@ -356,18 +361,23 @@ export const CameraController = React.memo(function CameraController({
 
     if (!onboardingStage && wasOnboardingRef.current) {
       wasOnboardingRef.current = false;
+      onboardingCamVelRef.current.set(0, 0, 0);
+      onboardingLookVelRef.current.set(0, 0, 0);
       returningToNeutral.current = true;
     }
 
     if (isPickingPosition) {
-      const pickAlpha = 1 - Math.exp(-4.5 * dt);
+      const pickAlpha = 1 - Math.exp(-(onboardingStage ? 2.5 : 4.5) * dt);
       camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, pickAlpha);
       camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.1, pickAlpha);
       camera.position.z = THREE.MathUtils.lerp(camera.position.z, 13.6, pickAlpha);
       if (controlsRef.current) {
         controlsRef.current.target.lerp(VEC_ZERO, pickAlpha);
         controlsRef.current.update();
+        onboardingLookTargetRef.current.copy(controlsRef.current.target);
       }
+      onboardingCamVelRef.current.set(0, 0, 0);
+      onboardingLookVelRef.current.set(0, 0, 0);
     } else if (isSelected) {
       // Stable optical axis at (0, 0.45, 9.0) -> BookMesh projects exact safe-area viewport center & auto-scale!
       wasSelected.current = true;
@@ -420,17 +430,34 @@ export const CameraController = React.memo(function CameraController({
       const camDistZ = (isMobile ? 4.35 : 4.05) * scrollerScale;
       SCRATCH_VEC_B.set(browsedTargetPos.x + camDistX, lookY + camDistY, 1.45 + camDistZ);
 
-        if (!isUserInteracting.current) {
-        const browsePosAlpha = 1 - Math.exp(-5.4 * dt);
-        const browseLookAlpha = 1 - Math.exp(-5.8 * dt);
+      if (!isUserInteracting.current) {
+        const browseSpeed = onboardingStage === 'browse-tour' ? 3.2 : 5.4;
+        const browsePosAlpha = 1 - Math.exp(-browseSpeed * dt);
+        const browseLookAlpha = 1 - Math.exp(-(browseSpeed + 0.4) * dt);
         camera.position.lerp(SCRATCH_VEC_B, browsePosAlpha);
         if (controlsRef.current) {
           controlsRef.current.target.lerp(SCRATCH_VEC_A, browseLookAlpha);
           controlsRef.current.update();
+          onboardingLookTargetRef.current.copy(controlsRef.current.target);
+        } else {
+          dummyRef.current.position.copy(camera.position);
+          dummyRef.current.lookAt(SCRATCH_VEC_A);
+          camera.quaternion.slerp(dummyRef.current.quaternion, browseLookAlpha);
         }
+        onboardingCamVelRef.current.set(0, 0, 0);
+        onboardingLookVelRef.current.set(0, 0, 0);
       }
     } else if (onboardingStage) {
-      wasOnboardingRef.current = true;
+      if (!wasOnboardingRef.current) {
+        wasOnboardingRef.current = true;
+        onboardingCamVelRef.current.set(0, 0, 0);
+        onboardingLookVelRef.current.set(0, 0, 0);
+        if (controlsRef.current) {
+          onboardingLookTargetRef.current.copy(controlsRef.current.target);
+        } else {
+          onboardingLookTargetRef.current.set(0, 0, 0);
+        }
+      }
       onboardingElapsedRef.current += dt;
       const t = onboardingElapsedRef.current;
 
@@ -444,76 +471,120 @@ export const CameraController = React.memo(function CameraController({
       let lookX = 0;
       let lookY = 0;
       let lookZ = 0;
-      let dampSpeed = 3.6;
+      let omega = 1.75;
 
       if (onboardingStage === 'homescreen') {
-        camX = -1.7 + Math.sin(t * 0.42) * 0.28;
-        camY = -0.25 + Math.cos(t * 0.31) * 0.1;
+        camX = -1.65 + Math.sin(t * 0.28) * 0.24;
+        camY = -0.22 + Math.cos(t * 0.22) * 0.08;
         camZ = isMobile ? 9.8 : 9.1;
-        lookX = 0.18;
-        lookY = 0.28;
-        lookZ = 0;
-        dampSpeed = 2.8;
-      } else if (onboardingStage === 'lamp-unlit') {
-        // Intimate Steadicam close-up framing the overhanging 3D brass lamp & swaying acorn chain in front of the cornice
-        camX = 0.36 + Math.sin(t * 0.55) * 0.05;
-        camY = topCrownY + (isMobile ? 0.16 : 0.24);
-        camZ = isMobile ? 4.35 : 3.85;
         lookX = 0.16;
-        lookY = topCrownY + (isMobile ? 0.08 : 0.16);
-        lookZ = 1.45;
-        dampSpeed = 3.8;
+        lookY = 0.26;
+        lookZ = 0;
+        omega = 1.6;
+      } else if (onboardingStage === 'lamp-unlit') {
+        // Intimate unhurried close-up framing the overhanging 3D brass lamp & swaying acorn chain with pulling room below
+        camX = 0.28 + Math.sin(t * 0.34) * 0.035;
+        camY = topCrownY + (isMobile ? 0.06 : 0.16);
+        camZ = isMobile ? 4.48 : 3.92;
+        lookX = 0.22;
+        lookY = topCrownY - (isMobile ? 0.04 : -0.06);
+        lookZ = 1.43;
+        omega = 1.82;
       } else if (onboardingStage === 'lamp-lit') {
-        // Sweeping crane pullback revealing the warm illuminated bookcase
-        camX = Math.sin(t * 0.38) * 0.24;
+        // Slow, cinematic crane pullback revealing the warm illuminated bookcase
+        camX = Math.sin(t * 0.26) * 0.22;
         camY = -0.08;
         camZ = isMobile ? 10.35 : 9.4;
         lookX = 0;
         lookY = 0.16;
         lookZ = 0;
-        dampSpeed = 2.9;
+        omega = 1.52;
       } else if (onboardingStage === 'shelf-name') {
-        // Macro glide framing the full 3D engraved brushed-brass plaque with walnut margins on both sides
-        camX = Math.sin(t * 0.45) * 0.04;
+        // Unhurried macro glide framing the 3D engraved brushed-brass plaque on the walnut bullnose
+        camX = Math.sin(t * 0.3) * 0.035;
         camY = centerShelfY - (isMobile ? 0.2 : 0.12);
         camZ = isMobile ? 4.38 : 3.55;
         lookX = 0;
         lookY = centerShelfY - (isMobile ? 0.32 : 0.18);
         lookZ = 1.25;
-        dampSpeed = 4.0;
-      } else if (onboardingStage === 'first-book') {
+        omega = 1.85;
+      } else if (onboardingStage === 'first-book' || onboardingStage === 'second-book') {
         // Eye-level center bay framing above the engraved brass plaque
-        camX = 0.34 + Math.sin(t * 0.4) * 0.07;
-        camY = centerShelfY + (isMobile ? 0.32 : 0.48);
-        camZ = isMobile ? 5.95 : 5.35;
+        const sideBias = onboardingStage === 'second-book' ? -0.28 : 0.3;
+        camX = sideBias + Math.sin(t * 0.28) * 0.06;
+        camY = centerShelfY + (isMobile ? 0.34 : 0.48);
+        camZ = isMobile ? 6.05 : 5.45;
         lookX = 0;
-        lookY = centerShelfY + (isMobile ? 0.26 : 0.42);
+        lookY = centerShelfY + (isMobile ? 0.28 : 0.42);
         lookZ = 0.2;
-        dampSpeed = 3.6;
+        omega = 1.78;
+      } else if (onboardingStage === 'browse-tour') {
+        camX = 2.6;
+        camY = centerShelfY + (isMobile ? 0.88 : 0.96);
+        camZ = isMobile ? 5.25 : 4.85;
+        lookX = 0;
+        lookY = centerShelfY + 0.72;
+        lookZ = 1.2;
+        omega = 1.75;
       } else if (onboardingStage === 'ready') {
-        // Hero gallery portrait of the newly placed book resting beside the sculpted bookend
-        camX = -0.82 + Math.sin(t * 0.45) * 0.12;
+        // Hero gallery portrait of the newly placed books resting beside the sculpted bookend
+        camX = -0.78 + Math.sin(t * 0.28) * 0.1;
         camY = centerShelfY + (isMobile ? 0.52 : 0.68);
-        camZ = isMobile ? 4.85 : 4.35;
-        lookX = 0.06;
+        camZ = isMobile ? 5.15 : 4.55;
+        lookX = 0.05;
         lookY = centerShelfY + (isMobile ? 0.46 : 0.62);
-        lookZ = 0.15;
-        dampSpeed = 3.6;
+        lookZ = 0.16;
+        omega = 1.62;
       }
 
-      const posAlpha = 1 - Math.exp(-dampSpeed * dt);
-      const lookAlpha = 1 - Math.exp(-(dampSpeed + 0.8) * dt);
+      // Exact analytical critically-damped 2nd-order S-curve spring (zero snap on Frame 0, zero overshoot)
+      const expPos = Math.exp(-omega * dt);
+      const dx = camera.position.x - camX;
+      const dy = camera.position.y - camY;
+      const dz = camera.position.z - camZ;
+      const vx = onboardingCamVelRef.current.x;
+      const vy = onboardingCamVelRef.current.y;
+      const vz = onboardingCamVelRef.current.z;
+      const tx = (vx + omega * dx) * dt;
+      const ty = (vy + omega * dy) * dt;
+      const tz = (vz + omega * dz) * dt;
+      onboardingCamVelRef.current.set(
+        (vx - omega * tx) * expPos,
+        (vy - omega * ty) * expPos,
+        (vz - omega * tz) * expPos
+      );
+      camera.position.set(
+        camX + (dx + tx) * expPos,
+        camY + (dy + ty) * expPos,
+        camZ + (dz + tz) * expPos
+      );
 
-      SCRATCH_VEC_A.set(camX, camY, camZ);
-      SCRATCH_VEC_B.set(lookX, lookY, lookZ);
+      const omegaLook = omega * 1.12;
+      const expLook = Math.exp(-omegaLook * dt);
+      const curLook = onboardingLookTargetRef.current;
+      const ldx = curLook.x - lookX;
+      const ldy = curLook.y - lookY;
+      const ldz = curLook.z - lookZ;
+      const lvx = onboardingLookVelRef.current.x;
+      const lvy = onboardingLookVelRef.current.y;
+      const lvz = onboardingLookVelRef.current.z;
+      const ltx = (lvx + omegaLook * ldx) * dt;
+      const lty = (lvy + omegaLook * ldy) * dt;
+      const ltz = (lvz + omegaLook * ldz) * dt;
+      onboardingLookVelRef.current.set(
+        (lvx - omegaLook * ltx) * expLook,
+        (lvy - omegaLook * lty) * expLook,
+        (lvz - omegaLook * ltz) * expLook
+      );
+      curLook.set(
+        lookX + (ldx + ltx) * expLook,
+        lookY + (ldy + lty) * expLook,
+        lookZ + (ldz + ltz) * expLook
+      );
 
-      camera.position.lerp(SCRATCH_VEC_A, posAlpha);
-      dummyRef.current.position.copy(camera.position);
-      dummyRef.current.lookAt(SCRATCH_VEC_B);
-      camera.quaternion.slerp(dummyRef.current.quaternion, lookAlpha);
-
+      camera.lookAt(curLook);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(SCRATCH_VEC_B, lookAlpha);
+        controlsRef.current.target.copy(curLook);
       }
     } else if (isIdle) {
       if (idleElapsed.current === 0) {
@@ -855,7 +926,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   );
 });
 
-// Interactive Clickable Brass Bookcase Lamp with Pull-Chain (automatically turns off in Light Theme!)
+// Interactive Brass Bookcase Lamp with 1:1 Physical Pull-Down Brass Acorn Chain
 const BookcaseLamp = React.memo(function BookcaseLamp({
   position,
   brassMaterial,
@@ -872,9 +943,15 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   onToggleLamp: () => void;
 }) {
   const pullRef = useRef<THREE.Group>(null!);
+  const cordMeshRef = useRef<THREE.Mesh>(null!);
+  const acornGroupRef = useRef<THREE.Group>(null!);
   const haloMeshRef = useRef<THREE.Mesh>(null!);
+  const pullHintMeshRef = useRef<THREE.Mesh>(null!);
   const pullDispRef = useRef(0);
   const pullVelRef = useRef(0);
+  const dragDispRef = useRef(0);
+  const isDraggingChainRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const lastSignalRef = useRef(pullSignal);
 
   const chainHaloMat = useMemo(
@@ -890,17 +967,32 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     []
   );
 
+  const pullHintMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getSharedLightPoolTexture(),
+        color: '#ffe0a8',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      }),
+    []
+  );
+
   useEffect(() => {
     return () => {
+      activeDragCleanupRef.current?.();
       chainHaloMat.dispose();
+      pullHintMat.dispose();
     };
-  }, [chainHaloMat]);
+  }, [chainHaloMat, pullHintMat]);
 
   useEffect(() => {
     if (pullSignal !== lastSignalRef.current) {
       lastSignalRef.current = pullSignal;
-      pullDispRef.current = 0.05;
-      pullVelRef.current = 1.65;
+      pullDispRef.current = 0.08;
+      pullVelRef.current = 1.45;
     }
   }, [pullSignal]);
 
@@ -909,35 +1001,69 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
 
-    // Underdamped harmonic spring physics on the brass acorn chain yank!
-    const accel = -145 * pullDispRef.current - 11.5 * pullVelRef.current;
-    pullVelRef.current += accel * dt;
-    pullDispRef.current += pullVelRef.current * dt;
-    if (Math.abs(pullDispRef.current) < 0.0003 && Math.abs(pullVelRef.current) < 0.001) {
-      pullDispRef.current = 0;
+    let totalDisp = 0;
+    if (isDraggingChainRef.current) {
+      pullDispRef.current = THREE.MathUtils.lerp(pullDispRef.current, 0, dt * 12);
       pullVelRef.current = 0;
+      totalDisp = THREE.MathUtils.clamp(dragDispRef.current, -0.02, 0.26);
+    } else {
+      // Unhurried underdamped harmonic spring rebound on the brass acorn chain yank
+      const accel = -132 * pullDispRef.current - 10.2 * pullVelRef.current;
+      pullVelRef.current += accel * dt;
+      pullDispRef.current += pullVelRef.current * dt;
+      if (Math.abs(pullDispRef.current) < 0.0003 && Math.abs(pullVelRef.current) < 0.001) {
+        pullDispRef.current = 0;
+        pullVelRef.current = 0;
+      }
+      totalDisp = THREE.MathUtils.clamp(pullDispRef.current, -0.04, 0.24);
     }
 
-    const clampedDisp = THREE.MathUtils.clamp(pullDispRef.current, -0.04, 0.19);
-    pullRef.current.position.y = 0.41 - clampedDisp;
+    // Extend the brass chain smoothly out of the top shade socket without detaching!
+    const cordLen = Math.max(0.32, 0.4 + totalDisp);
+    if (cordMeshRef.current) {
+      cordMeshRef.current.scale.y = cordLen / 0.4;
+      cordMeshRef.current.position.y = -cordLen * 0.5;
+    }
+    if (acornGroupRef.current) {
+      acornGroupRef.current.position.y = -cordLen;
+    }
 
-    // Gentle inviting pendulum sway while awaiting the user's pull during onboarding
-    const targetSway = highlightPullChain ? Math.sin(t * 2.5) * 0.075 : 0;
-    pullRef.current.rotation.z = THREE.MathUtils.lerp(pullRef.current.rotation.z, targetSway, dt * 8);
+    // Gentle inviting pendulum sway while awaiting the user's pull (straightens taut when grabbed)
+    const targetSway =
+      highlightPullChain && !isDraggingChainRef.current ? Math.sin(t * 2.1) * 0.072 : 0;
+    pullRef.current.rotation.z = THREE.MathUtils.lerp(
+      pullRef.current.rotation.z,
+      targetSway,
+      dt * (isDraggingChainRef.current ? 16 : 6.5)
+    );
 
     if (haloMeshRef.current) {
-      const targetOpacity = highlightPullChain ? 0.42 + Math.sin(t * 3.1) * 0.16 : 0;
+      const targetOpacity = highlightPullChain
+        ? isDraggingChainRef.current
+          ? 0.68
+          : 0.44 + Math.sin(t * 2.6) * 0.16
+        : 0;
       const mat = haloMeshRef.current.material as THREE.MeshBasicMaterial;
       mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * 7);
       haloMeshRef.current.visible = mat.opacity > 0.01;
-      const pulseScale = 1 + Math.sin(t * 3.1) * 0.14;
+      const pulseScale = isDraggingChainRef.current ? 1.18 : 1 + Math.sin(t * 2.6) * 0.14;
       haloMeshRef.current.scale.set(pulseScale, pulseScale, 1);
+    }
+
+    if (pullHintMeshRef.current) {
+      const showGuide = highlightPullChain && !isDraggingChainRef.current;
+      const cycle = (t * 0.52) % 1;
+      const strokeAlpha = showGuide ? Math.sin(cycle * Math.PI) * 0.46 : 0;
+      const mat = pullHintMeshRef.current.material as THREE.MeshBasicMaterial;
+      mat.opacity = THREE.MathUtils.lerp(mat.opacity, strokeAlpha, dt * 10);
+      pullHintMeshRef.current.visible = mat.opacity > 0.01;
+      pullHintMeshRef.current.position.y = -cordLen - 0.07 - cycle * 0.2;
     }
   });
 
-  const triggerPull = () => {
-    pullDispRef.current = 0.05;
-    pullVelRef.current = 1.65;
+  const triggerPull = (fromStretchDisp = 0.08) => {
+    pullDispRef.current = fromStretchDisp;
+    pullVelRef.current = fromStretchDisp > 0.1 ? -1.35 : 1.5;
     audioManager.playLampSwitch();
     onToggleLamp();
   };
@@ -947,19 +1073,83 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       position={position}
       onPointerOver={(e) => {
         e.stopPropagation();
-        document.body.style.cursor = 'pointer';
+        document.body.style.cursor = highlightPullChain ? 'grab' : 'pointer';
       }}
       onPointerOut={() => {
-        document.body.style.cursor = 'default';
+        if (!isDraggingChainRef.current) {
+          document.body.style.cursor = 'default';
+        }
       }}
       onPointerDown={(e) => {
         e.stopPropagation();
-        triggerPull();
+        activeDragCleanupRef.current?.();
+
+        const startY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+        let hasTripped = false;
+        let hasHalfTicked = false;
+        isDraggingChainRef.current = true;
+        dragDispRef.current = 0.014;
+        document.body.style.cursor = 'grabbing';
+
+        if (highlightPullChain) {
+          audioManager.playSpineTick();
+        }
+
+        const cleanup = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          activeDragCleanupRef.current = null;
+          document.body.style.cursor = 'default';
+        };
+
+        const onMove = (ev: PointerEvent) => {
+          if (hasTripped) return;
+          const dy = ev.clientY - startY;
+          dragDispRef.current = THREE.MathUtils.clamp(dy / 160, -0.015, 0.25);
+
+          if (dy >= 16 && !hasHalfTicked) {
+            hasHalfTicked = true;
+            audioManager.playSpineTick();
+          }
+
+          if (dy >= 32) {
+            hasTripped = true;
+            const stretched = Math.max(0.14, dragDispRef.current);
+            isDraggingChainRef.current = false;
+            dragDispRef.current = 0;
+            cleanup();
+            triggerPull(stretched);
+          }
+        };
+
+        const onUp = () => {
+          const stretched = dragDispRef.current;
+          isDraggingChainRef.current = false;
+          dragDispRef.current = 0;
+          cleanup();
+          if (hasTripped) return;
+
+          if (!highlightPullChain) {
+            // Normal post-onboarding study lamp toggle supports both quick tap and pull
+            triggerPull(Math.max(0.06, stretched));
+          } else {
+            // During Act II onboarding, require a genuine downward pull — spring back playfully on a brief tap!
+            pullDispRef.current = Math.max(0.04, stretched);
+            pullVelRef.current = 0.65;
+            audioManager.playSpineTick();
+          }
+        };
+
+        window.addEventListener('pointermove', onMove, { passive: true });
+        window.addEventListener('pointerup', onUp, { passive: true });
+        window.addEventListener('pointercancel', onUp, { passive: true });
+        activeDragCleanupRef.current = cleanup;
       }}
     >
-      {/* Invisible generous hit-box covering shade & hanging chain so tapping/pulling on phone is effortless */}
-      <mesh position={[0.12, 0.08, 0.22]} visible={false}>
-        <boxGeometry args={[1.45, 1.35, 1.4]} />
+      {/* Invisible generous hit-box centered around the brass shade & hanging acorn chain for effortless phone touch */}
+      <mesh position={[0.24, -0.02, 0.34]} visible={false}>
+        <boxGeometry args={[1.55, 1.55, 1.45]} />
         <meshBasicMaterial />
       </mesh>
       <mesh position={[0, 0, -0.45]} material={brassMaterial}>
@@ -979,21 +1169,39 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       </mesh>
       {/* Tactile Brass Pull-Chain Acorn pivoted directly from the brass shade socket (z=0.45 -> world z=1.43, in front of cornice) */}
       <group ref={pullRef} position={[0.34, 0.41, 0.45]}>
-        <mesh position={[0, -0.2, 0]} material={brassMaterial}>
+        <mesh ref={cordMeshRef} position={[0, -0.2, 0]} material={brassMaterial}>
           <cylinderGeometry args={[0.006, 0.006, 0.4, 8]} />
         </mesh>
-        <mesh position={[0, -0.4, 0]}>
-          <sphereGeometry args={[0.038, 16, 16]} />
-          <meshStandardMaterial
-            color="#e5c48e"
-            metalness={0.82}
-            roughness={0.22}
-            emissive="#ffcf86"
-            emissiveIntensity={highlightPullChain ? 0.48 : 0}
-          />
-        </mesh>
-        <mesh ref={haloMeshRef} position={[0, -0.4, 0.03]} visible={false} raycast={NOOP_CURTAIN_RAYCAST} material={chainHaloMat}>
-          <planeGeometry args={[0.62, 0.62]} />
+        <group ref={acornGroupRef} position={[0, -0.4, 0]}>
+          <mesh>
+            <sphereGeometry args={[0.041, 16, 16]} />
+            <meshStandardMaterial
+              color="#e5c48e"
+              metalness={0.82}
+              roughness={0.22}
+              emissive="#ffcf86"
+              emissiveIntensity={highlightPullChain ? 0.52 : 0}
+            />
+          </mesh>
+          <mesh
+            ref={haloMeshRef}
+            position={[0, 0, 0.03]}
+            visible={false}
+            raycast={NOOP_CURTAIN_RAYCAST}
+            material={chainHaloMat}
+          >
+            <planeGeometry args={[0.64, 0.64]} />
+          </mesh>
+        </group>
+        {/* Subtle downward golden pull-stroke aura below the acorn while awaiting physical pull */}
+        <mesh
+          ref={pullHintMeshRef}
+          position={[0, -0.54, 0.03]}
+          visible={false}
+          raycast={NOOP_CURTAIN_RAYCAST}
+          material={pullHintMat}
+        >
+          <planeGeometry args={[0.16, 0.32]} />
         </mesh>
       </group>
     </group>
@@ -1253,10 +1461,21 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     return obj;
   }, []);
   const inspectionTargetRef = useRef(inspectionTarget);
+  const wasStudyDimmedRef = useRef(studyDimmed);
+  const lampIgnitionBloomRef = useRef(0);
 
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     const p = themeProgressRef.current;
+
+    if (wasStudyDimmedRef.current && !studyDimmed) {
+      lampIgnitionBloomRef.current = 2.4;
+    }
+    wasStudyDimmedRef.current = studyDimmed;
+    if (lampIgnitionBloomRef.current > 0) {
+      lampIgnitionBloomRef.current = Math.max(0, lampIgnitionBloomRef.current - dt);
+    }
+    const lightLerpSpeed = studyDimmed ? 3.2 : lampIgnitionBloomRef.current > 0 ? 1.85 : 5.6;
 
     brassMatRef.current.color.lerpColors(DARK_BRASS, LIGHT_BRASS, p);
 
@@ -1269,7 +1488,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     puckGlowMatRef.current.opacity = THREE.MathUtils.lerp(
       puckGlowMatRef.current.opacity,
       targetGlowOpacity,
-      dt * 6.0
+      dt * lightLerpSpeed
     );
     puckGlowMatRef.current.visible = puckGlowMatRef.current.opacity > 0.004;
 
@@ -1286,7 +1505,11 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       const darkAmbInt = (isSelected ? 0.86 : 1.42) * moodAmbMult;
       const lightAmbInt = isSelected ? 1.15 : 1.24;
       const targetAmb = THREE.MathUtils.lerp(darkAmbInt, lightAmbInt, p) * dimMult;
-      ambientRef.current.intensity = THREE.MathUtils.lerp(ambientRef.current.intensity, targetAmb, dt * 6.0);
+      ambientRef.current.intensity = THREE.MathUtils.lerp(
+        ambientRef.current.intensity,
+        targetAmb,
+        dt * lightLerpSpeed
+      );
     }
 
     if (hemiRef.current) {
@@ -1296,7 +1519,11 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
           isSelected ? 0.58 : 0.78,
           p
         ) * dimMult;
-      hemiRef.current.intensity = THREE.MathUtils.lerp(hemiRef.current.intensity, targetHemi, dt * 6.0);
+      hemiRef.current.intensity = THREE.MathUtils.lerp(
+        hemiRef.current.intensity,
+        targetHemi,
+        dt * lightLerpSpeed
+      );
     }
 
     if (dirLightRef.current) {
@@ -1311,13 +1538,21 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         : 2.35;
       const lightDirInt = isSelected ? 1.35 : 1.72;
       const targetDirInt = THREE.MathUtils.lerp(darkDirInt, lightDirInt, p) * dimMult;
-      dirLightRef.current.intensity = THREE.MathUtils.lerp(dirLightRef.current.intensity, targetDirInt, dt * 6.0);
+      dirLightRef.current.intensity = THREE.MathUtils.lerp(
+        dirLightRef.current.intensity,
+        targetDirInt,
+        dt * lightLerpSpeed
+      );
     }
 
     if (warmFillRef.current) {
       const fillMult = lampMood === 'candle' ? 1.45 : lampMood === 'bright' ? 1.15 : 1.0;
       const targetFill = (isSelected ? 0.45 : 1.35 * fillMult) * darkOnFactor;
-      warmFillRef.current.intensity = THREE.MathUtils.lerp(warmFillRef.current.intensity, targetFill, dt * 6.0);
+      warmFillRef.current.intensity = THREE.MathUtils.lerp(
+        warmFillRef.current.intensity,
+        targetFill,
+        dt * lightLerpSpeed
+      );
     }
 
     if (inspectionSpotRef.current) {
@@ -1909,7 +2144,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
               title={shelfTitle}
               highlighted={onboardingStage === 'shelf-name'}
             />
-            {onboardingStage === 'first-book' && (
+            {(onboardingStage === 'first-book' || onboardingStage === 'second-book') && (
               <OnboardingShelfTargetAura y={centerFloorTopY} />
             )}
           </>

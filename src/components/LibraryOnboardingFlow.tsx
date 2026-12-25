@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
 import { audioManager } from '../audio/SoundSystem';
 import {
   lookupBookByIsbn,
   searchBooksByQuery,
+  upgradeBookCoverUrl,
   type ResolvedBookData
 } from '../books/bookUtils';
 import type { OnboardingCameraStage } from '../scene/LibraryEnvironment';
+import { persistentCoverTexCache } from '../scene/pbrAssets';
 import {
   AppLogoBadge,
   HigSwitch,
@@ -41,6 +44,8 @@ export type OnboardingStep =
   | 'lighting'
   | 'shelf-name'
   | 'first-book'
+  | 'second-book'
+  | 'browse-tour'
   | 'ready';
 
 type HostPlatform = 'ios-safari' | 'ios-other' | 'android' | 'desktop';
@@ -84,6 +89,7 @@ interface StarterClassicSpec {
   shortCoverTitle: string;
   author: string;
   isbn: string;
+  coverUrl: string;
   pageCount: number;
   spineColor: string;
   coverGradEnd: string;
@@ -91,6 +97,7 @@ interface StarterClassicSpec {
   blurb: string;
 }
 
+// Verified direct Archive / OpenLibrary CDN large cover URLs (zero redirect hops, CORS-enabled)
 const STARTER_CLASSICS: StarterClassicSpec[] = [
   {
     id: 'meditations',
@@ -98,6 +105,7 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     shortCoverTitle: 'MEDITATIONS',
     author: 'Marcus Aurelius',
     isbn: '9780812968255',
+    coverUrl: 'https://covers.openlibrary.org/b/id/15274997-L.jpg',
     pageCount: 256,
     spineColor: '#4e3f30',
     coverGradEnd: '#2b2219',
@@ -110,6 +118,7 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     shortCoverTitle: 'DUNE',
     author: 'Frank Herbert',
     isbn: '9780441172719',
+    coverUrl: 'https://covers.openlibrary.org/b/id/15110282-L.jpg',
     pageCount: 528,
     spineColor: '#8d592e',
     coverGradEnd: '#4a2b13',
@@ -122,6 +131,7 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     shortCoverTitle: 'SHADOW OF THE WIND',
     author: 'Carlos Ruiz Zafón',
     isbn: '9780143034902',
+    coverUrl: 'https://covers.openlibrary.org/b/id/10107706-L.jpg',
     pageCount: 487,
     spineColor: '#47303d',
     coverGradEnd: '#24171f',
@@ -134,6 +144,7 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     shortCoverTitle: '1984',
     author: 'George Orwell',
     isbn: '9780451524935',
+    coverUrl: 'https://covers.openlibrary.org/b/id/15286255-L.jpg',
     pageCount: 328,
     spineColor: '#6b2824',
     coverGradEnd: '#361311',
@@ -146,6 +157,7 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     shortCoverTitle: 'PRIDE & PREJUDICE',
     author: 'Jane Austen',
     isbn: '9780141439518',
+    coverUrl: 'https://covers.openlibrary.org/b/id/12645114-L.jpg',
     pageCount: 432,
     spineColor: '#2e4a3b',
     coverGradEnd: '#182820',
@@ -153,6 +165,188 @@ const STARTER_CLASSICS: StarterClassicSpec[] = [
     blurb: 'Wit, society, and second impressions in Regency England.'
   }
 ];
+
+interface PreloadedCoverEntry {
+  displaySrc: string;
+  dataUrl: string;
+  isRealPublisherCover: boolean;
+}
+
+const starterCoverMemoryCache = new Map<string, PreloadedCoverEntry>();
+const inFlightCoverPromises = new Map<string, Promise<string | null>>();
+
+function buildCollectorEditionFallbackCover(classic: StarterClassicSpec): PreloadedCoverEntry {
+  const existing = starterCoverMemoryCache.get(classic.id);
+  if (existing) return existing;
+
+  if (typeof document === 'undefined') {
+    return { displaySrc: classic.coverUrl, dataUrl: '', isRealPublisherCover: false };
+  }
+
+  const cv = document.createElement('canvas');
+  cv.width = 480;
+  cv.height = 720;
+  const ctx = cv.getContext('2d');
+  if (!ctx) {
+    return { displaySrc: classic.coverUrl, dataUrl: '', isRealPublisherCover: false };
+  }
+
+  // Rich clothbound collector's edition cover so even offline/blocked networks display crisp artwork
+  const grad = ctx.createLinearGradient(0, 0, 480, 720);
+  grad.addColorStop(0, classic.spineColor);
+  grad.addColorStop(1, classic.coverGradEnd);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 480, 720);
+
+  // Subtle linen cloth weave
+  ctx.fillStyle = 'rgba(255, 248, 236, 0.025)';
+  for (let y = 0; y < 720; y += 6) {
+    ctx.fillRect(0, y, 480, 2);
+  }
+
+  // Spine hinge crease
+  const hinge = ctx.createLinearGradient(0, 0, 34, 0);
+  hinge.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+  hinge.addColorStop(0.55, 'rgba(255, 255, 255, 0.12)');
+  hinge.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = hinge;
+  ctx.fillRect(0, 0, 34, 720);
+
+  // Double gilt foil border frame
+  ctx.strokeStyle = classic.foilColor;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(38, 38, 408, 644);
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(48, 48, 388, 624);
+
+  // Center gilt medallion motif
+  ctx.globalAlpha = 0.42;
+  ctx.beginPath();
+  ctx.arc(242, 360, 56, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(242, 360, 44, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Title typography
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = classic.foilColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const words = classic.shortCoverTitle.split(' ');
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? `${cur} ${w}` : w;
+    if (test.length > 12 && cur) {
+      lines.push(cur);
+      cur = w;
+    } else {
+      cur = test;
+    }
+  }
+  if (cur) lines.push(cur);
+
+  const titleFontPx = lines.some((l) => l.length > 10) ? 38 : 46;
+  ctx.font = `700 ${titleFontPx}px Georgia, "Times New Roman", serif`;
+  const startY = 175 - ((lines.length - 1) * (titleFontPx + 10)) / 2;
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, 244, startY + idx * (titleFontPx + 10), 356);
+  });
+
+  // Author footer
+  ctx.globalAlpha = 0.88;
+  ctx.font = '600 23px Georgia, "Times New Roman", serif';
+  ctx.fillText(classic.author.toUpperCase(), 244, 592, 350);
+
+  const dataUrl = cv.toDataURL('image/jpeg', 0.88);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  if (!persistentCoverTexCache.has(classic.coverUrl)) {
+    persistentCoverTexCache.set(classic.coverUrl, tex);
+  }
+  persistentCoverTexCache.set(dataUrl, tex);
+
+  const entry: PreloadedCoverEntry = {
+    displaySrc: dataUrl,
+    dataUrl,
+    isRealPublisherCover: false
+  };
+  starterCoverMemoryCache.set(classic.id, entry);
+  return entry;
+}
+
+function preloadAndCacheCoverUrl(rawUrl: string): Promise<string | null> {
+  if (!rawUrl || typeof window === 'undefined') return Promise.resolve(null);
+  const upgraded = upgradeBookCoverUrl(rawUrl);
+  const existingPromise = inFlightCoverPromises.get(upgraded);
+  if (existingPromise) return existingPromise;
+
+  const p = new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+
+    const finishWithImage = () => {
+      if (img.naturalWidth <= 8 || img.naturalHeight <= 8) {
+        resolve(null);
+        return;
+      }
+      try {
+        const maxW = 520;
+        const scale = Math.min(1, maxW / img.naturalWidth);
+        const w = Math.max(16, Math.round(img.naturalWidth * scale));
+        const h = Math.max(16, Math.round(img.naturalHeight * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w;
+        cv.height = h;
+        const ctx = cv.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = cv.toDataURL('image/jpeg', 0.88);
+
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.needsUpdate = true;
+
+        persistentCoverTexCache.set(rawUrl, tex);
+        persistentCoverTexCache.set(upgraded, tex);
+        persistentCoverTexCache.set(dataUrl, tex);
+        resolve(dataUrl);
+      } catch {
+        // Even if CORS blocks canvas readback on a third-party search cover, cache texture directly
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        persistentCoverTexCache.set(rawUrl, tex);
+        persistentCoverTexCache.set(upgraded, tex);
+        resolve(upgraded);
+      }
+    };
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(finishWithImage).catch(finishWithImage);
+      } else {
+        finishWithImage();
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = upgraded;
+  });
+
+  inFlightCoverPromises.set(upgraded, p);
+  return p;
+}
 
 function IconIOSShare({ size = 16 }: { size?: number }) {
   return (
@@ -202,12 +396,17 @@ export interface LibraryOnboardingFlowProps {
   booksCount: number;
   isHoldingPlacingBook: boolean;
   isStudyLit: boolean;
+  isBrowseMode: boolean;
+  activeBrowseIndex: number;
+  browsedBookTitle: string;
   dailyReminderEnabled: boolean;
   dailyReminderTime: string;
   isSignedIn: boolean;
   onSessionInteract?: () => void;
   onCameraStageChange?: (stage: OnboardingCameraStage) => void;
   onLiveDraftShelfName?: (draft: string | null) => void;
+  onRequestPlacementMode: (mode: 'glide' | 'dpad') => void;
+  onSetBrowseMode: (active: boolean) => void;
   onPullLampChainWithTheme: (chosenTheme: 'dark' | 'light') => void;
   onSaveShelfName: (name: string) => Promise<void> | void;
   onPickStarterOrResolvedBook: (book: ResolvedBookData, dominantColor?: string) => Promise<void>;
@@ -223,6 +422,8 @@ const ORDERED_STEPS: OnboardingStep[] = [
   'lighting',
   'shelf-name',
   'first-book',
+  'second-book',
+  'browse-tour',
   'ready'
 ];
 
@@ -236,12 +437,17 @@ export function LibraryOnboardingFlow({
   booksCount,
   isHoldingPlacingBook,
   isStudyLit,
+  isBrowseMode,
+  activeBrowseIndex,
+  browsedBookTitle,
   dailyReminderEnabled,
   dailyReminderTime,
   isSignedIn,
   onSessionInteract,
   onCameraStageChange,
   onLiveDraftShelfName,
+  onRequestPlacementMode,
+  onSetBrowseMode,
   onPullLampChainWithTheme,
   onSaveShelfName,
   onPickStarterOrResolvedBook,
@@ -260,6 +466,9 @@ export function LibraryOnboardingFlow({
   );
   const [transitionDir, setTransitionDir] = useState<'fwd' | 'back'>('fwd');
 
+  // Unhurried breathing reveal after the user physically pulls the 3D brass chain so they watch the warm light bloom!
+  const [litAtmosphereUnlocked, setLitAtmosphereUnlocked] = useState<boolean>(() => isStudyLit);
+
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
     () => (typeof window !== 'undefined' ? window.__SHELF_INSTALL_PROMPT__ || null : null)
   );
@@ -270,9 +479,24 @@ export function LibraryOnboardingFlow({
 
   const [bookSearchInput, setBookSearchInput] = useState('');
   const [searchResults, setSearchResults] = useState<ResolvedBookData[]>([]);
+  const [searchCoverDataMap, setSearchCoverDataMap] = useState<Record<string, string>>({});
   const [isSearchingBooks, setIsSearchingBooks] = useState(false);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [isSavingBook, setIsSavingBook] = useState(false);
+  const [placedStarterIds, setPlacedStarterIds] = useState<string[]>([]);
+
+  // Preloaded starter covers (synchronous collector fallback + background-decoded real publisher cover DataURLs)
+  const [starterCovers, setStarterCovers] = useState<Record<string, PreloadedCoverEntry>>(() => {
+    const initial: Record<string, PreloadedCoverEntry> = {};
+    for (const c of STARTER_CLASSICS) {
+      initial[c.id] = buildCollectorEditionFallbackCover(c);
+    }
+    return initial;
+  });
+
+  // Track when the user tries scrolling across their placed books in Act V ('browse-tour')
+  const [hasTriedBrowseScroll, setHasTriedBrowseScroll] = useState(false);
+  const initialBrowseIdxRef = useRef<number | null>(null);
 
   // Smooth height morphing container driven by ResizeObserver on the active inner stage
   const stageMeasureRef = useRef<HTMLDivElement>(null);
@@ -280,20 +504,75 @@ export function LibraryOnboardingFlow({
 
   const wasPlacingRef = useRef(false);
   const booksBaselineRef = useRef(booksCount);
+  const postPlaceTimerRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; inCarousel: boolean } | null>(null);
+
+  // Immediately preload & decode all 5 real OpenLibrary CDN covers into DataURLs + Three.js GPU textures during Act I!
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    for (const classic of STARTER_CLASSICS) {
+      const cached = starterCoverMemoryCache.get(classic.id);
+      if (cached?.isRealPublisherCover) continue;
+
+      void preloadAndCacheCoverUrl(classic.coverUrl).then((loadedDataUrl) => {
+        if (cancelled || !loadedDataUrl) return;
+        const upgradedEntry: PreloadedCoverEntry = {
+          displaySrc: loadedDataUrl,
+          dataUrl: loadedDataUrl,
+          isRealPublisherCover: true
+        };
+        starterCoverMemoryCache.set(classic.id, upgradedEntry);
+        setStarterCovers((prev) => ({
+          ...prev,
+          [classic.id]: upgradedEntry
+        }));
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Give the golden lamp bloom & crane pullback ~950ms to breathe before morphing into the Atmosphere Glider!
+  useEffect(() => {
+    if (!isOpen || !isStudyLit || litAtmosphereUnlocked) return;
+    const timer = window.setTimeout(() => {
+      setLitAtmosphereUnlocked(true);
+    }, 950);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isStudyLit, litAtmosphereUnlocked]);
 
   const navigateToStep = useCallback(
     (nextStep: OnboardingStep) => {
+      if (postPlaceTimerRef.current !== null) {
+        window.clearTimeout(postPlaceTimerRef.current);
+        postPlaceTimerRef.current = null;
+      }
       onSessionInteract?.();
       const curIdx = ORDERED_STEPS.indexOf(step);
       const nextIdx = ORDERED_STEPS.indexOf(nextStep);
       setTransitionDir(nextIdx >= curIdx ? 'fwd' : 'back');
+      if (nextStep === 'browse-tour') {
+        initialBrowseIdxRef.current = null;
+        onSetBrowseMode(true);
+      } else if (step === 'browse-tour') {
+        onSetBrowseMode(false);
+      }
+      if (nextStep === 'second-book' || nextStep === 'first-book') {
+        setSearchResults([]);
+        setSearchMessage(null);
+        setBookSearchInput('');
+      }
       setStep(nextStep);
     },
-    [step, onSessionInteract]
+    [step, onSessionInteract, onSetBrowseMode]
   );
 
   // Sync live 3D camera choreography stage to App.tsx
+  const showLitAtmosphere = isStudyLit && litAtmosphereUnlocked;
   useEffect(() => {
     if (!isOpen) {
       onCameraStageChange?.(null);
@@ -309,11 +588,30 @@ export function LibraryOnboardingFlow({
       camStage = 'shelf-name';
     } else if (step === 'first-book') {
       camStage = 'first-book';
+    } else if (step === 'second-book') {
+      camStage = 'second-book';
+    } else if (step === 'browse-tour') {
+      camStage = 'browse-tour';
     } else if (step === 'ready') {
       camStage = 'ready';
     }
     onCameraStageChange?.(camStage);
   }, [isOpen, step, isStudyLit, onCameraStageChange, onLiveDraftShelfName]);
+
+  // Detect when the user scrolls the bottom Browse Slider between their placed books
+  useEffect(() => {
+    if (!isOpen || step !== 'browse-tour') return;
+    if (initialBrowseIdxRef.current === null) {
+      initialBrowseIdxRef.current = activeBrowseIndex;
+      return;
+    }
+    if (activeBrowseIndex !== initialBrowseIdxRef.current && !hasTriedBrowseScroll) {
+      const timer = window.setTimeout(() => {
+        setHasTriedBrowseScroll(true);
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOpen, step, activeBrowseIndex, hasTriedBrowseScroll]);
 
   // Live-engrave the 3D brushed-brass shelf plaque while editing shelfNameDraft
   useEffect(() => {
@@ -341,11 +639,13 @@ export function LibraryOnboardingFlow({
   }, [
     isOpen,
     step,
-    isStudyLit,
+    showLitAtmosphere,
     isStandalone,
     searchResults.length,
     hasSearchMessage,
-    isHoldingPlacingBook
+    isHoldingPlacingBook,
+    hasTriedBrowseScroll,
+    isBrowseMode
   ]);
 
   useEffect(() => {
@@ -372,25 +672,51 @@ export function LibraryOnboardingFlow({
     };
   }, [isOpen, step, isReplay, navigateToStep]);
 
-  // Auto-advance smoothly from 'first-book' -> 'ready' the moment Book #1 lands on the 3D shelf
+  // Unhurried auto-advance after Book #1 ('first-book' -> 'second-book') and Book #2 ('second-book' -> 'browse-tour')
   useEffect(() => {
     if (!isOpen) return;
-    if (step === 'first-book') {
+    if (step === 'first-book' || step === 'second-book') {
       if (isHoldingPlacingBook && !wasPlacingRef.current) {
         wasPlacingRef.current = true;
       } else if (!isHoldingPlacingBook && wasPlacingRef.current) {
         wasPlacingRef.current = false;
         if (booksCount > booksBaselineRef.current) {
+          booksBaselineRef.current = booksCount;
           audioManager.playMilestoneChime();
-          setTransitionDir('fwd');
-          setStep('ready');
+          const targetNext: OnboardingStep =
+            step === 'first-book' ? 'second-book' : 'browse-tour';
+          const settleDelayMs = step === 'first-book' ? 860 : 920;
+          if (postPlaceTimerRef.current !== null) {
+            window.clearTimeout(postPlaceTimerRef.current);
+          }
+          postPlaceTimerRef.current = window.setTimeout(() => {
+            postPlaceTimerRef.current = null;
+            setTransitionDir('fwd');
+            if (targetNext === 'browse-tour') {
+              initialBrowseIdxRef.current = null;
+              onSetBrowseMode(true);
+            } else {
+              setSearchResults([]);
+              setSearchMessage(null);
+              setBookSearchInput('');
+            }
+            setStep(targetNext);
+          }, settleDelayMs);
         }
       }
     } else {
       wasPlacingRef.current = false;
       booksBaselineRef.current = booksCount;
     }
-  }, [isOpen, step, isHoldingPlacingBook, booksCount]);
+  }, [isOpen, step, isHoldingPlacingBook, booksCount, onSetBrowseMode]);
+
+  useEffect(() => {
+    return () => {
+      if (postPlaceTimerRef.current !== null) {
+        window.clearTimeout(postPlaceTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleNativeInstallClick = useCallback(async () => {
     audioManager.playButtonHum();
@@ -421,6 +747,17 @@ export function LibraryOnboardingFlow({
     }
   }, []);
 
+  const prewarmSearchListCovers = useCallback((items: ResolvedBookData[]) => {
+    for (const item of items) {
+      if (!item.coverUrl) continue;
+      const key = item.coverUrl;
+      void preloadAndCacheCoverUrl(key).then((dataUrl) => {
+        if (!dataUrl) return;
+        setSearchCoverDataMap((prev) => (prev[key] ? prev : { ...prev, [key]: dataUrl }));
+      });
+    }
+  }, []);
+
   const handleBookLookup = useCallback(async () => {
     const trimmed = bookSearchInput.trim();
     if (!trimmed) return;
@@ -436,35 +773,46 @@ export function LibraryOnboardingFlow({
         const found = await lookupBookByIsbn(digitsOnly);
         if (found) {
           setSearchResults([found]);
+          prewarmSearchListCovers([found]);
         } else {
           setSearchMessage('Edition not found — try a title or tap a volume below.');
         }
       } else {
         const list = await searchBooksByQuery(trimmed);
-        setSearchResults(list.slice(0, 6));
-        if (list.length === 0) {
+        const topList = list.slice(0, 6);
+        setSearchResults(topList);
+        prewarmSearchListCovers(topList);
+        if (topList.length === 0) {
           setSearchMessage('No matches — try another title or tap a volume below.');
         }
       }
     } catch {
-      setSearchMessage('Offline — tap any starter volume below.');
+      setSearchMessage('Offline — tap any preloaded volume below.');
     } finally {
       setIsSearchingBooks(false);
     }
-  }, [bookSearchInput, onSessionInteract]);
+  }, [bookSearchInput, onSessionInteract, prewarmSearchListCovers]);
 
   const handleChooseStarterClassic = useCallback(
     async (classic: StarterClassicSpec) => {
       if (isSavingBook) return;
       setIsSavingBook(true);
       booksBaselineRef.current = booksCount;
+
+      // Book 1 teaches Hold & Drag ('glide'); Book 2 teaches Clicking Arrows ('dpad')!
+      const targetMode = step === 'second-book' ? 'dpad' : 'glide';
+      onRequestPlacementMode(targetMode);
+
+      const preloaded = starterCovers[classic.id] || buildCollectorEditionFallbackCover(classic);
       try {
+        setPlacedStarterIds((prev) => (prev.includes(classic.id) ? prev : [...prev, classic.id]));
         await onPickStarterOrResolvedBook(
           {
             title: classic.title,
             author: classic.author,
             isbn: classic.isbn,
-            coverUrl: `https://covers.openlibrary.org/b/isbn/${classic.isbn}-L.jpg?default=false`,
+            coverUrl: classic.coverUrl,
+            ...(preloaded.dataUrl ? { coverDataUrl: preloaded.dataUrl } : {}),
             blurb: classic.blurb,
             pageCount: classic.pageCount,
             format: 'Hardcover'
@@ -475,7 +823,14 @@ export function LibraryOnboardingFlow({
         setIsSavingBook(false);
       }
     },
-    [isSavingBook, booksCount, onPickStarterOrResolvedBook]
+    [
+      isSavingBook,
+      booksCount,
+      step,
+      starterCovers,
+      onRequestPlacementMode,
+      onPickStarterOrResolvedBook
+    ]
   );
 
   const handleChooseSearchResult = useCallback(
@@ -483,22 +838,32 @@ export function LibraryOnboardingFlow({
       if (isSavingBook) return;
       setIsSavingBook(true);
       booksBaselineRef.current = booksCount;
+
+      const targetMode = step === 'second-book' ? 'dpad' : 'glide';
+      onRequestPlacementMode(targetMode);
+
+      const cachedDataUrl = item.coverUrl ? searchCoverDataMap[item.coverUrl] : undefined;
       try {
-        await onPickStarterOrResolvedBook(item);
+        await onPickStarterOrResolvedBook({
+          ...item,
+          ...(cachedDataUrl && cachedDataUrl.startsWith('data:')
+            ? { coverDataUrl: cachedDataUrl }
+            : {})
+        });
       } finally {
         setIsSavingBook(false);
       }
     },
-    [isSavingBook, booksCount, onPickStarterOrResolvedBook]
+    [isSavingBook, booksCount, step, searchCoverDataMap, onRequestPlacementMode, onPickStarterOrResolvedBook]
   );
 
   if (!isOpen) return null;
 
-  // When holding/gliding Book #1 onto the 3D wooden shelf, smoothly tuck the vessel out of sight
-  // without unmounting so it glides right back up for Act V the moment the book lands!
-  const isTuckedFor3DPlacement = step === 'first-book' && isHoldingPlacingBook;
+  const isBookPlacementStep = step === 'first-book' || step === 'second-book';
+  const isTuckedFor3DPlacement = isBookPlacementStep && isHoldingPlacingBook;
+  const isTopDockedForScroller = step === 'browse-tour';
   const activeStepIndex = ORDERED_STEPS.indexOf(step);
-  const stageAnimKey = `${step}-${step === 'lighting' ? (isStudyLit ? 'lit' : 'unlit') : 's'}`;
+  const stageAnimKey = `${step}-${step === 'lighting' ? (showLitAtmosphere ? 'lit' : 'unlit') : 's'}`;
 
   return (
     <div
@@ -506,12 +871,12 @@ export function LibraryOnboardingFlow({
         position: 'fixed',
         inset: 0,
         zIndex: 165,
-        // Keep upper 3D canvas 100% interactive so users can directly pull the 3D brass lamp chain!
+        // Keep 3D canvas & bottom browse-slider 100% interactive outside the Liquid Glass card!
         pointerEvents: 'none',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'flex-end',
+        justifyContent: isTopDockedForScroller ? 'flex-start' : 'flex-end',
         padding: isMobile
           ? 'calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 16px) + 12px)'
           : '24px 24px 26px',
@@ -521,8 +886,10 @@ export function LibraryOnboardingFlow({
             ? isLight
               ? 'linear-gradient(180deg, rgba(36, 28, 20, 0.04) 0%, rgba(36, 28, 20, 0.22) 100%)'
               : 'linear-gradient(180deg, rgba(6, 5, 4, 0.08) 0%, rgba(6, 5, 4, 0.56) 100%)'
-            : 'linear-gradient(180deg, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.28) 100%)',
-        transition: 'background 0.45s ease'
+            : isTopDockedForScroller
+            ? 'linear-gradient(180deg, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0) 42%)'
+            : 'linear-gradient(180deg, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.28) 100%)',
+        transition: 'background 0.65s ease'
       }}
     >
       {/* ONE Persistent Shape-Shifting Liquid Glass Vessel */}
@@ -547,12 +914,11 @@ export function LibraryOnboardingFlow({
           if (!t) return;
           const dx = t.clientX - start.x;
           const dy = t.clientY - start.y;
-          if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
             if (dx < 0 && activeStepIndex < ORDERED_STEPS.length - 1) {
+              // Require physical pull on the 3D brass chain while the study is unlit
+              if (step === 'lighting' && !isStudyLit) return;
               audioManager.playButtonHum();
-              if (activeStepIndex === 1 && !isStudyLit) {
-                onPullLampChainWithTheme(theme);
-              }
               if (step === 'shelf-name') {
                 void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
               }
@@ -566,7 +932,7 @@ export function LibraryOnboardingFlow({
         style={{
           pointerEvents: isTuckedFor3DPlacement ? 'none' : 'auto',
           width: '100%',
-          maxWidth: 382,
+          maxWidth: 386,
           maxHeight:
             'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 26px)',
           overflow: 'hidden',
@@ -581,10 +947,10 @@ export function LibraryOnboardingFlow({
           flexDirection: 'column',
           opacity: isTuckedFor3DPlacement ? 0 : 1,
           transform: isTuckedFor3DPlacement
-            ? 'translate3d(0, 36px, 0) scale3d(0.95, 0.95, 1)'
+            ? 'translate3d(0, 40px, 0) scale3d(0.95, 0.95, 1)'
             : 'translate3d(0, 0, 0) scale3d(1, 1, 1)',
           transition:
-            'opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+            'opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.54s cubic-bezier(0.22, 1, 0.36, 1)',
           backfaceVisibility: 'hidden',
           WebkitBackfaceVisibility: 'hidden'
         }}
@@ -596,10 +962,10 @@ export function LibraryOnboardingFlow({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '11px 15px 8px'
+            padding: '11px 15px 7px'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
             {ORDERED_STEPS.map((st, idx) => {
               const isCurrent = idx === activeStepIndex;
               const isPast = idx < activeStepIndex;
@@ -611,6 +977,7 @@ export function LibraryOnboardingFlow({
                   onClick={() => {
                     audioManager.playButtonHum();
                     if (idx >= 2 && !isStudyLit) {
+                      setLitAtmosphereUnlocked(true);
                       onPullLampChainWithTheme(theme);
                     }
                     navigateToStep(st);
@@ -628,7 +995,7 @@ export function LibraryOnboardingFlow({
                   <span
                     style={{
                       display: 'block',
-                      width: isCurrent ? 22 : 6,
+                      width: isCurrent ? 20 : 6,
                       height: 6,
                       borderRadius: 999,
                       background: isCurrent
@@ -636,7 +1003,7 @@ export function LibraryOnboardingFlow({
                         : isPast
                         ? 'rgba(132, 169, 140, 0.52)'
                         : 'rgba(var(--lg-ink), 0.2)',
-                      transition: 'width 0.3s var(--lg-spring), background-color 0.22s ease'
+                      transition: 'width 0.38s var(--lg-spring), background-color 0.26s ease'
                     }}
                   />
                 </button>
@@ -649,6 +1016,7 @@ export function LibraryOnboardingFlow({
             onClick={() => {
               audioManager.playButtonHum();
               if (!isStudyLit) onPullLampChainWithTheme(theme);
+              onSetBrowseMode(false);
               onCompleteOnboarding();
             }}
             className="hig-press"
@@ -675,7 +1043,7 @@ export function LibraryOnboardingFlow({
             height: morphHeight !== null ? `${morphHeight}px` : 'auto',
             maxHeight:
               'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 82px)',
-            transition: 'height 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: 'height 0.52s cubic-bezier(0.22, 1, 0.36, 1)',
             overflowY: 'auto',
             overflowX: 'hidden',
             WebkitOverflowScrolling: 'touch'
@@ -698,7 +1066,6 @@ export function LibraryOnboardingFlow({
                 ============================================================= */}
             {step === 'homescreen' && (
               <>
-                {/* Pure-GPU Animated Share -> Home Screen Dock Micro-Stage */}
                 <div
                   aria-hidden="true"
                   style={{
@@ -715,7 +1082,6 @@ export function LibraryOnboardingFlow({
                     overflow: 'hidden'
                   }}
                 >
-                  {/* Left: Safari Share Portal */}
                   <div
                     className="ob-share-pulse"
                     style={{
@@ -735,7 +1101,6 @@ export function LibraryOnboardingFlow({
                     <IconIOSShare size={16} />
                   </div>
 
-                  {/* Dotted Flight Arc Hint */}
                   <svg
                     width="88"
                     height="28"
@@ -752,7 +1117,6 @@ export function LibraryOnboardingFlow({
                     />
                   </svg>
 
-                  {/* Right: Miniature iPhone Home Screen Dock */}
                   <div
                     style={{
                       position: 'absolute',
@@ -794,7 +1158,6 @@ export function LibraryOnboardingFlow({
                     />
                   </div>
 
-                  {/* Flying 3D Beveled Shelf App Icon */}
                   <div
                     className="ob-icon-flight"
                     style={{
@@ -1039,89 +1402,107 @@ export function LibraryOnboardingFlow({
             )}
 
             {/* =============================================================
-                ACT II: PULL THE 3D BRASS LAMP CHAIN -> LIVE MOOD GLIDER
+                ACT II: PHYSICAL 3D BRASS CHAIN PULL -> WARM BLOOM -> MOOD GLIDER
                 ============================================================= */}
-            {step === 'lighting' && !isStudyLit && (
+            {step === 'lighting' && !showLitAtmosphere && (
               <>
-                <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div
+                    aria-hidden="true"
                     style={{
-                      fontSize: 18,
-                      fontWeight: 700,
-                      letterSpacing: '-0.018em',
-                      lineHeight: 1.2
-                    }}
-                  >
-                    Wake Your Study
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      color: 'var(--lg-label-2)',
-                      marginTop: 3,
-                      lineHeight: 1.35
-                    }}
-                  >
-                    Tap the swaying brass lamp chain above—or pull below—to illuminate your shelves.
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSessionInteract?.();
-                      onPullLampChainWithTheme(theme);
-                    }}
-                    className="hig-press"
-                    style={{
-                      flex: 1,
-                      minHeight: 45,
+                      width: 42,
+                      height: 42,
                       borderRadius: 14,
-                      border: '1px solid rgba(242, 194, 118, 0.55)',
-                      background:
-                        'linear-gradient(135deg, rgba(242, 194, 118, 0.26) 0%, rgba(196, 138, 62, 0.22) 100%)',
-                      color: 'var(--lg-warm-label)',
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: 'pointer',
+                      background: isStudyLit
+                        ? 'rgba(132, 169, 140, 0.22)'
+                        : 'rgba(242, 194, 118, 0.18)',
+                      border: isStudyLit
+                        ? '1px solid rgba(132, 169, 140, 0.45)'
+                        : '1px solid rgba(242, 194, 118, 0.46)',
+                      color: isStudyLit ? 'var(--lg-accent-label)' : 'var(--lg-warm-label)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      gap: 8
+                      flexShrink: 0
                     }}
                   >
-                    <span>Pull Brass Chain</span>
-                  </button>
+                    {isStudyLit ? (
+                      <IconSparkles size={18} />
+                    ) : (
+                      <svg
+                        className="ob-pull-bob"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                        <circle cx="12" cy="18" r="2.6" fill="currentColor" />
+                        <polyline points="8 13 12 17 16 13" />
+                      </svg>
+                    )}
+                  </div>
 
-                  {!isSignedIn && (
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 17.5,
+                        fontWeight: 700,
+                        letterSpacing: '-0.018em',
+                        lineHeight: 1.2
+                      }}
+                    >
+                      {isStudyLit ? 'Illuminating Your Study…' : 'Pull Down the Brass Chain'}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        color: 'var(--lg-label-2)',
+                        marginTop: 3,
+                        lineHeight: 1.35
+                      }}
+                    >
+                      {isStudyLit
+                        ? 'Warm light is filling your shelves.'
+                        : 'Touch the glowing brass acorn above and drag downward to light up your shelf.'}
+                    </div>
+                  </div>
+                </div>
+
+                {!isSignedIn && !isStudyLit && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       onClick={() => {
+                        setLitAtmosphereUnlocked(true);
                         onPullLampChainWithTheme(theme);
                         onOpenAccountSignIn();
                       }}
                       className="hig-press"
                       style={{
-                        minHeight: 45,
-                        padding: '0 13px',
-                        borderRadius: 14,
+                        minHeight: 34,
+                        padding: '0 12px',
+                        borderRadius: 999,
                         border: '1px solid rgba(var(--lg-ink), 0.14)',
                         background: 'rgba(var(--lg-ink), 0.06)',
-                        color: 'var(--lg-label)',
-                        fontSize: 12.5,
+                        color: 'var(--lg-label-2)',
+                        fontSize: 12,
                         fontWeight: 600,
                         cursor: 'pointer'
                       }}
                     >
-                      Sign In
+                      Already have an account? Sign In
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </>
             )}
 
-            {step === 'lighting' && isStudyLit && (
+            {step === 'lighting' && showLitAtmosphere && (
               <>
                 <div>
                   <div
@@ -1146,7 +1527,6 @@ export function LibraryOnboardingFlow({
                   </div>
                 </div>
 
-                {/* 120fps GPU-Sliding Atmosphere Glider */}
                 <div
                   role="tablist"
                   aria-label="Library atmosphere"
@@ -1182,7 +1562,7 @@ export function LibraryOnboardingFlow({
                         theme === 'light'
                           ? 'translate3d(100%, 0, 0)'
                           : 'translate3d(0%, 0, 0)',
-                      transition: 'transform 0.28s var(--lg-spring), background-color 0.22s ease',
+                      transition: 'transform 0.36s var(--lg-spring), background-color 0.26s ease',
                       backfaceVisibility: 'hidden',
                       WebkitBackfaceVisibility: 'hidden',
                       pointerEvents: 'none'
@@ -1380,46 +1760,92 @@ export function LibraryOnboardingFlow({
                     cursor: 'pointer'
                   }}
                 >
-                  Place Your First Book →
+                  Place Two Starter Books →
                 </button>
               </>
             )}
 
             {/* =============================================================
-                ACT IV: SWIPEABLE 3D-TILTED BOOK SHOWCASE + LIVE SEARCH
+                ACT IV-A & IV-B: TWO-BOOK PLACEMENT
+                - Book 1 of 2 ('first-book'): Hold & Drag across shelves
+                - Book 2 of 2 ('second-book'): Clicking Arrows (D-Pad)
                 ============================================================= */}
-            {step === 'first-book' && (
+            {isBookPlacementStep && (
               <>
-                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <div
                     style={{
-                      fontSize: 18,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        color:
+                          step === 'first-book'
+                            ? 'var(--lg-warm-label)'
+                            : 'var(--lg-accent-label)'
+                      }}
+                    >
+                      {step === 'first-book'
+                        ? 'Book 1 of 2 · Hold & Drag'
+                        : 'Book 2 of 2 · Arrow Controls'}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioManager.playButtonHum();
+                        if (step === 'first-book') {
+                          navigateToStep(booksCount >= 2 ? 'browse-tour' : 'second-book');
+                        } else {
+                          navigateToStep(booksCount >= 1 ? 'browse-tour' : 'ready');
+                        }
+                      }}
+                      className="hig-press"
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--lg-label-2)',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        padding: '2px 4px'
+                      }}
+                    >
+                      {booksCount >= 2 ? 'To Scroller →' : 'Skip Step →'}
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 17.5,
                       fontWeight: 700,
                       letterSpacing: '-0.018em',
                       lineHeight: 1.2
                     }}
                   >
-                    Pick a Volume to Place
+                    {step === 'first-book'
+                      ? 'Hold & Drag Your First Book'
+                      : 'Position a Second With Arrows'}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioManager.playButtonHum();
-                      navigateToStep('ready');
-                    }}
-                    className="hig-press"
+                  <div
                     style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--lg-label-2)',
                       fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      padding: '2px 4px'
+                      color: 'var(--lg-label-2)',
+                      lineHeight: 1.33
                     }}
                   >
-                    {booksCount > 0 ? 'Keep Current →' : 'Later →'}
-                  </button>
+                    {step === 'first-book'
+                      ? 'Pick a book below, then press, hold & glide it onto any wooden shelf.'
+                      : 'Pick a second book to step across the shelf with ◀ ▶ ▲ ▼ arrows (or hold-drag anytime).'}
+                  </div>
                 </div>
 
                 {/* Compact Pill Search + Barcode Trigger */}
@@ -1428,7 +1854,7 @@ export function LibraryOnboardingFlow({
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      height: 40,
+                      height: 39,
                       padding: '0 11px',
                       borderRadius: 12,
                       border: '1px solid rgba(var(--lg-ink), 0.15)',
@@ -1471,7 +1897,7 @@ export function LibraryOnboardingFlow({
                     className="hig-press"
                     style={{
                       flexShrink: 0,
-                      height: 40,
+                      height: 39,
                       padding: '0 12px',
                       borderRadius: 12,
                       border: '1px solid rgba(132, 169, 140, 0.44)',
@@ -1492,13 +1918,14 @@ export function LibraryOnboardingFlow({
                     onClick={() => {
                       audioManager.playButtonHum();
                       booksBaselineRef.current = booksCount;
+                      onRequestPlacementMode(step === 'second-book' ? 'dpad' : 'glide');
                       onOpenFullAddBookScanner();
                     }}
                     className="hig-press"
                     style={{
                       flexShrink: 0,
-                      width: 40,
-                      height: 40,
+                      width: 39,
+                      height: 39,
                       borderRadius: 12,
                       border: '1px solid rgba(var(--lg-ink), 0.15)',
                       background: 'rgba(var(--lg-ink), 0.06)',
@@ -1527,7 +1954,7 @@ export function LibraryOnboardingFlow({
                   <div style={{ fontSize: 11.5, color: 'var(--lg-warm-label)' }}>{searchMessage}</div>
                 )}
 
-                {/* Horizontal Swipeable 3D-Tilted Book Showcase */}
+                {/* Horizontal Swipeable Preloaded Real-Cover Book Showcase */}
                 <div
                   data-ob-carousel="1"
                   className="ob-carousel-scroll"
@@ -1541,211 +1968,355 @@ export function LibraryOnboardingFlow({
                   }}
                 >
                   {searchResults.length > 0
-                    ? searchResults.map((res, idx) => (
-                        <button
-                          key={`${res.isbn || res.title}-${idx}`}
-                          type="button"
-                          disabled={isSavingBook}
-                          onClick={() => void handleChooseSearchResult(res)}
-                          className="hig-press"
-                          style={{
-                            scrollSnapAlign: 'start',
-                            flexShrink: 0,
-                            width: 108,
-                            padding: '8px 7px',
-                            borderRadius: 15,
-                            border: '1px solid rgba(132, 169, 140, 0.34)',
-                            background: 'rgba(132, 169, 140, 0.1)',
-                            color: 'var(--lg-label)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            gap: 7,
-                            textAlign: 'center'
-                          }}
-                        >
-                          <div
+                    ? searchResults.map((res, idx) => {
+                        const displayCover =
+                          (res.coverUrl && searchCoverDataMap[res.coverUrl]) || res.coverUrl;
+                        return (
+                          <button
+                            key={`${res.isbn || res.title}-${idx}`}
+                            type="button"
+                            disabled={isSavingBook}
+                            onClick={() => void handleChooseSearchResult(res)}
+                            className="hig-press"
                             style={{
-                              position: 'relative',
-                              width: 66,
-                              height: 96,
-                              borderRadius: '2px 5px 5px 2px',
-                              background: '#3d3028',
-                              transform: 'perspective(540px) rotateY(-12deg)',
-                              boxShadow: '-4px 6px 12px rgba(0,0,0,0.34), 4px 2px 0 #f2e9d8',
-                              overflow: 'hidden'
-                            }}
-                          >
-                            {res.coverUrl ? (
-                              <img
-                                src={res.coverUrl}
-                                alt=""
-                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                              />
-                            ) : (
-                              <div
-                                style={{
-                                  padding: 6,
-                                  fontSize: 9.5,
-                                  fontWeight: 700,
-                                  color: '#f5e8d0',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  height: '100%'
-                                }}
-                              >
-                                {res.title.slice(0, 26)}
-                              </div>
-                            )}
-                          </div>
-                          <div style={{ width: '100%' }}>
-                            <div
-                              style={{
-                                fontSize: 11.5,
-                                fontWeight: 700,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis'
-                              }}
-                            >
-                              {res.title}
-                            </div>
-                            <div
-                              style={{
-                                fontSize: 10,
-                                color: 'var(--lg-accent-label)',
-                                fontWeight: 700,
-                                marginTop: 1
-                              }}
-                            >
-                              Tap to Place →
-                            </div>
-                          </div>
-                        </button>
-                      ))
-                    : STARTER_CLASSICS.map((classic) => (
-                        <button
-                          key={classic.id}
-                          type="button"
-                          disabled={isSavingBook}
-                          onClick={() => void handleChooseStarterClassic(classic)}
-                          className="hig-press"
-                          style={{
-                            scrollSnapAlign: 'start',
-                            flexShrink: 0,
-                            width: 106,
-                            padding: '9px 7px 8px',
-                            borderRadius: 16,
-                            border: '1px solid rgba(var(--lg-ink), 0.11)',
-                            background: 'rgba(var(--lg-ink), 0.045)',
-                            color: 'var(--lg-label)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            gap: 7,
-                            textAlign: 'center'
-                          }}
-                        >
-                          {/* Miniature 3D Clothbound Foil Volume */}
-                          <div
-                            style={{
-                              position: 'relative',
-                              width: 66,
-                              height: 96,
-                              borderRadius: '2px 6px 6px 2px',
-                              background: `linear-gradient(155deg, ${classic.spineColor} 0%, ${classic.coverGradEnd} 100%)`,
-                              border: `1px solid ${classic.foilColor}44`,
-                              transform: 'perspective(540px) rotateY(-13deg)',
-                              boxShadow: '-4px 7px 14px rgba(0,0,0,0.36), 5px 2px 0 #efe5d2, 6px 3px 6px rgba(0,0,0,0.22)',
+                              scrollSnapAlign: 'start',
+                              flexShrink: 0,
+                              width: 108,
+                              padding: '8px 7px',
+                              borderRadius: 15,
+                              border: '1px solid rgba(132, 169, 140, 0.34)',
+                              background: 'rgba(132, 169, 140, 0.1)',
+                              color: 'var(--lg-label)',
+                              cursor: 'pointer',
                               display: 'flex',
                               flexDirection: 'column',
                               alignItems: 'center',
-                              justifyContent: 'space-between',
-                              padding: '9px 6px 7px',
-                              boxSizing: 'border-box',
-                              overflow: 'hidden'
+                              gap: 7,
+                              textAlign: 'center'
                             }}
                           >
                             <div
                               style={{
-                                position: 'absolute',
-                                inset: '0 auto 0 0',
-                                width: 7,
-                                background:
-                                  'linear-gradient(90deg, rgba(0,0,0,0.4) 0%, rgba(255,255,255,0.18) 55%, transparent 100%)'
-                              }}
-                            />
-                            <span
-                              style={{
-                                fontFamily: 'var(--font-serif)',
-                                fontSize: classic.shortCoverTitle.length > 9 ? 7.1 : 8.5,
-                                fontWeight: 700,
-                                letterSpacing:
-                                  classic.shortCoverTitle.length > 9 ? '0.02em' : '0.06em',
-                                lineHeight: 1.25,
-                                color: classic.foilColor,
-                                textAlign: 'center',
-                                paddingLeft: 4
+                                position: 'relative',
+                                width: 66,
+                                height: 98,
+                                borderRadius: '2px 5px 5px 2px',
+                                background: '#3d3028',
+                                transform: 'perspective(540px) rotateY(-12deg)',
+                                boxShadow: '-4px 6px 12px rgba(0,0,0,0.34), 4px 2px 0 #f2e9d8',
+                                overflow: 'hidden'
                               }}
                             >
-                              {classic.shortCoverTitle}
-                            </span>
-                            <span
+                              {displayCover ? (
+                                <img
+                                  src={displayCover}
+                                  alt={res.title}
+                                  style={{
+                                    width: '100%',
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                    display: 'block'
+                                  }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    padding: 6,
+                                    fontSize: 9.5,
+                                    fontWeight: 700,
+                                    color: '#f5e8d0',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    height: '100%'
+                                  }}
+                                >
+                                  {res.title.slice(0, 26)}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ width: '100%' }}>
+                              <div
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis'
+                                }}
+                              >
+                                {res.title}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 10,
+                                  color: 'var(--lg-accent-label)',
+                                  fontWeight: 700,
+                                  marginTop: 1
+                                }}
+                              >
+                                {step === 'second-book' ? 'Use Arrows →' : 'Hold & Drag →'}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    : STARTER_CLASSICS.map((classic) => {
+                        const alreadyPlaced = placedStarterIds.includes(classic.id);
+                        const coverEntry = starterCovers[classic.id];
+                        return (
+                          <button
+                            key={classic.id}
+                            type="button"
+                            disabled={isSavingBook || alreadyPlaced}
+                            onClick={() => void handleChooseStarterClassic(classic)}
+                            className="hig-press"
+                            style={{
+                              scrollSnapAlign: 'start',
+                              flexShrink: 0,
+                              width: 106,
+                              padding: '9px 7px 8px',
+                              borderRadius: 16,
+                              border: alreadyPlaced
+                                ? '1px solid rgba(132, 169, 140, 0.45)'
+                                : '1px solid rgba(var(--lg-ink), 0.12)',
+                              background: alreadyPlaced
+                                ? 'rgba(132, 169, 140, 0.12)'
+                                : 'rgba(var(--lg-ink), 0.045)',
+                              color: 'var(--lg-label)',
+                              cursor: alreadyPlaced ? 'default' : 'pointer',
+                              opacity: alreadyPlaced ? 0.68 : 1,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              gap: 7,
+                              textAlign: 'center'
+                            }}
+                          >
+                            {/* Preloaded Real Book Cover in 3D Tilted Hardcover Frame */}
+                            <div
                               style={{
-                                width: 18,
-                                height: 1,
-                                background: `${classic.foilColor}66`
-                              }}
-                            />
-                            <span
-                              style={{
-                                fontSize: 7.5,
-                                color: `${classic.foilColor}cc`,
-                                fontWeight: 500,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                maxWidth: '100%'
+                                position: 'relative',
+                                width: 66,
+                                height: 98,
+                                borderRadius: '2px 6px 6px 2px',
+                                background: `linear-gradient(155deg, ${classic.spineColor} 0%, ${classic.coverGradEnd} 100%)`,
+                                transform: 'perspective(540px) rotateY(-13deg)',
+                                boxShadow:
+                                  '-4px 7px 14px rgba(0,0,0,0.36), 5px 2px 0 #efe5d2, 6px 3px 6px rgba(0,0,0,0.22)',
+                                overflow: 'hidden'
                               }}
                             >
-                              {classic.author.split(' ').slice(-1)[0]}
-                            </span>
-                          </div>
+                              {coverEntry?.displaySrc && (
+                                <img
+                                  src={coverEntry.displaySrc}
+                                  alt={classic.title}
+                                  style={{
+                                    width: '100%',
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                    display: 'block'
+                                  }}
+                                />
+                              )}
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  inset: '0 auto 0 0',
+                                  width: 6,
+                                  background:
+                                    'linear-gradient(90deg, rgba(0,0,0,0.38) 0%, rgba(255,255,255,0.22) 55%, transparent 100%)',
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                            </div>
 
-                          <div style={{ width: '100%' }}>
-                            <div
-                              style={{
-                                fontSize: 11.5,
-                                fontWeight: 700,
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis'
-                              }}
-                            >
-                              {classic.title}
+                            <div style={{ width: '100%' }}>
+                              <div
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis'
+                                }}
+                              >
+                                {classic.title}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 10,
+                                  color: alreadyPlaced
+                                    ? 'var(--lg-accent-label)'
+                                    : step === 'second-book'
+                                    ? 'var(--lg-warm-label)'
+                                    : 'var(--lg-accent-label)',
+                                  fontWeight: 700,
+                                  marginTop: 1
+                                }}
+                              >
+                                {alreadyPlaced
+                                  ? '✓ On Shelf'
+                                  : step === 'second-book'
+                                  ? 'Use Arrows →'
+                                  : 'Hold & Drag →'}
+                              </div>
                             </div>
-                            <div
-                              style={{
-                                fontSize: 10,
-                                color: 'var(--lg-accent-label)',
-                                fontWeight: 700,
-                                marginTop: 1
-                              }}
-                            >
-                              Hold &amp; Drop →
-                            </div>
-                          </div>
-                        </button>
-                      ))}
+                          </button>
+                        );
+                      })}
                 </div>
               </>
             )}
 
             {/* =============================================================
-                ACT V: HERO PORTRAIT FINALE OVER YOUR PLACED BOOK
+                ACT V: LIVE 3D SHELF SCROLLER TOUR (TOP-DOCKED OVER LIVE SLIDER)
+                ============================================================= */}
+            {step === 'browse-tour' && (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      letterSpacing: '0.07em',
+                      textTransform: 'uppercase',
+                      color: hasTriedBrowseScroll
+                        ? 'var(--lg-accent-label)'
+                        : 'var(--lg-warm-label)'
+                    }}
+                  >
+                    {hasTriedBrowseScroll ? '✓ Shelf Scroller Active' : '3D Shelf Scroller'}
+                  </span>
+
+                  <div
+                    style={{
+                      fontSize: 17.5,
+                      fontWeight: 700,
+                      letterSpacing: '-0.018em',
+                      lineHeight: 1.2
+                    }}
+                  >
+                    Scroll Across Your Books
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: 'var(--lg-label-2)',
+                      lineHeight: 1.34
+                    }}
+                  >
+                    Drag the slider at the bottom—or tap <strong style={{ color: 'var(--lg-label)' }}>‹ ›</strong>—to glide smoothly from book to book.
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: '8px 11px',
+                    borderRadius: 13,
+                    background: 'rgba(var(--lg-ink), 0.055)',
+                    border: '1px solid rgba(var(--lg-ink), 0.11)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        color: 'var(--lg-label-2)',
+                        fontWeight: 600
+                      }}
+                    >
+                      {isBrowseMode ? 'Currently Focused Volume' : 'Scroller Paused'}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        marginTop: 1
+                      }}
+                    >
+                      {isBrowseMode
+                        ? browsedBookTitle || 'Your Shelf'
+                        : 'Tap target button below to re-open'}
+                    </div>
+                  </div>
+
+                  {isBrowseMode ? (
+                    <span
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: 999,
+                        background: 'rgba(132, 169, 140, 0.2)',
+                        border: '1px solid rgba(132, 169, 140, 0.42)',
+                        color: 'var(--lg-accent-label)',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        fontVariantNumeric: 'tabular-nums',
+                        flexShrink: 0
+                      }}
+                    >
+                      {booksCount > 0 ? `${activeBrowseIndex + 1} / ${booksCount}` : '0 / 0'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioManager.playButtonHum();
+                        onSetBrowseMode(true);
+                      }}
+                      className="hig-press"
+                      style={{
+                        height: 28,
+                        padding: '0 10px',
+                        borderRadius: 999,
+                        border: '1px solid rgba(132, 169, 140, 0.45)',
+                        background: 'rgba(132, 169, 140, 0.2)',
+                        color: 'var(--lg-accent-label)',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Show Slider
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    navigateToStep('ready');
+                  }}
+                  className="hig-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 43,
+                    borderRadius: 14,
+                    border: '1px solid rgba(132, 169, 140, 0.52)',
+                    background: hasTriedBrowseScroll
+                      ? 'rgba(132, 169, 140, 0.28)'
+                      : 'rgba(132, 169, 140, 0.2)',
+                    color: 'var(--lg-accent-label)',
+                    fontSize: 14,
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Continue →
+                </button>
+              </>
+            )}
+
+            {/* =============================================================
+                ACT VI: HERO PORTRAIT FINALE OVER YOUR PLACED BOOKS
                 ============================================================= */}
             {step === 'ready' && (
               <>
@@ -1783,7 +2354,6 @@ export function LibraryOnboardingFlow({
                   </div>
                 </div>
 
-                {/* Compact 3-Pill Visual Capabilities Strip */}
                 <div
                   style={{
                     display: 'grid',
@@ -1911,6 +2481,7 @@ export function LibraryOnboardingFlow({
                   type="button"
                   onClick={() => {
                     audioManager.playButtonHum();
+                    onSetBrowseMode(false);
                     onCompleteOnboarding();
                   }}
                   className="hig-press"
@@ -1926,7 +2497,7 @@ export function LibraryOnboardingFlow({
                     cursor: 'pointer'
                   }}
                 >
-                  Begin Exploring
+                  Enter My Library
                 </button>
               </>
             )}

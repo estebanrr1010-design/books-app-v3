@@ -204,26 +204,42 @@ select.hig-select-light {
   --lg-destructive-rgb: 255, 99, 89;
 
   /* Glass tints (luminosity layer sitting on top of the lensed backdrop) */
-  --lg-glass: rgba(34, 29, 25, 0.42);
-  --lg-glass-clear: rgba(20, 16, 13, 0.2);
-  --lg-glass-thick: rgba(30, 26, 22, 0.7);
+  --lg-glass: rgba(34, 29, 25, 0.44);
+  --lg-gloss-pill:
+    linear-gradient(
+      180deg,
+      rgba(255, 250, 242, 0.25) 0%,
+      rgba(255, 248, 240, 0.08) 43%,
+      rgba(18, 14, 11, 0.14) 55%,
+      rgba(44, 37, 31, 0.56) 100%
+    ),
+    rgba(36, 30, 25, 0.46);
+  --lg-droplet-fill:
+    linear-gradient(
+      180deg,
+      rgba(255, 252, 246, 0.36) 0%,
+      rgba(255, 249, 240, 0.17) 50%,
+      rgba(255, 246, 234, 0.25) 100%
+    );
+  --lg-glass-clear: rgba(20, 16, 13, 0.22);
+  --lg-glass-thick: rgba(30, 26, 22, 0.72);
   --lg-glass-solid: rgba(28, 24, 21, 0.97);
-  --lg-selected: rgba(255, 249, 240, 0.2);
-  --lg-selected-solid: rgba(255, 249, 240, 0.24);
+  --lg-selected: rgba(255, 249, 240, 0.22);
+  --lg-selected-solid: rgba(255, 249, 240, 0.26);
   --lg-scrim: rgba(8, 6, 5, 0.42);
 
-  --lg-border: 1px solid rgba(255, 255, 255, 0.13);
-  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.42);
+  --lg-border: 1px solid rgba(255, 255, 255, 0.22);
+  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.46);
 
   /* Single-pass GPU backdrop blur kernels + opaque-frosted modal sheet surface */
-  --lg-backdrop: blur(14px) saturate(175%);
-  --lg-backdrop-clear: blur(5px) saturate(150%);
-  --lg-backdrop-strong: blur(20px) saturate(180%);
+  --lg-backdrop: blur(20px) saturate(195%) brightness(1.06);
+  --lg-backdrop-clear: blur(8px) saturate(160%);
+  --lg-backdrop-strong: blur(24px) saturate(200%);
   --lg-sheet-surface: rgba(30, 26, 22, 0.95);
 
-  --lg-rim-hi: rgba(255, 255, 255, 0.32);
-  --lg-rim-lo: rgba(255, 255, 255, 0.1);
-  --lg-drop: rgba(0, 0, 0, 0.4);
+  --lg-rim-hi: rgba(255, 255, 255, 0.46);
+  --lg-rim-lo: rgba(255, 255, 255, 0.16);
+  --lg-drop: rgba(0, 0, 0, 0.42);
 }
 
 :root[data-lg-theme='light'] {
@@ -237,44 +253,61 @@ select.hig-select-light {
   --lg-destructive: #c8312a;
   --lg-destructive-rgb: 214, 52, 44;
 
-  --lg-glass: rgba(255, 253, 249, 0.46);
-  --lg-glass-clear: rgba(255, 252, 246, 0.24);
-  --lg-glass-thick: rgba(253, 250, 245, 0.78);
+  --lg-glass: rgba(255, 253, 249, 0.5);
+  --lg-gloss-pill:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(255, 254, 251, 0.52) 44%,
+      rgba(240, 231, 218, 0.44) 56%,
+      rgba(255, 252, 247, 0.7) 100%
+    ),
+    rgba(255, 252, 247, 0.46);
+  --lg-droplet-fill:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(255, 253, 249, 0.78) 52%,
+      rgba(255, 255, 255, 0.9) 100%
+    );
+  --lg-glass-clear: rgba(255, 252, 246, 0.28);
+  --lg-glass-thick: rgba(253, 250, 245, 0.8);
   --lg-glass-solid: rgba(252, 249, 244, 0.98);
   --lg-selected: rgba(40, 32, 24, 0.1);
-  --lg-selected-solid: rgba(255, 255, 255, 0.82);
+  --lg-selected-solid: rgba(255, 255, 255, 0.86);
   --lg-scrim: rgba(36, 28, 20, 0.22);
 
-  --lg-border: 1px solid rgba(255, 255, 255, 0.62);
-  --lg-border-selected: 1px solid rgba(40, 32, 24, 0.22);
+  --lg-border: 1px solid rgba(255, 255, 255, 0.78);
+  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.92);
 
-  --lg-backdrop: blur(14px) saturate(175%);
-  --lg-backdrop-clear: blur(5px) saturate(145%);
-  --lg-backdrop-strong: blur(20px) saturate(175%);
+  --lg-backdrop: blur(20px) saturate(190%) brightness(1.04);
+  --lg-backdrop-clear: blur(8px) saturate(155%);
+  --lg-backdrop-strong: blur(24px) saturate(195%);
   --lg-sheet-surface: rgba(252, 249, 244, 0.96);
 
-  --lg-rim-hi: rgba(255, 255, 255, 0.94);
-  --lg-rim-lo: rgba(255, 255, 255, 0.42);
-  --lg-drop: rgba(60, 44, 28, 0.18);
+  --lg-rim-hi: rgba(255, 255, 255, 0.98);
+  --lg-rim-lo: rgba(255, 255, 255, 0.52);
+  --lg-drop: rgba(60, 44, 28, 0.2);
 }
 
 /* Crisp static optical specular rim + drop shadow (zero per-frame box-shadow repaints) */
 :root {
   --lg-shadow:
-    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
-    inset 0 -1px 1px -0.5px var(--lg-rim-lo),
-    inset 0 0 0 0.5px var(--lg-rim-lo),
+    inset 0 1.35px 0.65px -0.25px var(--lg-rim-hi),
+    inset 0 -1px 1.2px -0.35px var(--lg-rim-lo),
+    inset 0 0 0 0.75px var(--lg-rim-lo),
     0 10px 26px -6px var(--lg-drop),
     0 2px 6px -2px var(--lg-drop);
   --lg-shadow-float:
-    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
-    inset 0 0 0 0.5px var(--lg-rim-lo),
+    inset 0 1.4px 0.7px -0.25px var(--lg-rim-hi),
+    inset 0 0 0 0.75px var(--lg-rim-lo),
     0 20px 44px -10px var(--lg-drop),
     0 4px 12px -4px var(--lg-drop);
   --lg-shadow-selected:
-    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
+    inset 0 1.35px 0.65px -0.2px var(--lg-rim-hi),
+    inset 0 -1px 1px -0.3px var(--lg-rim-lo),
     inset 0 0 0 1px var(--lg-rim-lo),
-    0 8px 20px -6px var(--lg-drop);
+    0 6px 16px -5px var(--lg-drop);
 
   /* Hardware-accelerated Core Animation cubic-bezier spring curves (120Hz render-server native) */
   --lg-spring: cubic-bezier(0.22, 1, 0.36, 1);
@@ -282,13 +315,21 @@ select.hig-select-light {
   --lg-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque */
+/* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque with convex gloss */
 :root[data-lg-low='1'],
 :root[data-lg-reduce-transparency='1'] {
   --lg-backdrop: none;
   --lg-backdrop-clear: none;
   --lg-backdrop-strong: none;
   --lg-glass: var(--lg-glass-solid);
+  --lg-gloss-pill:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.03) 48%,
+      rgba(0, 0, 0, 0.08) 100%
+    ),
+    var(--lg-glass-solid);
   --lg-glass-clear: var(--lg-glass-solid);
   --lg-glass-thick: var(--lg-glass-solid);
 }
@@ -336,14 +377,15 @@ select.hig-select-light {
   box-sizing: border-box;
   border-radius: 999px;
   pointer-events: none;
-  background: var(--lg-selected);
+  background: var(--lg-droplet-fill);
+  border: var(--lg-border-selected);
   box-shadow: var(--lg-shadow-selected);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   transition:
-    transform 0.26s var(--lg-spring),
-    width 0.26s var(--lg-spring),
-    background-color 0.22s ease;
+    transform 0.28s var(--lg-spring),
+    width 0.28s var(--lg-spring),
+    background 0.22s ease;
   will-change: transform, width;
 }
 
@@ -354,16 +396,13 @@ select.hig-select-light {
   mask-image: linear-gradient(180deg, #000 38%, transparent 100%);
 }
 
-/* Navigation layer minimizes on scroll to prioritize content (compositor-only) */
+/* Navigation layer wrapper: MUST NOT carry will-change / transform / backface-visibility,
+   otherwise W3C Filter Effects Level 2 promotes .lg-nav into a CSS Backdrop Root and prevents
+   child pills (counter, Shelf·Room·Shelves tab bar, + button) from blurring the 3D <Canvas>! */
 .lg-nav {
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  will-change: transform, scale, opacity;
   transition:
-    opacity 0.24s var(--lg-ease),
-    transform 0.3s var(--lg-spring),
-    scale 0.3s var(--lg-spring);
-  transform-origin: 50% 0%;
+    opacity 0.28s var(--lg-ease),
+    visibility 0.28s var(--lg-ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -560,33 +599,34 @@ select.hig-select-light {
   .ob-stage-back,
   .ob-icon-flight,
   .ob-share-pulse,
-  .ob-dock-glow {
+  .ob-dock-glow,
+  .ob-pull-bob {
     animation: none !important;
   }
 }
 
 /* ============================================================================
    FLUID ONBOARDING CINEMA: Continuous Morphing Liquid Glass Vessel +
-   GPU-Composited Directional Stage Glides & "Home Screen Dock Drop" Micro-Stage
+   Unhurried GPU-Composited Directional Stage Glides & "Home Screen Dock Drop"
    ============================================================================ */
 .ob-stage-fwd {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   will-change: transform, opacity;
-  animation: obStageForward 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: obStageForward 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .ob-stage-back {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   will-change: transform, opacity;
-  animation: obStageBack 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: obStageBack 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes obStageForward {
   0% {
     opacity: 0;
-    transform: translate3d(26px, 0, 0) scale3d(0.985, 0.985, 1);
+    transform: translate3d(28px, 0, 0) scale3d(0.985, 0.985, 1);
   }
   100% {
     opacity: 1;
@@ -597,7 +637,7 @@ select.hig-select-light {
 @keyframes obStageBack {
   0% {
     opacity: 0;
-    transform: translate3d(-26px, 0, 0) scale3d(0.985, 0.985, 1);
+    transform: translate3d(-28px, 0, 0) scale3d(0.985, 0.985, 1);
   }
   100% {
     opacity: 1;
@@ -607,7 +647,7 @@ select.hig-select-light {
 
 .ob-share-pulse {
   will-change: transform, opacity;
-  animation: obSharePulse 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: obSharePulse 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes obSharePulse {
@@ -629,7 +669,7 @@ select.hig-select-light {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   will-change: transform, opacity;
-  animation: obIconFlight 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: obIconFlight 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes obIconFlight {
@@ -637,19 +677,19 @@ select.hig-select-light {
     opacity: 0;
     transform: translate3d(-78px, 6px, 0) scale3d(0.55, 0.55, 1) rotate(-10deg);
   }
-  20% {
+  24% {
     opacity: 1;
-    transform: translate3d(-38px, -16px, 0) scale3d(0.92, 0.92, 1) rotate(-4deg);
+    transform: translate3d(-34px, -16px, 0) scale3d(0.92, 0.92, 1) rotate(-4deg);
   }
-  42% {
+  46% {
     opacity: 1;
-    transform: translate3d(42px, 3px, 0) scale3d(1.07, 0.95, 1) rotate(2deg);
+    transform: translate3d(42px, 3px, 0) scale3d(1.06, 0.95, 1) rotate(2deg);
   }
-  54%, 84% {
+  58%, 86% {
     opacity: 1;
     transform: translate3d(42px, 0, 0) scale3d(1, 1, 1) rotate(0deg);
   }
-  96%, 100% {
+  97%, 100% {
     opacity: 0;
     transform: translate3d(42px, 0, 0) scale3d(0.92, 0.92, 1) rotate(0deg);
   }
@@ -657,18 +697,34 @@ select.hig-select-light {
 
 .ob-dock-glow {
   will-change: transform, opacity;
-  animation: obDockGlow 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: obDockGlow 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes obDockGlow {
-  0%, 36%, 92%, 100% {
+  0%, 38%, 92%, 100% {
     opacity: 0.25;
     transform: scale3d(0.92, 0.92, 1);
   }
-  46%, 78% {
+  48%, 80% {
     opacity: 1;
     transform: scale3d(1.06, 1.06, 1);
   }
+}
+
+@keyframes obPullDownBob {
+  0%, 100% {
+    transform: translate3d(0, -3px, 0);
+    opacity: 0.65;
+  }
+  55% {
+    transform: translate3d(0, 5px, 0);
+    opacity: 1;
+  }
+}
+
+.ob-pull-bob {
+  will-change: transform, opacity;
+  animation: obPullDownBob 2.1s cubic-bezier(0.32, 0.72, 0, 1) infinite;
 }
 
 .ob-carousel-scroll {

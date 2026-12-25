@@ -168,7 +168,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.1';
+const APP_BUILD_VERSION = 'v3.2.2';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1391,6 +1391,7 @@ function MainShelfApp() {
     setOnboardingLitNonce(onboardingNonce);
     setOnboardingCameraStage(null);
     setOnboardingLivePlaqueTitle(null);
+    setIsBrowseMode(false);
     setIsOnboardingSessionActive(false);
     setIsOnboardingReplay(false);
     setOnboardingDismissed(true);
@@ -1601,7 +1602,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v15');
+          const shellCache = await window.caches.open('books-app-v3-shell-v16');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -1999,7 +2000,7 @@ function MainShelfApp() {
   );
 
   const handleDPadMove = (dRow: number, dSlot: number) => {
-    audioManager.playButtonHum();
+    audioManager.playSpineTick();
     setHoveredPlacement((curr) => {
       const curRow = curr?.row ?? Math.floor(totalShelves / 2);
       const curSlot = curr?.slot ?? 0;
@@ -2466,7 +2467,8 @@ function MainShelfApp() {
     const centerRowBooks = books
       .filter((b) => (b.shelfRow ?? 0) === centerRow)
       .sort((a, b) => (a.shelfIndex ?? 0) - (b.shelfIndex ?? 0));
-    const centerSlot = Math.floor(centerRowBooks.length / 2);
+    const centerSlot =
+      centerRowBooks.length === 1 ? 1 : Math.floor(centerRowBooks.length / 2);
 
     const newId = await db.books.add({
       shelfCollectionId: activeShelfId,
@@ -2474,6 +2476,7 @@ function MainShelfApp() {
       author: resolvedBook.author,
       isbn: resolvedBook.isbn,
       coverUrl: resolvedBook.coverUrl,
+      ...(resolvedBook.coverDataUrl ? { coverDataUrl: resolvedBook.coverDataUrl } : {}),
       ...(spineUrl ? { spineUrl } : {}),
       ...(spineDominantColor ? { extractedColor: spineDominantColor } : {}),
       color: spineDominantColor || (theme === 'light' ? '#8a5c38' : '#4a372c'),
@@ -2492,7 +2495,7 @@ function MainShelfApp() {
       ...(resolvedBook.customThickness ? { customThickness: resolvedBook.customThickness } : {})
     });
 
-    if (resolvedBook.coverUrl) {
+    if (resolvedBook.coverUrl && !resolvedBook.coverDataUrl) {
       cacheBookCoverLocally(resolvedBook.coverUrl, newId).catch(() => {});
     }
 
@@ -2863,7 +2866,7 @@ function MainShelfApp() {
   const isLight = theme === 'light';
   const isLowGlass = qualityProfile.glassBackdropFilter === 'none';
   const uiBackdropFilter = isLowGlass ? 'none' : 'var(--lg-backdrop)';
-  const uiPillBg = 'var(--lg-glass)';
+  const uiPillBg = 'var(--lg-gloss-pill)';
   const uiPillBorder = isFestiveSkin ? '1px solid rgba(223, 180, 106, 0.42)' : 'var(--lg-border)';
   const uiPillShadow = 'var(--lg-shadow)';
 
@@ -3137,8 +3140,7 @@ function MainShelfApp() {
           alignItems: 'center',
           zIndex: 65,
           opacity: isTopBarLocked ? 0 : 1,
-          transform: isTopBarLocked ? 'translate3d(0, -14px, 0)' : 'translate3d(0, 0, 0)',
-          scale: isTopBarLocked ? '0.93' : isNavCompact ? '0.9' : '1',
+          visibility: isTopBarLocked ? 'hidden' : 'visible',
           pointerEvents: isTopBarLocked ? 'none' : 'auto'
         }}
       >
@@ -3303,7 +3305,9 @@ function MainShelfApp() {
             WebkitBackdropFilter: uiBackdropFilter,
             border: uiPillBorder,
             borderRadius: 999,
-            boxShadow: uiPillShadow
+            boxShadow: uiPillShadow,
+            scale: isNavCompact ? '0.92' : undefined,
+            transition: 'scale 0.3s var(--lg-spring)'
           }}
         >
           {tabDroplet && (
@@ -3315,8 +3319,9 @@ function MainShelfApp() {
                 transform: `translate3d(${tabDroplet.x}px, 0, 0)`,
                 ...(isFestiveSkin
                   ? {
-                      background: 'rgba(42, 86, 54, 0.66)',
-                      border: '1px solid rgba(223, 180, 106, 0.44)'
+                      background:
+                        'linear-gradient(180deg, rgba(132, 198, 148, 0.56) 0%, rgba(44, 92, 58, 0.68) 52%, rgba(56, 112, 72, 0.78) 100%)',
+                      border: '1px solid rgba(235, 196, 122, 0.52)'
                     }
                   : {})
               }}
@@ -4515,7 +4520,11 @@ function MainShelfApp() {
       {activeTab === 'shelf' && (
         <>
           {/* Browse Mode Floating Book Title Pill */}
-          {isBrowseMode && browsedBook && !isSelected && !isHoldingPlacingBook && (
+          {isBrowseMode &&
+            browsedBook &&
+            !isSelected &&
+            !isHoldingPlacingBook &&
+            onboardingCameraStage !== 'browse-tour' && (
             <div
               onClick={() => {
                 audioManager.playDeepSoftWhoosh();
@@ -4562,8 +4571,9 @@ function MainShelfApp() {
             </div>
           )}
 
-          {/* Minimal Placement Prompt */}
-          {isHoldingPlacingBook && placementMode === 'glide' && (!isMobile || !isDraggingShelf) && (
+          {/* Minimal Placement Prompt (Glide & Arrow D-Pad Modes) */}
+          {isHoldingPlacingBook &&
+            (placementMode === 'dpad' || !isMobile || !isDraggingShelf) && (
             <div
               style={{
                 position: 'absolute',
@@ -4585,7 +4595,17 @@ function MainShelfApp() {
                 zIndex: 85
               }}
             >
-              {isMobile ? 'Hold & drag to position · Release to place' : 'Glide over shelves · Click to place'}
+              {placementMode === 'dpad'
+                ? isOnboardingOpen && onboardingCameraStage === 'second-book'
+                  ? 'Book 2 of 2 · Tap ◀ ▶ ▲ ▼ arrows · Tap ✓ to place'
+                  : 'Tap ◀ ▶ ▲ ▼ arrows to position · Tap ✓ to place'
+                : isOnboardingOpen && onboardingCameraStage === 'first-book'
+                ? isMobile
+                  ? 'Book 1 of 2 · Hold & drag shelves · Release to place'
+                  : 'Book 1 of 2 · Glide over shelves · Click to place'
+                : isMobile
+                ? 'Hold & drag to position · Release to place'
+                : 'Glide over shelves · Click to place'}
             </div>
           )}
 
@@ -4803,7 +4823,7 @@ function MainShelfApp() {
             !isSelected &&
             !isDeletingBook &&
             !isTableActive &&
-            !isOnboardingOpen && (
+            (!isOnboardingOpen || onboardingCameraStage === 'browse-tour') && (
             <div
               style={{
                 position: 'absolute',
@@ -7891,12 +7911,20 @@ function MainShelfApp() {
         booksCount={books.length}
         isHoldingPlacingBook={isHoldingPlacingBook}
         isStudyLit={isOnboardingStudyLit}
+        isBrowseMode={isBrowseMode}
+        activeBrowseIndex={activeBrowseIndex}
+        browsedBookTitle={browsedBook?.title || ''}
         dailyReminderEnabled={notifPrefs.streakReminderEnabled}
         dailyReminderTime={notifPrefs.reminderTime}
         isSignedIn={cloudAuth.user !== null}
         onSessionInteract={() => setIsOnboardingSessionActive(true)}
         onCameraStageChange={setOnboardingCameraStage}
         onLiveDraftShelfName={setOnboardingLivePlaqueTitle}
+        onRequestPlacementMode={setPlacementMode}
+        onSetBrowseMode={(active) => {
+          setIsBrowseMode(active);
+          if (active) setBrowseFloat(0);
+        }}
         onPullLampChainWithTheme={(chosenTheme) => {
           setIsOnboardingSessionActive(true);
           setLampPullSignal((s) => s + 1);

@@ -107,6 +107,7 @@ export interface ResolvedBookData {
   author: string;
   isbn: string;
   coverUrl: string;
+  coverDataUrl?: string;
   blurb: string;
   pageCount?: number;
   format?: string;
