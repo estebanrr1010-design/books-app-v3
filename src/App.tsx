@@ -145,7 +145,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.6';
+const APP_BUILD_VERSION = 'v3.0.7';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1423,7 +1423,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v7');
+          const shellCache = await window.caches.open('books-app-v3-shell-v8');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -3496,32 +3496,41 @@ function MainShelfApp() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '18px 16px'
+            padding:
+              'calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 14px)'
           }}
         >
           <div
-            className="lg-materialize seamless-glass-scroll"
+            className="lg-materialize"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
               maxWidth: 356,
-              maxHeight: 'min(82vh, 650px)',
-              overflowY: 'auto',
+              maxHeight:
+                'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
+              overflow: 'hidden',
               background: 'var(--lg-glass-thick)',
               backdropFilter: 'var(--lg-backdrop-strong)',
               WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
               border: uiPillBorder,
               borderRadius: 24,
-              padding: '16px 18px 18px',
               boxShadow: 'var(--lg-shadow-float)',
               color: 'var(--lg-label)',
               display: 'flex',
-              flexDirection: 'column',
-              gap: 11
+              flexDirection: 'column'
             }}
           >
-            {/* Popup Header with Back-to-Settings & Close */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            {/* Pinned Non-Scrolling Popup Header with Back-to-Settings & Close */}
+            <div
+              style={{
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '15px 18px 11px',
+                borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   onClick={() => {
@@ -3569,6 +3578,21 @@ function MainShelfApp() {
                 }}
               />
             </div>
+
+            <div
+              className="seamless-glass-scroll"
+              style={{
+                flex: '1 1 auto',
+                minHeight: 0,
+                overflowY: 'auto',
+                overflowX: 'hidden',
+                WebkitOverflowScrolling: 'touch',
+                padding: '12px 18px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 11
+              }}
+            >
 
             {settingsPopup === 'notifications' ? (
               <>
@@ -4148,6 +4172,7 @@ function MainShelfApp() {
                 </div>
               </>
             )}
+            </div>
           </div>
         </div>
       )}
@@ -7337,7 +7362,7 @@ function MainShelfApp() {
           frameloop={activeTab === 'shelf' && !isDocHidden ? 'always' : 'never'}
           dpr={qualityProfile.initialDpr}
           camera={{ position: [0, 0.15, 9.94], fov: 45 }}
-          shadows={qualityProfile.shadowsEnabled}
+          shadows={qualityProfile.shadowsEnabled ? { type: THREE.PCFShadowMap } : false}
           gl={{
             powerPreference: 'high-performance',
             antialias: qualityProfile.antialias,
@@ -7540,7 +7565,6 @@ function MainShelfApp() {
           <ReadingTableDirector
             session={tableSession}
             stage={isTableMinimized ? 'idle' : tableStage}
-            prewarmScene={isSelected}
             totalShelves={totalShelves}
             neutralCamZ={adaptiveNeutralShelfCamZ}
             isFestive={isFestiveSkin}

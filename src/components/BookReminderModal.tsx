@@ -215,34 +215,43 @@ function BookReminderModalInner({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '16px 14px'
+        padding:
+          'calc(env(safe-area-inset-top, 0px) + 14px) 14px calc(env(safe-area-inset-bottom, 0px) + 14px)'
       }}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="lg-materialize seamless-glass-scroll"
+        className="lg-materialize"
         style={{
           width: '100%',
           maxWidth: 362,
-          maxHeight: 'min(84vh, 650px)',
-          overflowY: 'auto',
+          maxHeight:
+            'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
+          overflow: 'hidden',
           background: 'var(--lg-glass-thick)',
           backdropFilter: 'var(--lg-backdrop-strong)',
           WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
           border: uiPillBorder,
           borderRadius: 24,
-          padding: isMobile ? '16px 16px 18px' : '18px 20px 20px',
           boxShadow: 'var(--lg-shadow-float)',
           color: 'var(--lg-label)',
           display: 'flex',
-          flexDirection: 'column',
-          gap: 12
+          flexDirection: 'column'
         }}
       >
-        {/* Modal Header */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* Pinned Non-Scrolling Modal Header (never clips or scrolls under top border!) */}
+        <div
+          style={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: isMobile ? '15px 16px 11px' : '17px 20px 12px',
+            borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
             <span
               style={{
                 width: 28,
@@ -264,7 +273,10 @@ function BookReminderModalInner({
                 fontSize: 17,
                 fontWeight: 600,
                 letterSpacing: '-0.015em',
-                color: 'var(--lg-label)'
+                color: 'var(--lg-label)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
               }}
             >
               {existingRule ? 'Edit Book Reminder' : 'Remind to Read'}
@@ -273,277 +285,302 @@ function BookReminderModalInner({
           <HigCloseButton onClick={onClose} isLight={isLight} />
         </div>
 
-        {/* Book Preview or Picker */}
-        {isLockedSingleBook && selectedBook ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 11,
-              padding: '10px 12px',
-              borderRadius: 14,
-              background: 'rgba(var(--lg-ink), 0.05)',
-              border: '1px solid rgba(var(--lg-ink), 0.10)'
-            }}
-          >
-            <div
-              style={{
-                width: 28,
-                height: 40,
-                borderRadius: 5,
-                overflow: 'hidden',
-                flexShrink: 0,
-                background: selectedBook.extractedColor || selectedBook.color || '#6e4f35',
-                border: '1px solid rgba(var(--lg-ink), 0.18)'
-              }}
-            >
-              {(getInstantCoverSrc(selectedBook) || selectedBook.coverUrl) && (
-                <img
-                  src={getInstantCoverSrc(selectedBook) || selectedBook.coverUrl}
-                  alt=""
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                />
-              )}
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 600,
-                  color: 'var(--lg-label)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-              >
-                {selectedBook.title}
-              </div>
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--lg-label-2)',
-                  marginTop: 1,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-              >
-                {selectedBook.author}
-              </div>
-            </div>
-            {isSelectedBookFinished && (
-              <span
-                style={{
-                  fontSize: 10,
-                  fontWeight: 600,
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'rgba(227, 168, 97, 0.18)',
-                  color: 'var(--lg-warm-label)',
-                  flexShrink: 0
-                }}
-              >
-                Finished
-              </span>
-            )}
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <label
-              htmlFor="book-reminder-select"
-              style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label-2)' }}
-            >
-              Book
-            </label>
-            <select
-              id="book-reminder-select"
-              value={selectedBookId}
-              onChange={(e) => setSelectedBookId(Number(e.target.value))}
-              style={{
-                width: '100%',
-                minHeight: 44,
-                padding: '0 12px',
-                borderRadius: 12,
-                border: '1px solid rgba(var(--lg-ink), 0.16)',
-                background: 'rgba(var(--lg-ink), 0.06)',
-                color: 'var(--lg-label)',
-                fontSize: 14,
-                fontWeight: 500,
-                fontFamily: 'inherit',
-                colorScheme: isLight ? 'light' : 'dark'
-              }}
-            >
-              {sortedBooks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.title}
-                  {b.author ? ` — ${b.author}` : ''}
-                  {b.readingStatus === 'finished' ? ' (Finished)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {isSelectedBookFinished && (
-          <div
-            style={{
-              fontSize: 11.5,
-              lineHeight: 1.35,
-              padding: '8px 11px',
-              borderRadius: 11,
-              background: 'rgba(227, 168, 97, 0.12)',
-              border: '1px solid rgba(227, 168, 97, 0.28)',
-              color: 'var(--lg-warm-label)'
-            }}
-          >
-            This book is marked Finished. Reminders stay paused unless its status changes back to Reading or To Read.
-          </div>
-        )}
-
-        {/* Segmented Control: Repeat vs One-Time */}
+        {/* Scrollable Inner Sheet Body (every card has flexShrink: 0 so Flexbox never crushes rows) */}
         <div
-          role="tablist"
-          aria-label="Reminder schedule type"
+          className="seamless-glass-scroll"
           style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 4,
-            padding: 4,
-            borderRadius: 13,
-            background: 'rgba(var(--lg-ink), 0.06)',
-            border: '1px solid rgba(var(--lg-ink), 0.10)'
-          }}
-        >
-          {(
-            [
-              { id: 'recurring', label: 'Repeat' },
-              { id: 'once', label: 'One-Time' }
-            ] as Array<{ id: BookReminderScheduleType; label: string }>
-          ).map((tab) => {
-            const active = scheduleType === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setScheduleType(tab.id)}
-                className="hig-press"
-                style={{
-                  minHeight: 36,
-                  borderRadius: 9,
-                  border: active ? '1px solid rgba(var(--lg-ink), 0.16)' : '1px solid transparent',
-                  background: active ? 'var(--lg-selected-solid)' : 'transparent',
-                  color: active ? 'var(--lg-label)' : 'var(--lg-label-2)',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  transition: 'background-color 0.18s ease, color 0.18s ease'
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Schedule Configuration Card */}
-        <div
-          style={{
-            background: 'rgba(var(--lg-ink), 0.045)',
-            border: '1px solid rgba(var(--lg-ink), 0.10)',
-            borderRadius: 14,
-            padding: '11px 12px',
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
+            overflowX: 'hidden',
+            WebkitOverflowScrolling: 'touch',
+            padding: isMobile ? '12px 16px 16px' : '14px 20px 18px',
             display: 'flex',
             flexDirection: 'column',
             gap: 10
           }}
         >
-          {scheduleType === 'recurring' ? (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--lg-label-2)' }}>
-                  Days
-                </span>
-                <div style={{ display: 'flex', gap: 5 }}>
-                  {[
-                    { label: 'Daily', active: isEveryDay, days: [0, 1, 2, 3, 4, 5, 6] },
-                    { label: 'Weekdays', active: isWeekdays, days: [1, 2, 3, 4, 5] },
-                    { label: 'Weekend', active: isWeekends, days: [0, 6] }
-                  ].map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => setDaysOfWeek(preset.days)}
-                      className="hig-press"
-                      style={{
-                        minHeight: 28,
-                        padding: '0 8px',
-                        borderRadius: 999,
-                        border: preset.active
-                          ? '1px solid rgba(132, 169, 140, 0.48)'
-                          : '1px solid rgba(var(--lg-ink), 0.14)',
-                        background: preset.active
-                          ? 'rgba(132, 169, 140, 0.22)'
-                          : 'rgba(var(--lg-ink), 0.05)',
-                        color: preset.active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
+          {/* Book Preview or Picker */}
+          {isLockedSingleBook && selectedBook ? (
+            <div
+              style={{
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 11,
+                padding: '9px 11px',
+                borderRadius: 14,
+                background: 'rgba(var(--lg-ink), 0.05)',
+                border: '1px solid rgba(var(--lg-ink), 0.10)'
+              }}
+            >
               <div
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(7, 1fr)',
-                  gap: 5
+                  width: 26,
+                  height: 38,
+                  borderRadius: 5,
+                  overflow: 'hidden',
+                  flexShrink: 0,
+                  background: selectedBook.extractedColor || selectedBook.color || '#6e4f35',
+                  border: '1px solid rgba(var(--lg-ink), 0.18)'
                 }}
               >
-                {WEEKDAY_PILLS.map((d) => {
-                  const selected = daysOfWeek.includes(d.day);
-                  return (
-                    <button
-                      key={d.day}
-                      type="button"
-                      aria-label={d.label}
-                      aria-pressed={selected}
-                      onClick={() => handleToggleDay(d.day)}
-                      className="hig-press"
-                      style={{
-                        height: 40,
-                        borderRadius: 11,
-                        border: selected
-                          ? '1px solid rgba(132, 169, 140, 0.54)'
-                          : '1px solid rgba(var(--lg-ink), 0.14)',
-                        background: selected
-                          ? 'rgba(132, 169, 140, 0.26)'
-                          : 'rgba(var(--lg-ink), 0.04)',
-                        color: selected ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        padding: 0
-                      }}
-                    >
-                      {d.short}
-                    </button>
-                  );
-                })}
+                {(getInstantCoverSrc(selectedBook) || selectedBook.coverUrl) && (
+                  <img
+                    src={getInstantCoverSrc(selectedBook) || selectedBook.coverUrl}
+                    alt=""
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                )}
               </div>
-            </>
-          ) : (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--lg-label-2)' }}>
-                  Date
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: 'var(--lg-label)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  {selectedBook.title}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--lg-label-2)',
+                    marginTop: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  {selectedBook.author}
+                </div>
+              </div>
+              {isSelectedBookFinished && (
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 600,
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    background: 'rgba(227, 168, 97, 0.18)',
+                    color: 'var(--lg-warm-label)',
+                    flexShrink: 0
+                  }}
+                >
+                  Finished
                 </span>
-                <div style={{ display: 'flex', gap: 5 }}>
+              )}
+            </div>
+          ) : (
+            <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <label
+                htmlFor="book-reminder-select"
+                style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label-2)' }}
+              >
+                Book
+              </label>
+              <select
+                id="book-reminder-select"
+                value={selectedBookId}
+                onChange={(e) => setSelectedBookId(Number(e.target.value))}
+                style={{
+                  width: '100%',
+                  maxWidth: '100%',
+                  boxSizing: 'border-box',
+                  minHeight: 42,
+                  padding: '0 11px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(var(--lg-ink), 0.16)',
+                  background: 'rgba(var(--lg-ink), 0.06)',
+                  color: 'var(--lg-label)',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  fontFamily: 'inherit',
+                  colorScheme: isLight ? 'light' : 'dark'
+                }}
+              >
+                {sortedBooks.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.title}
+                    {b.author ? ` — ${b.author}` : ''}
+                    {b.readingStatus === 'finished' ? ' (Finished)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isSelectedBookFinished && (
+            <div
+              style={{
+                flexShrink: 0,
+                fontSize: 11.5,
+                lineHeight: 1.35,
+                padding: '8px 11px',
+                borderRadius: 11,
+                background: 'rgba(227, 168, 97, 0.12)',
+                border: '1px solid rgba(227, 168, 97, 0.28)',
+                color: 'var(--lg-warm-label)'
+              }}
+            >
+              This book is marked Finished. Reminders stay paused unless its status changes back to Reading or To Read.
+            </div>
+          )}
+
+          {/* Segmented Control: Repeat vs One-Time */}
+          <div
+            role="tablist"
+            aria-label="Reminder schedule type"
+            style={{
+              flexShrink: 0,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 4,
+              padding: 4,
+              borderRadius: 13,
+              background: 'rgba(var(--lg-ink), 0.06)',
+              border: '1px solid rgba(var(--lg-ink), 0.10)'
+            }}
+          >
+            {(
+              [
+                { id: 'recurring', label: 'Repeat' },
+                { id: 'once', label: 'One-Time' }
+              ] as Array<{ id: BookReminderScheduleType; label: string }>
+            ).map((tab) => {
+              const active = scheduleType === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setScheduleType(tab.id)}
+                  className="hig-press"
+                  style={{
+                    minHeight: 35,
+                    borderRadius: 9,
+                    border: active ? '1px solid rgba(var(--lg-ink), 0.16)' : '1px solid transparent',
+                    background: active ? 'var(--lg-selected-solid)' : 'transparent',
+                    color: active ? 'var(--lg-label)' : 'var(--lg-label-2)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'background-color 0.18s ease, color 0.18s ease'
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Schedule Configuration Card */}
+          <div
+            style={{
+              flexShrink: 0,
+              background: 'rgba(var(--lg-ink), 0.045)',
+              border: '1px solid rgba(var(--lg-ink), 0.10)',
+              borderRadius: 14,
+              padding: '10px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 9
+            }}
+          >
+            {scheduleType === 'recurring' ? (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--lg-label-2)' }}>
+                    Days
+                  </span>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {[
+                      { label: 'Daily', active: isEveryDay, days: [0, 1, 2, 3, 4, 5, 6] },
+                      { label: 'Weekdays', active: isWeekdays, days: [1, 2, 3, 4, 5] },
+                      { label: 'Weekend', active: isWeekends, days: [0, 6] }
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setDaysOfWeek(preset.days)}
+                        className="hig-press"
+                        style={{
+                          minHeight: 28,
+                          padding: '0 8px',
+                          borderRadius: 999,
+                          border: preset.active
+                            ? '1px solid rgba(132, 169, 140, 0.48)'
+                            : '1px solid rgba(var(--lg-ink), 0.14)',
+                          background: preset.active
+                            ? 'rgba(132, 169, 140, 0.22)'
+                            : 'rgba(var(--lg-ink), 0.05)',
+                          color: preset.active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
+                          fontSize: 11,
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                    gap: 5
+                  }}
+                >
+                  {WEEKDAY_PILLS.map((d) => {
+                    const selected = daysOfWeek.includes(d.day);
+                    return (
+                      <button
+                        key={d.day}
+                        type="button"
+                        aria-label={d.label}
+                        aria-pressed={selected}
+                        onClick={() => handleToggleDay(d.day)}
+                        className="hig-press"
+                        style={{
+                          height: 38,
+                          minWidth: 0,
+                          borderRadius: 10,
+                          border: selected
+                            ? '1px solid rgba(132, 169, 140, 0.54)'
+                            : '1px solid rgba(var(--lg-ink), 0.14)',
+                          background: selected
+                            ? 'rgba(132, 169, 140, 0.26)'
+                            : 'rgba(var(--lg-ink), 0.04)',
+                          color: selected ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
+                          fontSize: 13,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: 0
+                        }}
+                      >
+                        {d.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <>
+                {/* 3 Equal Quick-Preset Date Pills */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                    gap: 6
+                  }}
+                >
                   {[
                     { label: 'Today', dateKey: todayKey },
                     { label: 'Tomorrow', dateKey: tomorrowKey },
@@ -557,7 +594,8 @@ function BookReminderModalInner({
                         onClick={() => setOnceDateKey(preset.dateKey)}
                         className="hig-press"
                         style={{
-                          minHeight: 28,
+                          minHeight: 31,
+                          minWidth: 0,
                           padding: '0 8px',
                           borderRadius: 999,
                           border: active
@@ -567,7 +605,7 @@ function BookReminderModalInner({
                             ? 'rgba(132, 169, 140, 0.22)'
                             : 'rgba(var(--lg-ink), 0.05)',
                           color: active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                          fontSize: 11,
+                          fontSize: 11.5,
                           fontWeight: 600,
                           cursor: 'pointer'
                         }}
@@ -577,263 +615,288 @@ function BookReminderModalInner({
                     );
                   })}
                 </div>
-              </div>
 
+                {/* Right-Aligned Native Date Pill Matching Reminder Time (zero iOS WebKit width:100% overflow!) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10
+                  }}
+                >
+                  <span style={{ fontSize: 13, color: 'var(--lg-label-2)', flexShrink: 0 }}>
+                    Date
+                  </span>
+                  <input
+                    type="date"
+                    min={todayKey}
+                    value={onceDateKey}
+                    onChange={(e) => {
+                      if (e.target.value) setOnceDateKey(e.target.value);
+                    }}
+                    style={{
+                      width: 'auto',
+                      maxWidth: '66%',
+                      minWidth: 0,
+                      boxSizing: 'border-box',
+                      height: 38,
+                      padding: '0 10px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(var(--lg-ink), 0.16)',
+                      background: 'rgba(var(--lg-ink), 0.07)',
+                      color: 'var(--lg-label)',
+                      fontSize: 13,
+                      fontVariantNumeric: 'tabular-nums',
+                      fontFamily: 'inherit',
+                      colorScheme: isLight ? 'light' : 'dark'
+                    }}
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Time Picker Row */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10
+              }}
+            >
+              <span style={{ fontSize: 13, color: 'var(--lg-label-2)', flexShrink: 0 }}>
+                Reminder time
+              </span>
               <input
-                type="date"
-                min={todayKey}
-                value={onceDateKey}
+                type="time"
+                value={time}
                 onChange={(e) => {
-                  if (e.target.value) setOnceDateKey(e.target.value);
+                  if (e.target.value) setTime(e.target.value);
                 }}
                 style={{
-                  width: '100%',
-                  minHeight: 40,
-                  padding: '0 11px',
+                  width: 'auto',
+                  maxWidth: '58%',
+                  minWidth: 0,
+                  boxSizing: 'border-box',
+                  height: 38,
+                  padding: '0 10px',
                   borderRadius: 10,
                   border: '1px solid rgba(var(--lg-ink), 0.16)',
                   background: 'rgba(var(--lg-ink), 0.07)',
                   color: 'var(--lg-label)',
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontVariantNumeric: 'tabular-nums',
                   fontFamily: 'inherit',
                   colorScheme: isLight ? 'light' : 'dark'
                 }}
               />
-            </>
-          )}
+            </div>
 
-          {/* Time Picker Row */}
+            {/* Per-Book Skip If Read Today */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8
+              }}
+            >
+              <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>
+                Skip if already read today
+              </span>
+              <HigSwitch
+                checked={skipIfReadToday}
+                isLight={isLight}
+                ariaLabel="Skip if already read this book today"
+                onChange={() => setSkipIfReadToday((v) => !v)}
+              />
+            </div>
+          </div>
+
+          {/* Optional Custom Note & Live Concise Notification Preview */}
           <div
             style={{
+              flexShrink: 0,
+              background: 'rgba(var(--lg-ink), 0.045)',
+              border: '1px solid rgba(var(--lg-ink), 0.10)',
+              borderRadius: 14,
+              padding: '10px 12px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              paddingTop: 2
+              flexDirection: 'column',
+              gap: 6
             }}
           >
-            <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>Reminder time</span>
+            <label
+              htmlFor="book-reminder-note"
+              style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--lg-label-2)' }}
+            >
+              Custom note (optional)
+            </label>
             <input
-              type="time"
-              value={time}
-              onChange={(e) => {
-                if (e.target.value) setTime(e.target.value);
-              }}
+              id="book-reminder-note"
+              type="text"
+              maxLength={90}
+              placeholder="Time for your reading session."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
               style={{
-                height: 40,
+                width: '100%',
+                maxWidth: '100%',
+                boxSizing: 'border-box',
+                minHeight: 38,
                 padding: '0 11px',
                 borderRadius: 10,
                 border: '1px solid rgba(var(--lg-ink), 0.16)',
                 background: 'rgba(var(--lg-ink), 0.07)',
                 color: 'var(--lg-label)',
                 fontSize: 13.5,
-                fontVariantNumeric: 'tabular-nums',
-                fontFamily: 'inherit',
-                colorScheme: isLight ? 'light' : 'dark'
+                fontFamily: 'inherit'
               }}
             />
-          </div>
-
-          {/* Per-Book Skip If Read Today */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8
-            }}
-          >
-            <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>
-              Skip if already read today
-            </span>
-            <HigSwitch
-              checked={skipIfReadToday}
-              isLight={isLight}
-              ariaLabel="Skip if already read this book today"
-              onChange={() => setSkipIfReadToday((v) => !v)}
-            />
-          </div>
-        </div>
-
-        {/* Optional Custom Note & Live Concise Notification Preview */}
-        <div
-          style={{
-            background: 'rgba(var(--lg-ink), 0.045)',
-            border: '1px solid rgba(var(--lg-ink), 0.10)',
-            borderRadius: 14,
-            padding: '10px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7
-          }}
-        >
-          <label
-            htmlFor="book-reminder-note"
-            style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--lg-label-2)' }}
-          >
-            Custom note (optional)
-          </label>
-          <input
-            id="book-reminder-note"
-            type="text"
-            maxLength={90}
-            placeholder="Time for your reading session."
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            style={{
-              width: '100%',
-              minHeight: 40,
-              padding: '0 11px',
-              borderRadius: 10,
-              border: '1px solid rgba(var(--lg-ink), 0.16)',
-              background: 'rgba(var(--lg-ink), 0.07)',
-              color: 'var(--lg-label)',
-              fontSize: 13.5,
-              fontFamily: 'inherit'
-            }}
-          />
-          <div
-            style={{
-              marginTop: 2,
-              padding: '7px 10px',
-              borderRadius: 10,
-              background: 'rgba(var(--lg-ink), 0.045)',
-              border: '1px solid rgba(var(--lg-ink), 0.08)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 1.5
-            }}
-          >
-            <span
+            <div
               style={{
-                fontSize: 10,
-                fontWeight: 600,
-                letterSpacing: '0.04em',
-                textTransform: 'uppercase',
-                color: 'var(--lg-label-2)'
+                marginTop: 1,
+                padding: '6px 10px',
+                borderRadius: 10,
+                background: 'rgba(var(--lg-ink), 0.045)',
+                border: '1px solid rgba(var(--lg-ink), 0.08)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1
               }}
             >
-              Banner Preview
-            </span>
-            <span
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontWeight: 600,
+                  letterSpacing: '0.04em',
+                  textTransform: 'uppercase',
+                  color: 'var(--lg-label-2)'
+                }}
+              >
+                Banner Preview
+              </span>
+              <span
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: 'var(--lg-label)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {previewTitle}
+              </span>
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: 'var(--lg-label-2)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {previewBody}
+              </span>
+            </div>
+          </div>
+
+          {statusMessage && (
+            <div
               style={{
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: 'var(--lg-label)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
+                flexShrink: 0,
+                fontSize: 11,
+                color: statusMessage.startsWith('✓') ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
+                lineHeight: 1.35
               }}
             >
-              {previewTitle}
-            </span>
-            <span
-              style={{
-                fontSize: 12,
-                color: 'var(--lg-label-2)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis'
-              }}
-            >
-              {previewBody}
-            </span>
-          </div>
-        </div>
-
-        {statusMessage && (
-          <div
-            style={{
-              fontSize: 11,
-              color: statusMessage.startsWith('✓') ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-              lineHeight: 1.35
-            }}
-          >
-            {statusMessage}
-          </div>
-        )}
-
-        {/* Action Buttons */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 2 }}>
-          <button
-            type="submit"
-            disabled={isBusy || !selectedBookId}
-            className="hig-press"
-            style={{
-              width: '100%',
-              minHeight: 44,
-              borderRadius: 13,
-              border: '1px solid rgba(132, 169, 140, 0.5)',
-              background: 'rgba(132, 169, 140, 0.24)',
-              color: 'var(--lg-accent-label)',
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: isBusy || !selectedBookId ? 'default' : 'pointer',
-              opacity: isBusy || !selectedBookId ? 0.65 : 1
-            }}
-          >
-            {isBusy ? 'Saving…' : existingRule ? 'Save Changes' : 'Save Reminder'}
-          </button>
-
-          {(existingRule || onTestPush) && (
-            <div style={{ display: 'flex', gap: 8 }}>
-              {onTestPush && selectedBook && selectedBook.id !== undefined && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() =>
-                    void onTestPush({
-                      bookId: selectedBook.id!,
-                      bookTitle: selectedBook.title,
-                      note
-                    })
-                  }
-                  className="hig-press"
-                  style={{
-                    flex: 1,
-                    minHeight: 42,
-                    borderRadius: 12,
-                    border: '1px solid rgba(var(--lg-ink), 0.16)',
-                    background: 'rgba(var(--lg-ink), 0.07)',
-                    color: 'var(--lg-label)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    cursor: isBusy ? 'wait' : 'pointer'
-                  }}
-                >
-                  Test Push (6s)
-                </button>
-              )}
-
-              {existingRule && onDelete && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => onDelete(existingRule.id)}
-                  className="hig-press"
-                  style={{
-                    flex: 1,
-                    minHeight: 42,
-                    borderRadius: 12,
-                    border: '1px solid rgba(248, 113, 113, 0.36)',
-                    background: 'rgba(220, 60, 55, 0.14)',
-                    color: 'var(--lg-destructive)',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    cursor: isBusy ? 'default' : 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6
-                  }}
-                >
-                  <IconTrash size={14} />
-                  <span>Delete</span>
-                </button>
-              )}
+              {statusMessage}
             </div>
           )}
+
+          {/* Action Buttons */}
+          <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 7, marginTop: 1 }}>
+            <button
+              type="submit"
+              disabled={isBusy || !selectedBookId}
+              className="hig-press"
+              style={{
+                width: '100%',
+                minHeight: 44,
+                borderRadius: 13,
+                border: '1px solid rgba(132, 169, 140, 0.5)',
+                background: 'rgba(132, 169, 140, 0.24)',
+                color: 'var(--lg-accent-label)',
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: isBusy || !selectedBookId ? 'default' : 'pointer',
+                opacity: isBusy || !selectedBookId ? 0.65 : 1
+              }}
+            >
+              {isBusy ? 'Saving…' : existingRule ? 'Save Changes' : 'Save Reminder'}
+            </button>
+
+            {(existingRule || onTestPush) && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                {onTestPush && selectedBook && selectedBook.id !== undefined && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      void onTestPush({
+                        bookId: selectedBook.id!,
+                        bookTitle: selectedBook.title,
+                        note
+                      })
+                    }
+                    className="hig-press"
+                    style={{
+                      flex: 1,
+                      minHeight: 41,
+                      borderRadius: 12,
+                      border: '1px solid rgba(var(--lg-ink), 0.16)',
+                      background: 'rgba(var(--lg-ink), 0.07)',
+                      color: 'var(--lg-label)',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      cursor: isBusy ? 'wait' : 'pointer'
+                    }}
+                  >
+                    Test Push (6s)
+                  </button>
+                )}
+
+                {existingRule && onDelete && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onDelete(existingRule.id)}
+                    className="hig-press"
+                    style={{
+                      flex: 1,
+                      minHeight: 41,
+                      borderRadius: 12,
+                      border: '1px solid rgba(248, 113, 113, 0.36)',
+                      background: 'rgba(220, 60, 55, 0.14)',
+                      color: 'var(--lg-destructive)',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      cursor: isBusy ? 'default' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6
+                    }}
+                  >
+                    <IconTrash size={14} />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </form>
     </div>

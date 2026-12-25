@@ -21,7 +21,7 @@ import {
   createPublisherSpinePBR,
   createPublisherFrontCoverTexture,
   getOrCreateCachedBackCoverTexture,
-  createOpenPageTexture,
+  getOrCreateCachedOpenPageTexture,
   persistentCoverTexCache,
   persistentSpineTexCache
 } from './pbrAssets';
@@ -731,10 +731,12 @@ export const BookMesh = React.memo(function BookMesh({
     };
   }, []);
 
+  // Lazily create & reuse cached 1200x1680 open-page textures ONLY when the user actually opens the book!
+  // Selecting a closed book in Spotlight now does 0.0ms of canvas drawing or mipmap uploads!
   const openPageMaterials = useMemo(() => {
-    if (!isSelected) return null;
-    const leftTex = createOpenPageTexture('left', book.title, book.author, activeLeftEntry);
-    const rightTex = createOpenPageTexture('right', book.title, book.author, activeRightEntry);
+    if (!isSelected || !isBookOpen) return null;
+    const leftTex = getOrCreateCachedOpenPageTexture('left', book.title, book.author, activeLeftEntry);
+    const rightTex = getOrCreateCachedOpenPageTexture('right', book.title, book.author, activeRightEntry);
 
     // Matte high-roughness zero-bump surface so 1200x1680 ink typography stays razor-sharp with zero glare!
     const leftMat = new THREE.MeshStandardMaterial({
@@ -763,11 +765,9 @@ export const BookMesh = React.memo(function BookMesh({
         leftMat.dispose();
         rightMat.dispose();
         flipMat.dispose();
-        leftTex.dispose();
-        rightTex.dispose();
       }
     };
-  }, [isSelected, book.title, book.author, activeLeftEntry, activeRightEntry]);
+  }, [isSelected, isBookOpen, book.title, book.author, activeLeftEntry, activeRightEntry]);
 
   useEffect(() => {
     return () => {
@@ -850,16 +850,16 @@ export const BookMesh = React.memo(function BookMesh({
   const wingPageThick = Math.max((thickness - 0.064) / 2, 0.035);
   const pDepth = depth - 0.06;
 
-  // Seamless open-book geometries sharing the EXACT (0, y, 0) center spine line!
+  // Seamless open-book geometries sharing the EXACT (0, y, 0) center spine line (allocated ONLY when book is opened!)
   const openGeoms = useMemo(() => {
-    if (!isSelected) return null;
+    if (!isSelected || !isBookOpen) return null;
     return {
       leftPage: createSeamlessOpenPageGeometry('left', pageHeight, pDepth),
       rightPage: createSeamlessOpenPageGeometry('right', pageHeight, pDepth),
       leftBlock: createTaperedWingBlockGeometry('left', wingPageThick, pageHeight, pDepth),
       rightBlock: createTaperedWingBlockGeometry('right', wingPageThick, pageHeight, pDepth)
     };
-  }, [isSelected, pageHeight, pDepth, wingPageThick]);
+  }, [isSelected, isBookOpen, pageHeight, pDepth, wingPageThick]);
 
   useEffect(() => {
     return () => {
@@ -906,8 +906,9 @@ export const BookMesh = React.memo(function BookMesh({
     const targetOpen = isSelected && isBookOpen ? 1.0 : 0.0;
     openProgress.current = THREE.MathUtils.damp(openProgress.current, targetOpen, 8.0, dt);
 
+    const hasMountedSpread = Boolean(openSpreadRef.current);
     if (closedBodyRef.current) {
-      closedBodyRef.current.visible = openProgress.current < 0.08;
+      closedBodyRef.current.visible = !hasMountedSpread || openProgress.current < 0.08;
     }
     if (openSpreadRef.current) {
       openSpreadRef.current.visible = openProgress.current >= 0.08;
@@ -1027,12 +1028,14 @@ export const BookMesh = React.memo(function BookMesh({
 
       SCRATCH_TARGET.set(targetX, targetY, targetZ);
       SCRATCH_SCALE.set(targetScale, targetScale, targetScale);
-      groupRef.current.position.lerp(SCRATCH_TARGET, dt * 5.8);
-      groupRef.current.scale.lerp(SCRATCH_SCALE, dt * 5.8);
+      const posAlpha = 1 - Math.exp(-7.2 * dt);
+      groupRef.current.position.lerp(SCRATCH_TARGET, posAlpha);
+      groupRef.current.scale.lerp(SCRATCH_SCALE, posAlpha);
 
       if (!isDraggingInspect.current) {
-        inspectRot.current.x = THREE.MathUtils.lerp(inspectRot.current.x, 0, dt * 7.5);
-        inspectRot.current.y = THREE.MathUtils.lerp(inspectRot.current.y, 0, dt * 7.5);
+        const springBack = 1 - Math.exp(-8.5 * dt);
+        inspectRot.current.x = THREE.MathUtils.lerp(inspectRot.current.x, 0, springBack);
+        inspectRot.current.y = THREE.MathUtils.lerp(inspectRot.current.y, 0, springBack);
       }
 
       const baseRotY = isBookOpen
@@ -1046,9 +1049,10 @@ export const BookMesh = React.memo(function BookMesh({
       const finalRotY = baseRotY + inspectRot.current.y;
       const finalRotZ = -inspectRot.current.y * 0.12;
 
-      groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, finalRotX, dt * 9);
-      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, finalRotY, dt * 9);
-      groupRef.current.rotation.z = THREE.MathUtils.lerp(groupRef.current.rotation.z, finalRotZ, dt * 9);
+      const rotAlpha = 1 - Math.exp(-11.0 * dt);
+      groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, finalRotX, rotAlpha);
+      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, finalRotY, rotAlpha);
+      groupRef.current.rotation.z = THREE.MathUtils.lerp(groupRef.current.rotation.z, finalRotZ, rotAlpha);
     } else {
       const maxSafeLift = Math.max(0.03, SHELF_HEIGHT_GAP - SHELF_THICKNESS - height - 0.47);
       const hoverY = isPrimaryElevated
@@ -1077,12 +1081,15 @@ export const BookMesh = React.memo(function BookMesh({
         Math.abs(sclRef.x - 1) < 0.0004;
 
       if (!isAlreadyRested) {
-        sclRef.lerp(VEC_ONE, dt * 4.5);
+        const sclAlpha = 1 - Math.exp(-6.0 * dt);
+        const hoverPosAlpha = 1 - Math.exp(-10.5 * dt);
+        const hoverRotAlpha = 1 - Math.exp(-8.5 * dt);
+        sclRef.lerp(VEC_ONE, sclAlpha);
         SCRATCH_TARGET.set(defaultX, hoverY, hoverZ);
-        posRef.lerp(SCRATCH_TARGET, dt * 8.5);
-        rotRef.x = THREE.MathUtils.lerp(rotRef.x, targetRotX, dt * 7.0);
-        rotRef.y = THREE.MathUtils.lerp(rotRef.y, 0, dt * 7.0);
-        rotRef.z = THREE.MathUtils.lerp(rotRef.z, targetRotZ, dt * 7.0);
+        posRef.lerp(SCRATCH_TARGET, hoverPosAlpha);
+        rotRef.x = THREE.MathUtils.lerp(rotRef.x, targetRotX, hoverRotAlpha);
+        rotRef.y = THREE.MathUtils.lerp(rotRef.y, 0, hoverRotAlpha);
+        rotRef.z = THREE.MathUtils.lerp(rotRef.z, targetRotZ, hoverRotAlpha);
       } else {
         posRef.set(defaultX, hoverY, hoverZ);
         rotRef.set(targetRotX, 0, targetRotZ);

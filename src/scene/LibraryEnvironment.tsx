@@ -21,6 +21,10 @@ import {
 import { audioManager } from '../audio/SoundSystem';
 import { BronzeChristmasTreeBookend } from './FestiveHolidaySkin';
 import type { QualityProfile } from './devicePerformance';
+import {
+  OPTICAL_BOKEH_SAMPLE_GLSL,
+  createOpticalBokehPyramid
+} from './opticalBokeh';
 
 export type LampMood = 'warm' | 'bright' | 'candle';
 
@@ -69,7 +73,7 @@ const SCRATCH_VEC_B = new THREE.Vector3();
 const SCRATCH_VEC_C = new THREE.Vector3();
 const SCRATCH_VEC_D = new THREE.Vector3();
 
-export function SceneThemeController({
+export const SceneThemeController = React.memo(function SceneThemeController({
   theme,
   themeProgressRef,
   shadowActivityKey,
@@ -99,7 +103,7 @@ export function SceneThemeController({
     }
     if (state.gl.shadowMap.autoUpdate) {
       state.gl.shadowMap.autoUpdate = false;
-      state.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+      state.gl.shadowMap.type = THREE.PCFShadowMap;
       if (shadowsEnabled) state.gl.shadowMap.needsUpdate = true;
     }
     if (prevActivityKeyRef.current !== shadowActivityKey) {
@@ -128,11 +132,11 @@ export function SceneThemeController({
   });
 
   return null;
-}
+});
 
 const DEFINITIVE_SCROLLER_SCALE = 0.9;
 
-export function CameraController({
+export const CameraController = React.memo(function CameraController({
   isSelected,
   isDeleting = false,
   isPickingPosition,
@@ -339,11 +343,12 @@ export function CameraController({
     }
 
     if (isPickingPosition) {
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, dt * 4);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.1, dt * 4);
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, 13.6, dt * 4);
+      const pickAlpha = 1 - Math.exp(-4.5 * dt);
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, 0, pickAlpha);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, 0.1, pickAlpha);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, 13.6, pickAlpha);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(VEC_ZERO, dt * 4);
+        controlsRef.current.target.lerp(VEC_ZERO, pickAlpha);
         controlsRef.current.update();
       }
     } else if (isSelected) {
@@ -352,27 +357,29 @@ export function CameraController({
       const camX = 0;
       const camY = 0.45;
       const camZ = 9.0;
+      const selAlpha = 1 - Math.exp(-6.0 * dt);
 
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, camX, dt * 5.0);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, dt * 5.0);
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, camZ, dt * 5.0);
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, camX, selAlpha);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, selAlpha);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, camZ, selAlpha);
 
       SCRATCH_VEC_A.set(0, camY, 0);
       dummyRef.current.position.copy(camera.position);
       dummyRef.current.lookAt(SCRATCH_VEC_A);
-      camera.quaternion.slerp(dummyRef.current.quaternion, dt * 5.0);
+      camera.quaternion.slerp(dummyRef.current.quaternion, selAlpha);
 
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(SCRATCH_VEC_A, dt * 5.0);
+        controlsRef.current.target.lerp(SCRATCH_VEC_A, selAlpha);
       }
     } else if (wasSelected.current) {
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetNeutralX, dt * 3.8);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetNeutralY, dt * 3.8);
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetNeutralZ, dt * 3.8);
+      const retAlpha = 1 - Math.exp(-4.6 * dt);
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetNeutralX, retAlpha);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetNeutralY, retAlpha);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetNeutralZ, retAlpha);
 
       SCRATCH_VEC_A.set(adaptiveNeutral.lookX, adaptiveNeutral.lookY, 0);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(SCRATCH_VEC_A, dt * 3.8);
+        controlsRef.current.target.lerp(SCRATCH_VEC_A, retAlpha);
         controlsRef.current.update();
       }
 
@@ -397,9 +404,11 @@ export function CameraController({
       SCRATCH_VEC_B.set(browsedTargetPos.x + camDistX, lookY + camDistY, 1.45 + camDistZ);
 
       if (!isUserInteracting.current) {
-        camera.position.lerp(SCRATCH_VEC_B, dt * 4.5);
+        const browsePosAlpha = 1 - Math.exp(-5.4 * dt);
+        const browseLookAlpha = 1 - Math.exp(-5.8 * dt);
+        camera.position.lerp(SCRATCH_VEC_B, browsePosAlpha);
         if (controlsRef.current) {
-          controlsRef.current.target.lerp(SCRATCH_VEC_A, dt * 4.8);
+          controlsRef.current.target.lerp(SCRATCH_VEC_A, browseLookAlpha);
           controlsRef.current.update();
         }
       }
@@ -446,13 +455,14 @@ export function CameraController({
         returningToNeutral.current = false;
         return;
       }
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetNeutralX, dt * 5.0);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetNeutralY, dt * 5.0);
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetNeutralZ, dt * 5.0);
+      const neutralAlpha = 1 - Math.exp(-5.8 * dt);
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetNeutralX, neutralAlpha);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetNeutralY, neutralAlpha);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetNeutralZ, neutralAlpha);
 
       SCRATCH_VEC_A.set(adaptiveNeutral.lookX, adaptiveNeutral.lookY, 0);
       if (controlsRef.current) {
-        controlsRef.current.target.lerp(SCRATCH_VEC_A, dt * 5.0);
+        controlsRef.current.target.lerp(SCRATCH_VEC_A, neutralAlpha);
         controlsRef.current.update();
       }
 
@@ -467,47 +477,7 @@ export function CameraController({
   });
 
   return null;
-}
-
-const GAUSS_PASS_VERTEX_SHADER = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }
-`;
-
-const GAUSS_HORIZ_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uInputTex;
-  uniform float uStepX;
-  uniform int uTapCount;
-  varying vec2 vUv;
-
-  vec3 softCompressHDR(vec3 c) {
-    float peak = max(c.r, max(c.g, c.b));
-    return c / (1.0 + max(0.0, peak - 1.05) * 0.65);
-  }
-
-  void main() {
-    vec3 acc = softCompressHDR(texture2D(uInputTex, vUv).rgb) * 1.0;
-    float wSum = 1.0;
-    float tf = float(max(uTapCount, 2));
-    float sigma2 = max(3.2, tf * tf * 0.25);
-
-    // Adjacent taps stay <= 1.48 texels apart so GPU bilinear filtering blends 100% gap-free with zero grid ringing!
-    for (int i = 1; i <= 8; i++) {
-      if (i > uTapCount) break;
-      float fi = float(i);
-      float off = (fi * 1.48 - 0.34) * uStepX;
-      float w = exp(-(fi * fi) / sigma2) * 2.0;
-      acc += softCompressHDR(texture2D(uInputTex, vec2(clamp(vUv.x + off, 0.002, 0.998), vUv.y)).rgb) * w;
-      acc += softCompressHDR(texture2D(uInputTex, vec2(clamp(vUv.x - off, 0.002, 0.998), vUv.y)).rgb) * w;
-      wSum += w * 2.0;
-    }
-
-    gl_FragColor = vec4(acc / wSum, 1.0);
-  }
-`;
+});
 
 const BOKEH_BLUR_VERTEX_SHADER = /* glsl */ `
   void main() {
@@ -516,37 +486,23 @@ const BOKEH_BLUR_VERTEX_SHADER = /* glsl */ `
 `;
 
 const BOKEH_BLUR_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uSceneTex;
+  uniform sampler2D uBokehTex;
   uniform vec2 uDrawingSize;
-  uniform float uStepY;
-  uniform int uTapCount;
+  uniform vec2 uBokehTexelSize;
   uniform vec3 uTintColor;
   uniform float uDimStrength;
   uniform float uOpacity;
 
+  ${OPTICAL_BOKEH_SAMPLE_GLSL}
+
   void main() {
     vec2 uv = gl_FragCoord.xy / max(uDrawingSize, vec2(1.0));
-
-    vec3 acc = texture2D(uSceneTex, uv).rgb * 1.0;
-    float wSum = 1.0;
-    float tf = float(max(uTapCount, 2));
-    float sigma2 = max(3.2, tf * tf * 0.25);
-
-    for (int i = 1; i <= 8; i++) {
-      if (i > uTapCount) break;
-      float fi = float(i);
-      float off = (fi * 1.48 - 0.34) * uStepY;
-      float w = exp(-(fi * fi) / sigma2) * 2.0;
-      acc += texture2D(uSceneTex, vec2(uv.x, clamp(uv.y + off, 0.002, 0.998))).rgb * w;
-      acc += texture2D(uSceneTex, vec2(uv.x, clamp(uv.y - off, 0.002, 0.998))).rgb * w;
-      wSum += w * 2.0;
-    }
-
-    vec3 blurred = acc / wSum;
+    vec3 blurred = sampleOpticalBokehSmooth(uBokehTex, uv, uBokehTexelSize);
     vec3 tinted = mix(blurred, uTintColor, uDimStrength);
     gl_FragColor = vec4(tinted, uOpacity);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    gl_FragColor.rgb = applyOpticalBokehSrgbDither(gl_FragColor.rgb);
   }
 `;
 
@@ -569,56 +525,13 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   const meshRef = useRef<THREE.Mesh>(null!);
   const bokehTexture = useMemo(() => getSharedBokehTexture(), []);
 
-  // Fast RGBA8 separable Gaussian render targets (2x lower bandwidth than HalfFloatType, zero mobile tile-GPU stall!)
-  const horizPipeline = useMemo(() => {
-    const rtOpts: THREE.RenderTargetOptions = {
-      type: THREE.UnsignedByteType,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      generateMipmaps: false,
-      depthBuffer: true
-    };
-    const sceneRT = new THREE.WebGLRenderTarget(280, 480, rtOpts);
-    const horizRT = new THREE.WebGLRenderTarget(280, 480, {
-      ...rtOpts,
-      depthBuffer: false
-    });
-
-    const hMat = new THREE.ShaderMaterial({
-      vertexShader: GAUSS_PASS_VERTEX_SHADER,
-      fragmentShader: GAUSS_HORIZ_FRAGMENT_SHADER,
-      uniforms: {
-        uInputTex: { value: sceneRT.texture },
-        uStepX: { value: 1 / 360 },
-        uTapCount: { value: 8 }
-      },
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false
-    });
-
-    const qGeom = new THREE.PlaneGeometry(2, 2);
-    const pScene = new THREE.Scene();
-    pScene.add(new THREE.Mesh(qGeom, hMat));
-    const pCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-
-    return {
-      blurSceneRT: sceneRT,
-      blurHorizRT: horizRT,
-      horizPassScene: pScene,
-      horizPassCam: pCam,
-      horizBlurMat: hMat,
-      horizQuadGeom: qGeom,
-      dispose: () => {
-        sceneRT.dispose();
-        horizRT.dispose();
-        hMat.dispose();
-        qGeom.dispose();
-      }
-    };
-  }, []);
-
-  const horizPipelineRef = useRef(horizPipeline);
+  // Multi-level Anti-Flicker Dual-Kawase + 3x3 Tent Optical Bokeh Pyramid (zero pixelation, zero 30fps lag!)
+  const bokehPyramid = useMemo(
+    () => createOpticalBokehPyramid(quality?.tier ?? 'high'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const bokehPyramidRef = useRef(bokehPyramid);
 
   const blurShaderMat = useMemo(
     () =>
@@ -626,10 +539,9 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
         vertexShader: BOKEH_BLUR_VERTEX_SHADER,
         fragmentShader: BOKEH_BLUR_FRAGMENT_SHADER,
         uniforms: {
-          uSceneTex: { value: horizPipeline.blurHorizRT.texture },
+          uBokehTex: { value: bokehPyramid.outputTexture },
           uDrawingSize: { value: new THREE.Vector2(1024, 768) },
-          uStepY: { value: 1 / 640 },
-          uTapCount: { value: 8 },
+          uBokehTexelSize: { value: bokehPyramid.outputTexelSize },
           uTintColor: { value: DARK_CURTAIN.clone() },
           uDimStrength: { value: 0.28 },
           uOpacity: { value: 0.0 }
@@ -639,7 +551,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
         depthTest: true,
         toneMapped: true
       }),
-    [horizPipeline]
+    [bokehPyramid]
   );
 
   const legacyBasicMat = useMemo(
@@ -654,18 +566,17 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   );
 
   useEffect(() => {
-    horizPipelineRef.current = horizPipeline;
+    bokehPyramidRef.current = bokehPyramid;
     return () => {
-      horizPipeline.dispose();
+      bokehPyramid.dispose();
       blurShaderMat.dispose();
       legacyBasicMat.dispose();
     };
-  }, [horizPipeline, blurShaderMat, legacyBasicMat]);
+  }, [bokehPyramid, blurShaderMat, legacyBasicMat]);
 
   const opacityRef = useRef(0);
   const lastCapturedCamPos = useRef(new THREE.Vector3(999, 999, 999));
   const lastCapturedTheme = useRef(-1);
-  const captureAccumRef = useRef(1);
   const needsSettledCaptureRef = useRef(false);
   const cachedBlurHiddenTargetsRef = useRef<THREE.Object3D[]>([]);
   const wasActiveRef = useRef(false);
@@ -675,11 +586,20 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     const dt = Math.min(delta, 0.05);
     const tp = themeProgressRef.current;
 
+    // Immediately dismiss Spotlight curtain on Frame 0 when launching Reading Table flythrough or Trashcan throw
+    // so a world-space plane at z=2.2 never lingers while the camera orbits across the room!
+    if (!active && fastDismiss) {
+      wasActiveRef.current = false;
+      opacityRef.current = 0;
+      meshRef.current.visible = false;
+      lastCapturedCamPos.current.set(999, 999, 999);
+      return;
+    }
+
     if (!active) {
       wasActiveRef.current = false;
     } else if (!wasActiveRef.current) {
       wasActiveRef.current = true;
-      // Collect exclusion targets ONCE when Spotlight opens instead of traversing 200+ scene nodes at 60fps!
       const targets: THREE.Object3D[] = [];
       state.scene.traverse((obj) => {
         if (obj.userData?.isSelectedBook || obj.userData?.isFallingSnow) {
@@ -694,16 +614,16 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
       CURTAIN_TINT_SCRATCH.lerpColors(DARK_CURTAIN, LIGHT_CURTAIN, tp);
       mat.color.copy(CURTAIN_TINT_SCRATCH);
       const targetOpacity = active ? 0.94 : 0.0;
-      const fadeSpeed = !active && fastDismiss ? 18.0 : 5.5;
-      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * fadeSpeed);
+      const fadeAlpha = 1 - Math.exp(-6.5 * dt);
+      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, fadeAlpha);
       meshRef.current.visible = mat.opacity > 0.004;
       return;
     }
 
     const shaderMat = meshRef.current.material as THREE.ShaderMaterial;
     const targetOpacity = active ? 1.0 : 0.0;
-    const fadeSpeed = !active && fastDismiss ? 18.0 : 6.2;
-    opacityRef.current = THREE.MathUtils.lerp(opacityRef.current, targetOpacity, dt * fadeSpeed);
+    const fadeAlpha = 1 - Math.exp(-(active ? 7.4 : 6.8) * dt);
+    opacityRef.current = THREE.MathUtils.lerp(opacityRef.current, targetOpacity, fadeAlpha);
 
     if (opacityRef.current <= 0.005) {
       meshRef.current.visible = false;
@@ -712,98 +632,60 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     }
 
     state.gl.getDrawingBufferSize(CURTAIN_DRAW_SIZE);
-    const pipe = horizPipelineRef.current;
+    const pyramid = bokehPyramidRef.current;
 
-    // Refresh background snapshot ONLY while actively entering/holding Spotlight (never during fastDismiss!)
-    // Throttled to 30fps during zoom-in glide + one crisp final capture on settle so book loading never stutters!
-    if (active && !fastDismiss) {
-      captureAccumRef.current += dt;
-      const camMoved =
-        state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.0001;
-      const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.004;
-      if (camMoved) {
-        needsSettledCaptureRef.current = true;
+    // Phase-locked 1:1 capture on every single frame while the camera glides into/out of Spotlight (0 background jitter!),
+    // freezing cleanly to 0.00ms/frame once the camera settles at the Spotlight inspection pose!
+    const camMoved =
+      state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.000015;
+    const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.003;
+    if (camMoved) {
+      needsSettledCaptureRef.current = true;
+    }
+    const shouldCapture =
+      lastCapturedTheme.current < 0 ||
+      themeMoved ||
+      camMoved ||
+      needsSettledCaptureRef.current;
+
+    if (shouldCapture) {
+      if (!camMoved) needsSettledCaptureRef.current = false;
+
+      const candidates = cachedBlurHiddenTargetsRef.current;
+      const hiddenForBlur: THREE.Object3D[] = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const obj = candidates[i];
+        if (obj.visible) {
+          obj.visible = false;
+          hiddenForBlur.push(obj);
+        }
       }
-      const shouldCapture =
-        lastCapturedTheme.current < 0 ||
-        themeMoved ||
-        (camMoved && captureAccumRef.current >= 1 / 30) ||
-        (!camMoved && needsSettledCaptureRef.current);
+      meshRef.current.visible = false;
 
-      if (shouldCapture) {
-        captureAccumRef.current = 0;
-        if (!camMoved) needsSettledCaptureRef.current = false;
-        const taps = Math.min(6, quality?.dofTapsPerSide ?? 6);
-        const maxDim = Math.min(380, quality?.spotlightMaxDim ?? 380);
-        const minEdge = Math.max(1, Math.min(CURTAIN_DRAW_SIZE.x, CURTAIN_DRAW_SIZE.y));
-        const isHighTier = !quality || quality.tier === 'high';
-        const rtScale = isHighTier
-          ? THREE.MathUtils.clamp(280 / minEdge, 0.2, 0.42)
-          : THREE.MathUtils.clamp((24 * taps + 28) / minEdge, 0.14, 0.34);
-        const targetW = THREE.MathUtils.clamp(
-          Math.round(CURTAIN_DRAW_SIZE.x * rtScale),
-          isHighTier ? 200 : 130,
-          maxDim
-        );
-        const targetH = THREE.MathUtils.clamp(
-          Math.round(CURTAIN_DRAW_SIZE.y * rtScale),
-          isHighTier ? 200 : 130,
-          maxDim
-        );
-        if (
-          Math.abs(pipe.blurSceneRT.width - targetW) > 8 ||
-          Math.abs(pipe.blurSceneRT.height - targetH) > 8
-        ) {
-          pipe.blurSceneRT.setSize(targetW, targetH);
-          pipe.blurHorizRT.setSize(targetW, targetH);
-        }
+      pyramid.renderSceneToBokeh(
+        state.gl,
+        state.scene,
+        state.camera,
+        state.size.width,
+        state.size.height,
+        quality?.tier ?? 'high',
+        1.12
+      );
 
-        // Hide curtain, selected foreground book, and falling snowflakes in O(1) using cached target refs!
-        const candidates = cachedBlurHiddenTargetsRef.current;
-        const hiddenForBlur: THREE.Object3D[] = [];
-        for (let i = 0; i < candidates.length; i++) {
-          const obj = candidates[i];
-          if (obj.visible) {
-            obj.visible = false;
-            hiddenForBlur.push(obj);
-          }
-        }
-        meshRef.current.visible = false;
-
-        const prevRT = state.gl.getRenderTarget();
-        const prevAutoClear = state.gl.autoClear;
-        state.gl.autoClear = true;
-
-        // Pass 1: Render crisp background bookshelf into blurSceneRT
-        state.gl.setRenderTarget(pipe.blurSceneRT);
-        state.gl.clear();
-        state.gl.render(state.scene, state.camera);
-
-        // Pass 2: Adaptive Horizontal Gaussian blur into blurHorizRT
-        pipe.horizBlurMat.uniforms.uStepX.value = 1 / pipe.blurSceneRT.width;
-        pipe.horizBlurMat.uniforms.uTapCount.value = taps;
-        shaderMat.uniforms.uTapCount.value = taps;
-        state.gl.setRenderTarget(pipe.blurHorizRT);
-        state.gl.clear();
-        state.gl.render(pipe.horizPassScene, pipe.horizPassCam);
-
-        state.gl.setRenderTarget(prevRT);
-        state.gl.autoClear = prevAutoClear;
-
-        for (let i = 0; i < hiddenForBlur.length; i++) {
-          hiddenForBlur[i].visible = true;
-        }
-
-        lastCapturedCamPos.current.copy(state.camera.position);
-        lastCapturedTheme.current = tp;
+      for (let i = 0; i < hiddenForBlur.length; i++) {
+        hiddenForBlur[i].visible = true;
       }
+
+      lastCapturedCamPos.current.copy(state.camera.position);
+      lastCapturedTheme.current = tp;
     }
 
+    shaderMat.uniforms.uBokehTex.value = pyramid.outputTexture;
+    shaderMat.uniforms.uBokehTexelSize.value.copy(pyramid.outputTexelSize);
     shaderMat.uniforms.uDrawingSize.value.copy(CURTAIN_DRAW_SIZE);
-    shaderMat.uniforms.uStepY.value = 1 / pipe.blurHorizRT.height;
     CURTAIN_TINT_SCRATCH.lerpColors(DARK_CURTAIN, LIGHT_CURTAIN, tp);
     shaderMat.uniforms.uTintColor.value.copy(CURTAIN_TINT_SCRATCH);
-    shaderMat.uniforms.uDimStrength.value = THREE.MathUtils.lerp(0.30, 0.16, tp);
+    shaderMat.uniforms.uDimStrength.value = THREE.MathUtils.lerp(0.28, 0.14, tp);
     shaderMat.uniforms.uOpacity.value = opacityRef.current;
     meshRef.current.visible = true;
   });

@@ -20,6 +20,10 @@ import { BookMesh } from './BookMesh';
 import { getSharedPineBoughTexture } from './festiveSkinUtils';
 import { getGlobalActiveQualityTier, type QualityProfile } from './devicePerformance';
 import {
+  OPTICAL_BOKEH_SAMPLE_GLSL,
+  createOpticalBokehPyramid
+} from './opticalBokeh';
+import {
   createCurvedAlcoveGeometries,
   createSculptedArmchairGeometries,
   createTurbulentFireMaterial,
@@ -103,63 +107,24 @@ const DOF_PASS_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const DOF_HORIZ_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uInputTex;
-  uniform float uStepX;
-  uniform int uTapCount;
-  varying vec2 vUv;
-
-  vec3 warmCompressHDR(vec3 c) {
-    float peak = max(c.r, max(c.g, c.b));
-    return c / (1.0 + max(0.0, peak - 2.65) * 0.34);
-  }
-
-  void main() {
-    vec3 acc = warmCompressHDR(texture2D(uInputTex, vUv).rgb);
-    float wSum = 1.0;
-    float tf = float(max(uTapCount, 2));
-    float sigma2 = max(3.6, tf * tf * 0.26);
-
-    // Adjacent taps stay <= 1.46 texels apart so hardware bilinear filtering blends 100% seamlessly (zero grid lines)!
-    for (int i = 1; i <= 8; i++) {
-      if (i > uTapCount) break;
-      float fi = float(i);
-      float off = (fi * 1.46 - 0.32) * uStepX;
-      float w = exp(-(fi * fi) / sigma2) * 2.0;
-      acc += warmCompressHDR(texture2D(uInputTex, vec2(clamp(vUv.x + off, 0.002, 0.998), vUv.y)).rgb) * w;
-      acc += warmCompressHDR(texture2D(uInputTex, vec2(clamp(vUv.x - off, 0.002, 0.998), vUv.y)).rgb) * w;
-      wSum += w * 2.0;
-    }
-
-    gl_FragColor = vec4(acc / wSum, 1.0);
-  }
-`;
-
 const DOF_COMPOSITE_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uHorizTex;
-  uniform float uStepY;
-  uniform int uTapCount;
+  uniform sampler2D uSharpTex;
+  uniform sampler2D uBokehTex;
+  uniform vec2 uBokehTexelSize;
+  uniform float uEntryBlend;
   varying vec2 vUv;
 
+  ${OPTICAL_BOKEH_SAMPLE_GLSL}
+
   void main() {
-    vec3 acc = texture2D(uHorizTex, vUv).rgb;
-    float wSum = 1.0;
-    float tf = float(max(uTapCount, 2));
-    float sigma2 = max(3.6, tf * tf * 0.26);
-
-    for (int i = 1; i <= 8; i++) {
-      if (i > uTapCount) break;
-      float fi = float(i);
-      float off = (fi * 1.46 - 0.32) * uStepY;
-      float w = exp(-(fi * fi) / sigma2) * 2.0;
-      acc += texture2D(uHorizTex, vec2(vUv.x, clamp(vUv.y + off, 0.002, 0.998))).rgb * w;
-      acc += texture2D(uHorizTex, vec2(vUv.x, clamp(vUv.y - off, 0.002, 0.998))).rgb * w;
-      wSum += w * 2.0;
-    }
-
-    gl_FragColor = vec4(acc / wSum, 1.0);
+    vec3 bokehCol = sampleOpticalBokehSmooth(uBokehTex, vUv, uBokehTexelSize);
+    vec3 col = uEntryBlend >= 0.999
+      ? bokehCol
+      : mix(texture2D(uSharpTex, vUv).rgb, bokehCol, uEntryBlend);
+    gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    gl_FragColor.rgb = applyOpticalBokehSrgbDither(gl_FragColor.rgb);
   }
 `;
 
@@ -236,7 +201,7 @@ function schedulePrewarmStudyTableAssets(): void {
       getSharedStudyTableAssets();
     }
   };
-  window.setTimeout(run, 2750);
+  window.setTimeout(run, 1450);
 }
 
 function getSharedStudyTableAssets() {
@@ -579,17 +544,17 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
     schedulePrewarmStudyTableAssets();
     schedulePrewarmCozyParlorAssets();
 
-    // Quietly pre-mount ReadingTableActiveScene in idle time so geometries, VRAM textures & shaders
-    // are 100% warm before the user ever taps Timer!
+    // Quietly pre-mount ReadingTableActiveScene in early idle time (never during Spotlight zoom!)
+    // so geometries, VRAM textures & shaders are 100% warm before the user ever taps Timer!
     const timer = window.setTimeout(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const ric = (window as any).requestIdleCallback;
       if (typeof ric === 'function') {
-        ric(() => setHasActivatedScene(true), { timeout: 2500 });
+        ric(() => setHasActivatedScene(true), { timeout: 1800 });
       } else {
         setHasActivatedScene(true);
       }
-    }, 4100);
+    }, 2350);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -665,8 +630,6 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   onFlightToShelfComplete: () => void;
 }) {
   const shadowsEnabled = quality?.shadowsEnabled ?? true;
-  const dofStaticFps = quality?.dofStaticFps ?? 24;
-  const dofTaps = Math.min(6, quality?.dofTapsPerSide ?? 6);
   const fireSheetCount = quality?.fireSheetCount ?? 3;
   const sparkCount = quality?.sparkCount ?? 10;
 
@@ -1426,43 +1389,27 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
     };
   }, [openBookMats]);
 
-  // Fast RGBA8 zero-MSAA separable Gaussian Bokeh Depth-of-Field pipeline (4-8x lighter bandwidth than HalfFloat MSAA!)
+  // Multi-level Anti-Flicker Dual-Kawase + 3x3 Tent Optical Bokeh Depth-of-Field Pyramid
+  // (zero pixelation, zero Mach bands, zero 30fps background slip during flythrough!)
   const dofPipeline = useMemo(() => {
-    const rtOpts: THREE.RenderTargetOptions = {
+    const pyramid = createOpticalBokehPyramid(quality?.tier ?? 'high');
+    const warmupRT = new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
       depthBuffer: true
-    };
-    const sceneRT = new THREE.WebGLRenderTarget(280, 440, rtOpts);
-    const horizRT = new THREE.WebGLRenderTarget(280, 440, {
-      ...rtOpts,
-      depthBuffer: false
     });
-    const warmupRT = new THREE.WebGLRenderTarget(4, 4, rtOpts);
     const warmupCam = new THREE.PerspectiveCamera(90, 1, 0.1, 80);
-
-    const horizMat = new THREE.ShaderMaterial({
-      vertexShader: DOF_PASS_VERTEX_SHADER,
-      fragmentShader: DOF_HORIZ_FRAGMENT_SHADER,
-      uniforms: {
-        uInputTex: { value: sceneRT.texture },
-        uStepX: { value: 1 / 280 },
-        uTapCount: { value: dofTaps }
-      },
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false
-    });
 
     const compositeMat = new THREE.ShaderMaterial({
       vertexShader: DOF_PASS_VERTEX_SHADER,
       fragmentShader: DOF_COMPOSITE_FRAGMENT_SHADER,
       uniforms: {
-        uHorizTex: { value: horizRT.texture },
-        uStepY: { value: 1 / 440 },
-        uTapCount: { value: dofTaps }
+        uSharpTex: { value: pyramid.sharpTexture },
+        uBokehTex: { value: pyramid.outputTexture },
+        uBokehTexelSize: { value: pyramid.outputTexelSize },
+        uEntryBlend: { value: 1.0 }
       },
       transparent: false,
       depthTest: false,
@@ -1471,30 +1418,22 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
     });
 
     const quadGeom = new THREE.PlaneGeometry(2, 2);
-    const horizScene = new THREE.Scene();
-    horizScene.add(new THREE.Mesh(quadGeom, horizMat));
-    const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     return {
-      sceneRT,
-      horizRT,
+      pyramid,
       warmupRT,
       warmupCam,
-      horizMat,
       compositeMat,
       quadGeom,
-      horizScene,
-      orthoCam,
       dispose: () => {
-        sceneRT.dispose();
-        horizRT.dispose();
+        pyramid.dispose();
         warmupRT.dispose();
-        horizMat.dispose();
         compositeMat.dispose();
         quadGeom.dispose();
       }
     };
-  }, [dofTaps]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const allWarmupTextures = useMemo<THREE.Texture[]>(
     () => [
@@ -1583,6 +1522,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
 
   const stageElapsedRef = useRef(0);
   const camTransitionElapsedRef = useRef(0);
+  const smoothedFlightDtRef = useRef(1 / 60);
   const prevStageRef = useRef<ReadingTableStage>('idle');
   const prevSessionIdRef = useRef<number>(-1);
   const prevCamPresetRef = useRef<string>('default');
@@ -2094,7 +2034,6 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       includeParlorBackdrop = true
     ) => {
       if (
-        targetBlurStrength <= 0.012 ||
         !studyBackdropGroupRef.current ||
         !foregroundTableGroupRef.current ||
         !dofQuadMeshRef.current
@@ -2106,50 +2045,26 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       dofBlurProgressRef.current = THREE.MathUtils.damp(
         dofBlurProgressRef.current,
         targetBlurStrength,
-        isCamMoving ? 9.5 : 5.5,
+        isCamMoving ? 10.5 : 6.0,
         dt
       );
-      const blurStrength = Math.max(0.06, dofBlurProgressRef.current);
 
-      // Throttled backdrop refresh rate even during camera flight (30fps high / 24fps balanced / 18fps low)
-      // while the sharp foreground flying book, desk & flipping pages render at full native 60/120fps!
-      const isHighTier = !quality || quality.tier === 'high';
-      const activeDofFps = isCamMoving
-        ? isHighTier
-          ? 30
-          : quality?.tier === 'balanced'
-          ? 24
-          : 18
-        : dofStaticFps;
+      if (targetBlurStrength <= 0.008 && dofBlurProgressRef.current <= 0.012) {
+        resetBackdropDofToSharp(isActive);
+        return;
+      }
+
+      const defocusAmount = THREE.MathUtils.clamp(dofBlurProgressRef.current, 0, 1.25);
+      const entryBlend = smoothstepRange(0.01, 0.14, defocusAmount);
+      const activeTier = quality?.tier ?? 'high';
+
+      // Phase-locked 1:1 60/120fps capture on EVERY frame whenever the camera is moving (0 background slip or jitter!),
+      // and 60/120fps on High/Balanced at the table so crackling firelight bokeh stays silky smooth!
+      const shouldCaptureEveryFrame = isCamMoving || activeTier !== 'low';
       dofCaptureAccumRef.current += dt;
-      if (dofCaptureAccumRef.current >= 1 / activeDofFps) {
+      if (shouldCaptureEveryFrame || dofCaptureAccumRef.current >= 1 / 30) {
         dofCaptureAccumRef.current = 0;
 
-        state.gl.getDrawingBufferSize(DOF_DRAW_SIZE_SCRATCH);
-        const minEdge = Math.max(1, Math.min(DOF_DRAW_SIZE_SCRATCH.x, DOF_DRAW_SIZE_SCRATCH.y));
-        const maxDofDim = isHighTier ? 380 : quality?.tier === 'balanced' ? 280 : 210;
-        const rtScale = isHighTier
-          ? THREE.MathUtils.clamp(320 / minEdge, 0.22, 0.44)
-          : THREE.MathUtils.clamp((26 * dofTaps + 32) / minEdge, 0.14, 0.36);
-        const targetW = THREE.MathUtils.clamp(
-          Math.round(DOF_DRAW_SIZE_SCRATCH.x * rtScale),
-          isHighTier ? 210 : 130,
-          maxDofDim
-        );
-        const targetH = THREE.MathUtils.clamp(
-          Math.round(DOF_DRAW_SIZE_SCRATCH.y * rtScale),
-          isHighTier ? 210 : 130,
-          maxDofDim
-        );
-        if (
-          Math.abs(dofPipeline.sceneRT.width - targetW) > 8 ||
-          Math.abs(dofPipeline.sceneRT.height - targetH) > 8
-        ) {
-          dofPipeline.sceneRT.setSize(targetW, targetH);
-          dofPipeline.horizRT.setSize(targetW, targetH);
-        }
-
-        // Behind-camera world culling: skip rendering the 300k-triangle bookcase & garlands when camera faces +Z at the fireplace!
         studyBackdropGroupRef.current.visible = includeParlorBackdrop;
         if (libraryFloorMeshRef.current) libraryFloorMeshRef.current.visible = true;
         if (mainShelfGroupRef.current) mainShelfGroupRef.current.visible = includeMainShelf;
@@ -2160,27 +2075,22 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
           fallingSnowObjsRef.current[i].visible = false;
         }
 
-        const prevRT = state.gl.getRenderTarget();
-        const prevAutoClear = state.gl.autoClear;
-        state.gl.autoClear = true;
+        dofPipeline.pyramid.renderSceneToBokeh(
+          state.gl,
+          state.scene,
+          camera,
+          size.width,
+          size.height,
+          activeTier,
+          defocusAmount
+        );
 
-        state.gl.setRenderTarget(dofPipeline.sceneRT);
-        state.gl.clear();
-        state.gl.render(state.scene, camera);
-
-        dofPipeline.horizMat.uniforms.uTapCount.value = dofTaps;
-        dofPipeline.compositeMat.uniforms.uTapCount.value = dofTaps;
-        dofPipeline.horizMat.uniforms.uStepX.value =
-          (1 / dofPipeline.sceneRT.width) * blurStrength;
-        state.gl.setRenderTarget(dofPipeline.horizRT);
-        state.gl.clear();
-        state.gl.render(dofPipeline.horizScene, dofPipeline.orthoCam);
-
-        state.gl.setRenderTarget(prevRT);
-        state.gl.autoClear = prevAutoClear;
-
-        dofPipeline.compositeMat.uniforms.uStepY.value =
-          (1 / dofPipeline.horizRT.height) * blurStrength;
+        dofPipeline.compositeMat.uniforms.uSharpTex.value = dofPipeline.pyramid.sharpTexture;
+        dofPipeline.compositeMat.uniforms.uBokehTex.value = dofPipeline.pyramid.outputTexture;
+        dofPipeline.compositeMat.uniforms.uBokehTexelSize.value.copy(
+          dofPipeline.pyramid.outputTexelSize
+        );
+        dofPipeline.compositeMat.uniforms.uEntryBlend.value = entryBlend;
       }
 
       for (let i = 0; i < fallingSnowObjsRef.current.length; i++) {
@@ -2200,11 +2110,9 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       // Staggered zero-hitch idle GPU texture & shader warmup before Timer is ever clicked!
       if (gpuWarmupStepRef.current <= allWarmupTextures.length) {
         if (gpuWarmupStepRef.current < allWarmupTextures.length) {
-          const endIdx = Math.min(allWarmupTextures.length, gpuWarmupStepRef.current + 2);
-          for (let i = gpuWarmupStepRef.current; i < endIdx; i++) {
-            state.gl.initTexture(allWarmupTextures[i]);
-          }
-          gpuWarmupStepRef.current = endIdx;
+          // Upload 1 texture per idle frame (< 0.3ms/frame) so main shelf interactions never feel a spike
+          state.gl.initTexture(allWarmupTextures[gpuWarmupStepRef.current]);
+          gpuWarmupStepRef.current += 1;
         } else if (
           tableSceneRootGroupRef.current &&
           studyBackdropGroupRef.current &&
@@ -2234,10 +2142,24 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
           dofPipeline.warmupCam.lookAt(0, tableTopY + 0.5, TABLE_CENTER_Z + 4.0);
           dofPipeline.warmupCam.updateMatrixWorld();
 
+          // Warm both the 3D scene shaders and the 5-stage optical bokeh pyramid shaders in one tiny pass!
+          dofPipeline.pyramid.renderSceneToBokeh(
+            state.gl,
+            state.scene,
+            dofPipeline.warmupCam,
+            size.width,
+            size.height,
+            quality?.tier ?? 'high',
+            1.0
+          );
+          if (dofQuadMeshRef.current) dofQuadMeshRef.current.visible = true;
+
           const prevRT = state.gl.getRenderTarget();
           state.gl.setRenderTarget(dofPipeline.warmupRT);
           state.gl.render(state.scene, dofPipeline.warmupCam);
           state.gl.setRenderTarget(prevRT);
+
+          if (dofQuadMeshRef.current) dofQuadMeshRef.current.visible = false;
 
           if (s0) s0.visible = false;
           if (sLast) sLast.visible = false;
@@ -2320,8 +2242,18 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       return;
     }
 
-    stageElapsedRef.current += dt;
-    camTransitionElapsedRef.current += dt;
+    // Stabilize sub-frame VSync timestamp jitter on dynamic-refresh mobile displays (60/80/120Hz ProMotion)
+    // during flight animations while passing genuine frame elapsed time cleanly.
+    const isFlyingStage = stage === 'flying-to-table' || stage === 'flying-to-shelf';
+    if (isFlyingStage && delta > 0 && delta < 0.042) {
+      smoothedFlightDtRef.current = THREE.MathUtils.lerp(smoothedFlightDtRef.current, dt, 0.36);
+    } else {
+      smoothedFlightDtRef.current = dt;
+    }
+    const flightStepDt = isFlyingStage ? smoothedFlightDtRef.current : dt;
+
+    stageElapsedRef.current += flightStepDt;
+    camTransitionElapsedRef.current += flightStepDt;
     const t = stageElapsedRef.current;
     const camT = camTransitionElapsedRef.current;
 
@@ -2417,12 +2349,12 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Start soft rack-focus blur early during the flight (u = 0.14 -> 0.40) behind the razor-sharp flying book,
-      // while culling behind-camera shelf/parlor subtrees using live camera forward direction!
-      const arrivalTableBlur = smoothstepRange(0.14, 0.40, u) * 1.06;
+      // Quick, lush optical rack-focus (u = 0.02 -> 0.24) behind the razor-sharp flying book,
+      // using wide geometric hemisphere visibility so neither parlor nor shelf ever pops in/out mid-FOV!
+      const arrivalTableBlur = smoothstepRange(0.02, 0.24, u) * 1.15;
       camera.getWorldDirection(camForwardScratch);
-      const canSeeMainShelf = u < 0.56 && camForwardScratch.z < 0.46;
-      const canSeeParlor = u > 0.2 && camForwardScratch.z > -0.46;
+      const canSeeMainShelf = camForwardScratch.z < 0.72;
+      const canSeeParlor = camForwardScratch.z > -0.72;
       applyBackdropDofAfterCamera(true, arrivalTableBlur, canSeeMainShelf, canSeeParlor);
 
       if (u >= 1 && !completedToTableRef.current) {
@@ -2653,9 +2585,12 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Maintain smooth backdrop blur while departing the table, pulling focus back onto the shelf near arrival (u = 0.60 -> 0.86)!
-      const departTableBlur = (1 - smoothstepRange(0.60, 0.86, u)) * 1.06;
-      applyBackdropDofAfterCamera(true, departTableBlur, u > 0.34, u < 0.85);
+      // Maintain smooth optical bokeh while departing the table, pulling focus smoothly back onto the shelf near arrival (u = 0.72 -> 0.96)!
+      const departTableBlur = (1 - smoothstepRange(0.72, 0.96, u)) * 1.15;
+      camera.getWorldDirection(camForwardScratch);
+      const canSeeMainShelf = camForwardScratch.z < 0.72;
+      const canSeeParlor = camForwardScratch.z > -0.72;
+      applyBackdropDofAfterCamera(true, departTableBlur, canSeeMainShelf, canSeeParlor);
 
       if (u >= 1 && !completedToShelfRef.current) {
         completedToShelfRef.current = true;
@@ -3743,7 +3678,6 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   );
 });
 
-const DOF_DRAW_SIZE_SCRATCH = new THREE.Vector2();
 const SCRATCH_BASIS_MAT = new THREE.Matrix4();
 const VEC_LOCAL_X_TO_UP = new THREE.Vector3(0, 1, 0);
 const VEC_LOCAL_Y_TO_NORTH = new THREE.Vector3(0, 0, 1);

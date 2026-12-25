@@ -22,6 +22,7 @@ export function getSharedNeutralCoverPlaceholder(): THREE.CanvasTexture {
 export const persistentCoverTexCache = new Map<string, THREE.Texture>();
 export const persistentSpineTexCache = new Map<string, THREE.Texture>();
 export const persistentBackCoverTexCache = new Map<string, THREE.CanvasTexture>();
+export const persistentOpenPageTexCache = new Map<string, THREE.CanvasTexture>();
 
 export function getCachedBookGpuTextures(book: SavedBook): {
   coverTex: THREE.Texture | null;
@@ -1617,4 +1618,29 @@ export function createOpenPageTexture(
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
+}
+
+export function getOrCreateCachedOpenPageTexture(
+  side: 'left' | 'right',
+  bookTitle: string,
+  bookAuthor: string,
+  entry?: BookPageEntry
+): THREE.CanvasTexture {
+  const tier = getGlobalActiveQualityTier();
+  const entrySig = entry
+    ? `${entry.id ?? 'e'}:${entry.createdAt}:${entry.pageNumber ?? ''}:${entry.chapterTitle ?? ''}:${entry.rawText.length}`
+    : 'empty';
+  const key = `${tier}::${side}::${bookTitle}::${bookAuthor}::${entrySig}`;
+  const existing = persistentOpenPageTexCache.get(key);
+  if (existing) return existing;
+  const created = createOpenPageTexture(side, bookTitle, bookAuthor, entry);
+  if (persistentOpenPageTexCache.size > 24) {
+    const oldestKey = persistentOpenPageTexCache.keys().next().value;
+    if (oldestKey) {
+      persistentOpenPageTexCache.get(oldestKey)?.dispose();
+      persistentOpenPageTexCache.delete(oldestKey);
+    }
+  }
+  persistentOpenPageTexCache.set(key, created);
+  return created;
 }

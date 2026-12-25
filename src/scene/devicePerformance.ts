@@ -331,7 +331,8 @@ export const AdaptivePerformanceGovernor = React.memo(function AdaptivePerforman
     // 1. Only adapt if sustained genuine GPU lag occurs (<26.5fps OR choppy >8.5ms jitter below 40fps)
     const isGenuinelyLagging = !isSteady30HzLowPowerLock && avgFps < 38 && (avgFps < 26.5 || emaJitterRef.current >= 0.0085);
 
-    if (isGenuinelyLagging) {
+    if (isGenuinelyLagging && !isHeavyTransition) {
+      // Never reallocate WebGL backbuffer or drop DPR mid-flight / mid-zoom!
       slowWindowSecRef.current += rawDelta;
       fastWindowSecRef.current = 0;
 
