@@ -162,7 +162,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.1.1';
+const APP_BUILD_VERSION = 'v3.1.2';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1448,7 +1448,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v11');
+          const shellCache = await window.caches.open('books-app-v3-shell-v12');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');

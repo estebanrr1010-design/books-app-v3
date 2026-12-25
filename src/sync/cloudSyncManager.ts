@@ -27,7 +27,6 @@ export interface CloudUserProfile {
   authProviders: {
     password: boolean;
     google: boolean;
-    apple: boolean;
   };
   preferences?: CloudUserPreferences | null;
   createdAt: number;
@@ -52,8 +51,6 @@ export interface CloudSyncStats {
 export interface OAuthServerConfig {
   emailPasswordEnabled: boolean;
   googleClientId: string | null;
-  appleClientId: string | null;
-  appleRedirectUri: string | null;
 }
 
 export type SyncStatusKind = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -257,9 +254,7 @@ class CloudSyncManager {
   private syncError: string | null = null;
   private oauthConfig: OAuthServerConfig = {
     emailPasswordEnabled: true,
-    googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
-    appleClientId: null,
-    appleRedirectUri: null
+    googleClientId: DEFAULT_GOOGLE_CLIENT_ID
   };
 
   private listeners = new Set<(snap: CloudAuthSnapshot) => void>();
@@ -419,9 +414,7 @@ class CloudSyncManager {
         if (data.ok) {
           this.oauthConfig = {
             emailPasswordEnabled: data.emailPasswordEnabled !== false,
-            googleClientId: data.googleClientId || DEFAULT_GOOGLE_CLIENT_ID,
-            appleClientId: data.appleClientId || null,
-            appleRedirectUri: data.appleRedirectUri || null
+            googleClientId: data.googleClientId || DEFAULT_GOOGLE_CLIENT_ID
           };
           this.emit();
         }
@@ -717,34 +710,6 @@ class CloudSyncManager {
       this.syncError = err instanceof Error ? err.message : 'Google Sign-In failed.';
       this.emit();
     }
-  }
-
-  async signInWithAppleIdToken(
-    idToken: string,
-    displayName?: string,
-    avatarUrl?: string | null
-  ): Promise<CloudUserProfile> {
-    const res = await fetch(`${SHELF_CLOUD_SYNC_ENDPOINT}/auth/oauth/apple`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        idToken,
-        displayName,
-        avatarUrl: avatarUrl ?? undefined,
-        deviceLabel: getDeviceLabel()
-      })
-    });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      error?: string;
-      token?: string;
-      user?: CloudUserProfile;
-    };
-    if (!res.ok || !data.ok || !data.token || !data.user) {
-      throw new Error(data.error || 'Apple Sign-In failed.');
-    }
-    await this.adoptNewSession(data.token, data.user, true);
-    return data.user;
   }
 
   async updateProfile(patch: {

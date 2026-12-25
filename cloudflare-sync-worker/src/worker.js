@@ -122,8 +122,7 @@ function sanitizeUserPublic(row) {
     avatarUrl: row.avatar_url || null,
     authProviders: {
       password: Boolean(row.password_hash),
-      google: Boolean(row.google_sub),
-      apple: Boolean(row.apple_sub)
+      google: Boolean(row.google_sub)
     },
     preferences,
     createdAt: row.created_at,
@@ -270,9 +269,7 @@ export default {
           {
             ok: true,
             emailPasswordEnabled: true,
-            googleClientId: env.GOOGLE_CLIENT_ID || null,
-            appleClientId: env.APPLE_CLIENT_ID || null,
-            appleRedirectUri: env.APPLE_REDIRECT_URI || null
+            googleClientId: env.GOOGLE_CLIENT_ID || null
           },
           200,
           corsHeaders
@@ -485,69 +482,6 @@ export default {
 
         const token = await issuePermanentSession(env, userRow.id, body.deviceLabel);
         console.log(JSON.stringify({ message: 'user_logged_in', userId: userRow.id, method: 'google' }));
-        return jsonResponse({ ok: true, token, user: sanitizeUserPublic(userRow) }, 200, corsHeaders);
-      }
-
-      // 4. APPLE SIGN-IN (OIDC RS256 JWKS VERIFICATION)
-      if (request.method === 'POST' && path === '/auth/oauth/apple') {
-        if (!env.APPLE_CLIENT_ID) {
-          return jsonResponse(
-            { ok: false, error: 'Apple Sign-In Services ID is not configured on the server yet.' },
-            501,
-            corsHeaders
-          );
-        }
-        const body = await readBoundedJson(request);
-        const claims = await verifyOidcJwt(
-          body.idToken,
-          'https://appleid.apple.com/auth/keys',
-          ['https://appleid.apple.com'],
-          env.APPLE_CLIENT_ID
-        );
-        const appleSub = String(claims.sub || '');
-        const email = normalizeEmail(claims.email || body.email);
-        if (!appleSub) {
-          return jsonResponse({ ok: false, error: 'Invalid Apple ID token.' }, 400, corsHeaders);
-        }
-
-        let userRow = await env.DB.prepare(
-          email
-            ? 'SELECT * FROM users WHERE apple_sub = ?1 OR email = ?2 LIMIT 1'
-            : 'SELECT * FROM users WHERE apple_sub = ?1 LIMIT 1'
-        )
-          .bind(...(email ? [appleSub, email] : [appleSub]))
-          .first();
-
-        const now = Date.now();
-        if (userRow) {
-          await env.DB.prepare('UPDATE users SET apple_sub = ?1, updated_at = ?2 WHERE id = ?3')
-            .bind(appleSub, now, userRow.id)
-            .run();
-          userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?1 LIMIT 1')
-            .bind(userRow.id)
-            .first();
-        } else {
-          const safeEmail = isValidEmail(email) ? email : `${appleSub.slice(0, 24)}@privaterelay.appleid.com`;
-          const userId = crypto.randomUUID();
-          const rawName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-          const displayName = (rawName || safeEmail.split('@')[0] || 'Reader').slice(0, 64);
-          const avatarUrl =
-            typeof body.avatarUrl === 'string' && body.avatarUrl.length <= MAX_AVATAR_CHARS
-              ? body.avatarUrl
-              : null;
-          await env.DB.prepare(
-            `INSERT INTO users (id, email, display_name, avatar_url, apple_sub, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
-          )
-            .bind(userId, safeEmail, displayName, avatarUrl, appleSub, now, now)
-            .run();
-          userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?1 LIMIT 1')
-            .bind(userId)
-            .first();
-        }
-
-        const token = await issuePermanentSession(env, userRow.id, body.deviceLabel);
-        console.log(JSON.stringify({ message: 'user_logged_in', userId: userRow.id, method: 'apple' }));
         return jsonResponse({ ok: true, token, user: sanitizeUserPublic(userRow) }, 200, corsHeaders);
       }
 

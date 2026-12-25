@@ -25,8 +25,5 @@
   "vars": {
     "ALLOWED_ORIGIN": "*"
   }
-  // Optional OAuth Client IDs (configure via `wrangler secret put` or Worker vars to activate social sign-in):
-  // GOOGLE_CLIENT_ID
-  // APPLE_CLIENT_ID
-  // APPLE_REDIRECT_URI
+  // Google OAuth credentials configured on Worker: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (secret)
 }
