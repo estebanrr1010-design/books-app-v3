@@ -32,7 +32,8 @@ import {
   getInstantCoverSrc,
   extractRichCoverColor,
   cacheBookCoverLocally,
-  prewarmBookCovers
+  prewarmBookCovers,
+  type ResolvedBookData
 } from './books/bookUtils';
 import {
   SceneThemeController,
@@ -112,6 +113,10 @@ import {
   UserAccountModal,
   UserProfileAvatarButton
 } from './components/UserAccountModal';
+import {
+  LibraryOnboardingFlow,
+  ONBOARDING_STORAGE_KEY
+} from './components/LibraryOnboardingFlow';
 import { cloudSyncManager } from './sync/cloudSyncManager';
 import {
   clearPersistedReadingSession,
@@ -162,7 +167,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.1.3';
+const APP_BUILD_VERSION = 'v3.2.0';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1312,13 +1317,6 @@ function MainShelfApp() {
   // Settings & Audio States
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
-  const cloudAuth = useSyncExternalStore(
-    cloudSyncManager.subscribe,
-    cloudSyncManager.getSnapshot
-  );
-  useEffect(() => {
-    void cloudSyncManager.init();
-  }, []);
   const [isGraphicsExpanded, setIsGraphicsExpanded] = useState(false);
   const [settingsPopup, setSettingsPopup] = useState<'notifications' | 'data-update' | null>(null);
   const [bgMusicEnabled, setBgMusicEnabled] = useState(true);
@@ -1328,6 +1326,89 @@ function MainShelfApp() {
   const [dataSyncStatus, setDataSyncStatus] = useState<string | null>(null);
   const [isForceUpdating, setIsForceUpdating] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+
+  const cloudAuth = useSyncExternalStore(
+    cloudSyncManager.subscribe,
+    cloudSyncManager.getSnapshot
+  );
+  useEffect(() => {
+    void cloudSyncManager.init();
+  }, []);
+
+  // First-Time Interactive 3D Library Onboarding (derived state — zero setState-in-effect cascading renders!)
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem(ONBOARDING_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isOnboardingSessionActive, setIsOnboardingSessionActive] = useState(false);
+  const [isOnboardingReplay, setIsOnboardingReplay] = useState(false);
+  const [onboardingNonce, setOnboardingNonce] = useState(0);
+  const [onboardingLitNonce, setOnboardingLitNonce] = useState(-1);
+
+  const isAutoFirstTimeOnboarding =
+    !isLoading &&
+    rawBooks !== undefined &&
+    rawShelves !== undefined &&
+    !onboardingDismissed &&
+    cloudAuth.user === null &&
+    (isOnboardingSessionActive || rawBooks.length === 0);
+
+  const isOnboardingOpen = isOnboardingReplay || isAutoFirstTimeOnboarding;
+  const isOnboardingStudyLit = !isOnboardingOpen || onboardingLitNonce === onboardingNonce;
+
+  // Persist completion flag silently to external localStorage for pre-existing users with books or cloud accounts
+  useEffect(() => {
+    if (onboardingDismissed || isOnboardingSessionActive || isOnboardingReplay) return;
+    if (rawBooks === undefined || rawShelves === undefined) return;
+    if (rawBooks.length > 0 || cloudAuth.user !== null) {
+      try {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+      } catch {
+        // ignore
+      }
+    }
+  }, [
+    onboardingDismissed,
+    isOnboardingSessionActive,
+    isOnboardingReplay,
+    rawBooks,
+    rawShelves,
+    cloudAuth.user
+  ]);
+
+  const handleCompleteOnboarding = useCallback(() => {
+    setOnboardingLitNonce(onboardingNonce);
+    setIsOnboardingSessionActive(false);
+    setIsOnboardingReplay(false);
+    setOnboardingDismissed(true);
+    try {
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }, [onboardingNonce]);
+
+  const handleStartOnboardingReplay = useCallback(() => {
+    audioManager.playButtonHum();
+    setIsSettingsOpen(false);
+    setIsGraphicsExpanded(false);
+    setSettingsPopup(null);
+    setIsDropdownOpen(false);
+    setIsBrowseMode(false);
+    setSelectedId(null);
+    setIsFlipped(false);
+    setIsBookOpen(false);
+    setShowDetailsSheet(false);
+    setIsActionMenuOpen(false);
+    setActiveTab('shelf');
+    setIsOnboardingReplay(true);
+    setIsOnboardingSessionActive(true);
+    setOnboardingNonce((n) => n + 1);
+  }, []);
 
   const handleExportShelfBackup = useCallback(async () => {
     audioManager.playButtonHum();
@@ -1511,7 +1592,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v13');
+          const shellCache = await window.caches.open('books-app-v3-shell-v14');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2245,8 +2326,9 @@ function MainShelfApp() {
   }, [openBookInSpotlightById]);
 
   const handleToggleLampMood = useCallback(() => {
+    setOnboardingLitNonce(onboardingNonce);
     setLampMood((curr) => (curr === 'warm' ? 'bright' : curr === 'bright' ? 'candle' : 'warm'));
-  }, []);
+  }, [onboardingNonce]);
 
   const handleToggleRowLean = useCallback(
     (row: number) => {
@@ -2814,13 +2896,14 @@ function MainShelfApp() {
   const openRightEntry = activeBookEntries[safeOpenIdx];
   const openLeftEntry = safeOpenIdx > 0 ? activeBookEntries[safeOpenIdx - 1] : undefined;
 
-  // Top bar is inaccessible & hidden while a book is displayed in spotlight, being placed, being thrown away, at the reading table, or a saved page is expanded!
+  // Top bar is inaccessible & hidden while a book is displayed in spotlight, being placed, being thrown away, at the reading table, during onboarding, or a saved page is expanded!
   const isTopBarLocked =
     isSelected ||
     isHoldingPlacingBook ||
     isPageModalExpanded ||
     isDeletingBook ||
-    isTableActive;
+    isTableActive ||
+    isOnboardingOpen;
 
   const displayChronoSeconds =
     chronoMode === 'timer'
@@ -4488,6 +4571,7 @@ function MainShelfApp() {
                 color: 'var(--lg-label)',
                 fontSize: 12,
                 fontWeight: 500,
+                whiteSpace: 'nowrap',
                 boxShadow: uiPillShadow,
                 zIndex: 85
               }}
@@ -4706,7 +4790,11 @@ function MainShelfApp() {
           )}
 
           {/* RESTORED BULLSEYE SCROLL BUTTON & SLIDER */}
-          {!isHoldingPlacingBook && !isSelected && !isDeletingBook && !isTableActive && (
+          {!isHoldingPlacingBook &&
+            !isSelected &&
+            !isDeletingBook &&
+            !isTableActive &&
+            !isOnboardingOpen && (
             <div
               style={{
                 position: 'absolute',
@@ -6885,7 +6973,8 @@ function MainShelfApp() {
         !isSelected &&
         !isPageModalExpanded &&
         !isDeletingBook &&
-        !isTableActive && (
+        !isTableActive &&
+        !isOnboardingOpen && (
         <>
           <button
             onClick={() => {
@@ -7387,6 +7476,40 @@ function MainShelfApp() {
                 </span>
                 <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
               </button>
+
+              {/* Replay First-Time Welcome Tour */}
+              <button
+                className="hig-press"
+                onClick={handleStartOnboardingReplay}
+                style={{
+                  width: '100%',
+                  background: 'rgba(var(--lg-ink), 0.04)',
+                  border: '1px solid rgba(var(--lg-ink), 0.10)',
+                  borderRadius: 12,
+                  minHeight: 48,
+                  padding: '0 13px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  color: 'var(--lg-label)',
+                  cursor: 'pointer',
+                  textAlign: 'left'
+                }}
+              >
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 9,
+                    fontSize: 14,
+                    fontWeight: 600
+                  }}
+                >
+                  <IconSparkles size={16} />
+                  Welcome Tour
+                </span>
+                <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
+              </button>
             </div>
           )}
 
@@ -7530,6 +7653,7 @@ function MainShelfApp() {
             isSelected={isSelected}
             isMobile={isMobile}
             lampMood={lampMood}
+            studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
             quality={qualityProfile}
             onToggleLampMood={handleToggleLampMood}
             themeProgressRef={themeProgressRef}
@@ -7730,6 +7854,65 @@ function MainShelfApp() {
         onSave={handleSaveBookReminder}
         onDelete={handleDeleteBookReminder}
         onTestPush={handleTestBookReminderPush}
+      />
+
+      {/* FIRST-TIME INTERACTIVE 3D LIBRARY ONBOARDING (starts with Add to Home Screen!) */}
+      <LibraryOnboardingFlow
+        key={onboardingNonce}
+        isOpen={isOnboardingOpen && !isAccountModalOpen && !isModalOpen}
+        isReplay={isOnboardingReplay}
+        theme={theme}
+        isMobile={isMobile}
+        uiPillBorder={uiPillBorder}
+        initialShelfName={activeShelfObj?.name || 'Main Shelf'}
+        booksCount={books.length}
+        isHoldingPlacingBook={isHoldingPlacingBook}
+        isStudyLit={isOnboardingStudyLit}
+        dailyReminderEnabled={notifPrefs.streakReminderEnabled}
+        dailyReminderTime={notifPrefs.reminderTime}
+        isSignedIn={cloudAuth.user !== null}
+        onSessionInteract={() => setIsOnboardingSessionActive(true)}
+        onLightStudyWithTheme={(chosenTheme) => {
+          setIsOnboardingSessionActive(true);
+          audioManager.playLampSwitch();
+          setTheme(chosenTheme);
+          audioManager.setTheme(chosenTheme);
+          setOnboardingLitNonce(onboardingNonce);
+        }}
+        onSaveShelfName={async (nextName) => {
+          setIsOnboardingSessionActive(true);
+          const clean = nextName.trim() || 'Main Shelf';
+          if (activeShelfObj?.id !== undefined && clean !== activeShelfObj.name) {
+            await handleRenameShelfCollection(activeShelfObj.id, clean);
+          }
+        }}
+        onPickStarterOrResolvedBook={async (resolved: ResolvedBookData, dominantColor?: string) => {
+          setIsOnboardingSessionActive(true);
+          await handleSaveNewBook({
+            resolvedBook: resolved,
+            pageCount: resolved.pageCount || 320,
+            format: resolved.format || 'Hardcover',
+            bindingFinish: 'auto',
+            readingStatus: 'reading',
+            rating: 5,
+            personalNotes: '',
+            ...(dominantColor ? { spineDominantColor: dominantColor } : {})
+          });
+        }}
+        onOpenFullAddBookScanner={() => {
+          setIsOnboardingSessionActive(true);
+          setIsModalOpen(true);
+        }}
+        onOpenAccountSignIn={() => {
+          setIsAccountModalOpen(true);
+        }}
+        onToggleDailyReminder={() => {
+          void handleToggleStreakPush();
+        }}
+        onChangeDailyReminderTime={(nextTime) => {
+          handleUpdateNotifPrefs({ reminderTime: nextTime });
+        }}
+        onCompleteOnboarding={handleCompleteOnboarding}
       />
 
       {/* OPTIONAL USER ACCOUNT, PROFILE IMAGE & CLOUD SYNC MODAL */}

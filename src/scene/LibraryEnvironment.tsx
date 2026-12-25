@@ -977,6 +977,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   isSelected,
   isMobile,
   lampMood,
+  studyDimmed = false,
   quality,
   onToggleLampMood,
   themeProgressRef
@@ -985,6 +986,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   isSelected: boolean;
   isMobile: boolean;
   lampMood: LampMood;
+  studyDimmed?: boolean;
   quality?: QualityProfile;
   onToggleLampMood: () => void;
   themeProgressRef: React.MutableRefObject<number>;
@@ -1080,8 +1082,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 
     brassMatRef.current.color.lerpColors(DARK_BRASS, LIGHT_BRASS, p);
 
-    // Turn ALL top shelf lamps & under-shelf puck lights completely OFF in Light Theme (p -> 1)!
-    const darkOnFactor = Math.max(0, 1 - p * 1.35);
+    // Turn ALL top shelf lamps & under-shelf puck lights completely OFF in Light Theme (p -> 1)
+    // or while the first-launch onboarding study awaits the user's lamp switch (studyDimmed)!
+    const dimMult = studyDimmed ? 0.24 : 1.0;
+    const darkOnFactor = studyDimmed ? 0.0 : Math.max(0, 1 - p * 1.35);
     const moodGlowMult = lampMood === 'candle' ? 1.35 : lampMood === 'bright' ? 0.55 : 1.0;
     const targetGlowOpacity = (isSelected ? 0.12 : 0.38 * moodGlowMult) * darkOnFactor;
     puckGlowMatRef.current.opacity = THREE.MathUtils.lerp(
@@ -1103,16 +1107,17 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       ambientRef.current.color.lerpColors(DARK_AMB, LIGHT_AMB, p);
       const darkAmbInt = (isSelected ? 0.86 : 1.42) * moodAmbMult;
       const lightAmbInt = isSelected ? 1.15 : 1.24;
-      const targetAmb = THREE.MathUtils.lerp(darkAmbInt, lightAmbInt, p);
+      const targetAmb = THREE.MathUtils.lerp(darkAmbInt, lightAmbInt, p) * dimMult;
       ambientRef.current.intensity = THREE.MathUtils.lerp(ambientRef.current.intensity, targetAmb, dt * 6.0);
     }
 
     if (hemiRef.current) {
-      const targetHemi = THREE.MathUtils.lerp(
-        (isSelected ? 0.56 : 1.05) * moodAmbMult,
-        isSelected ? 0.58 : 0.78,
-        p
-      );
+      const targetHemi =
+        THREE.MathUtils.lerp(
+          (isSelected ? 0.56 : 1.05) * moodAmbMult,
+          isSelected ? 0.58 : 0.78,
+          p
+        ) * dimMult;
       hemiRef.current.intensity = THREE.MathUtils.lerp(hemiRef.current.intensity, targetHemi, dt * 6.0);
     }
 
@@ -1127,7 +1132,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         ? 1.65
         : 2.35;
       const lightDirInt = isSelected ? 1.35 : 1.72;
-      const targetDirInt = THREE.MathUtils.lerp(darkDirInt, lightDirInt, p);
+      const targetDirInt = THREE.MathUtils.lerp(darkDirInt, lightDirInt, p) * dimMult;
       dirLightRef.current.intensity = THREE.MathUtils.lerp(dirLightRef.current.intensity, targetDirInt, dt * 6.0);
     }
 
