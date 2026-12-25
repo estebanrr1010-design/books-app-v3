@@ -162,7 +162,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.1.2';
+const APP_BUILD_VERSION = 'v3.1.3';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -250,17 +250,65 @@ function computeExactViewportHeight(): number {
 
 type AppTab = 'shelf' | 'shelves' | 'reading-room';
 
-const requestGyroPermission = async () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const DevOrient = DeviceOrientationEvent as any;
-  if (typeof DevOrient?.requestPermission === 'function') {
-    try {
-      await DevOrient.requestPermission();
-    } catch {
-      // ignore
+const FluidVolumeSlider = React.memo(function FluidVolumeSlider({
+  value,
+  disabled,
+  ariaLabel,
+  onLiveChange,
+  onCommit
+}: {
+  value: number;
+  disabled: boolean;
+  ariaLabel: string;
+  onLiveChange: (val: number) => void;
+  onCommit: (val: number) => void;
+}) {
+  const [localVal, setLocalVal] = useState(value);
+  const draggingRef = useRef(false);
+  const latestRef = useRef(value);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      setLocalVal(value);
+      latestRef.current = value;
     }
-  }
-};
+  }, [value]);
+
+  const flushCommit = useCallback(() => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    onCommit(latestRef.current);
+  }, [onCommit]);
+
+  return (
+    <input
+      type="range"
+      className="browse-slider"
+      aria-label={ariaLabel}
+      min="0"
+      max="1"
+      step="0.01"
+      disabled={disabled}
+      value={localVal}
+      onPointerDown={() => {
+        draggingRef.current = true;
+      }}
+      onChange={(e) => {
+        const next = parseFloat(e.target.value);
+        latestRef.current = next;
+        setLocalVal(next);
+        onLiveChange(next);
+        if (!draggingRef.current) {
+          onCommit(next);
+        }
+      }}
+      onPointerUp={flushCommit}
+      onPointerCancel={flushCommit}
+      onTouchEnd={flushCommit}
+      onBlur={flushCommit}
+    />
+  );
+});
 
 const DropdownBookItem = React.memo(function DropdownBookItem({
   book,
@@ -1240,6 +1288,21 @@ function MainShelfApp() {
 
   const [isBrowseMode, setIsBrowseMode] = useState(false);
   const [browseFloat, setBrowseFloat] = useState(0);
+  const browseRafRef = useRef<number>(0);
+  const pendingBrowseValRef = useRef<number>(0);
+  const handleBrowseSliderInput = useCallback((nextVal: number) => {
+    pendingBrowseValRef.current = nextVal;
+    if (browseRafRef.current) return;
+    browseRafRef.current = window.requestAnimationFrame(() => {
+      browseRafRef.current = 0;
+      setBrowseFloat(pendingBrowseValRef.current);
+    });
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (browseRafRef.current) window.cancelAnimationFrame(browseRafRef.current);
+    };
+  }, []);
   const isUserInteracting = useRef(false);
 
   const [isIdle, setIsIdle] = useState(false);
@@ -1448,7 +1511,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v12');
+          const shellCache = await window.caches.open('books-app-v3-shell-v13');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2119,7 +2182,6 @@ function MainShelfApp() {
     setIsDropdownOpen(false);
     setIsSettingsOpen(false);
     setSelectedId(id);
-    requestGyroPermission();
   }, []);
 
   // Open a specific book in 3D Spotlight when launching or focusing from a Book Reminder notification!
@@ -2889,38 +2951,30 @@ function MainShelfApp() {
         input[type=range].browse-slider::-webkit-slider-thumb {
           -webkit-appearance: none;
           appearance: none;
-          width: 26px;
-          height: 26px;
+          width: 24px;
+          height: 24px;
           border-radius: 50%;
           background: #ffffff;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.28), 0 0 0 0.5px rgba(0,0,0,0.12);
+          box-shadow: 0 2px 7px rgba(0,0,0,0.26), 0 0 0 0.5px rgba(0,0,0,0.12);
           cursor: pointer;
           border: none;
-          transition: transform 0.45s var(--lg-spring-bouncy), background-color 0.25s ease, box-shadow 0.25s ease;
+          backface-visibility: hidden;
+          transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
         }
-        /* Liquid Glass: the knob lifts into glass while dragging */
         input[type=range].browse-slider:active::-webkit-slider-thumb {
-          transform: scale(1.5);
-          background: rgba(255, 255, 255, 0.28);
-          box-shadow:
-            inset 0 1px 1px rgba(255, 255, 255, 0.95),
-            inset 0 -1px 2px rgba(255, 255, 255, 0.35),
-            inset 0 0 0 0.5px rgba(255, 255, 255, 0.7),
-            0 6px 16px rgba(0, 0, 0, 0.22);
+          transform: scale(1.16);
         }
         input[type=range].browse-slider::-moz-range-thumb {
-          width: 26px;
-          height: 26px;
+          width: 24px;
+          height: 24px;
           border-radius: 50%;
           background: #ffffff;
           border: none;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.28);
-          transition: transform 0.45s var(--lg-spring-bouncy), background-color 0.25s ease;
+          box-shadow: 0 2px 7px rgba(0,0,0,0.26);
+          transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
         }
         input[type=range].browse-slider:active::-moz-range-thumb {
-          transform: scale(1.5);
-          background: rgba(255, 255, 255, 0.28);
-          box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.95), 0 6px 16px rgba(0, 0, 0, 0.22);
+          transform: scale(1.16);
         }
         @media (max-width: 680px) {
           input[type="text"],
@@ -2991,9 +3045,8 @@ function MainShelfApp() {
           alignItems: 'center',
           zIndex: 65,
           opacity: isTopBarLocked ? 0 : 1,
-          transform: isTopBarLocked ? 'translateY(-14px)' : 'translateY(0)',
-          scale: isTopBarLocked ? '0.92' : isNavCompact ? '0.88' : '1',
-          filter: isTopBarLocked ? 'blur(6px)' : 'none',
+          transform: isTopBarLocked ? 'translate3d(0, -14px, 0)' : 'translate3d(0, 0, 0)',
+          scale: isTopBarLocked ? '0.93' : isNavCompact ? '0.9' : '1',
           pointerEvents: isTopBarLocked ? 'none' : 'auto'
         }}
       >
@@ -3167,7 +3220,7 @@ function MainShelfApp() {
               className="lg-droplet"
               style={{
                 width: tabDroplet.w,
-                transform: `translateX(${tabDroplet.x}px)`,
+                transform: `translate3d(${tabDroplet.x}px, 0, 0)`,
                 ...(isFestiveSkin
                   ? {
                       background: 'rgba(42, 86, 54, 0.66)',
@@ -3552,9 +3605,7 @@ function MainShelfApp() {
               maxHeight:
                 'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
               overflow: 'hidden',
-              background: 'var(--lg-glass-thick)',
-              backdropFilter: 'var(--lg-backdrop-strong)',
-              WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+              background: 'var(--lg-sheet-surface)',
               border: uiPillBorder,
               borderRadius: 24,
               boxShadow: 'var(--lg-shadow-float)',
@@ -4715,7 +4766,7 @@ function MainShelfApp() {
                       max={Math.max(0, sortedBooks.length - 1)}
                       step={0.01}
                       value={clampedBrowseFloat}
-                      onChange={(e) => setBrowseFloat(parseFloat(e.target.value))}
+                      onChange={(e) => handleBrowseSliderInput(parseFloat(e.target.value))}
                       style={{ flex: 1 }}
                     />
 
@@ -7192,19 +7243,12 @@ function MainShelfApp() {
                     }}
                   />
                 </div>
-                <input
-                  type="range"
-                  className="browse-slider"
-                  min="0"
-                  max="1"
-                  step="0.01"
+                <FluidVolumeSlider
+                  ariaLabel="Ambience volume"
                   disabled={!bgMusicEnabled}
                   value={bgMusicVolume}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    setBgMusicVolume(val);
-                    audioManager.setBgVolume(val);
-                  }}
+                  onLiveChange={(val) => audioManager.setBgVolume(val)}
+                  onCommit={(val) => setBgMusicVolume(val)}
                 />
               </div>
 
@@ -7243,24 +7287,18 @@ function MainShelfApp() {
                     }}
                   />
                 </div>
-                <input
-                  type="range"
-                  className="browse-slider"
-                  min="0"
-                  max="1"
-                  step="0.01"
+                <FluidVolumeSlider
+                  ariaLabel="Sound effects volume"
                   disabled={!sfxEnabled}
                   value={sfxVolume}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    setSfxVolume(val);
-                    audioManager.setSfxVolume(val);
-                  }}
+                  onLiveChange={(val) => audioManager.setSfxVolume(val)}
+                  onCommit={(val) => setSfxVolume(val)}
                 />
               </div>
 
               {/* Single Button -> Notifications Popup */}
               <button
+                className="hig-press"
                 onClick={() => {
                   audioManager.playButtonHum();
                   setIsSettingsOpen(false);
@@ -7314,6 +7352,7 @@ function MainShelfApp() {
 
               {/* Single Button -> Update / Backup / Restore Popup */}
               <button
+                className="hig-press"
                 onClick={() => {
                   audioManager.playButtonHum();
                   setIsSettingsOpen(false);
@@ -7406,7 +7445,17 @@ function MainShelfApp() {
       >
         {isSceneMounted && (
         <Canvas
-          frameloop={activeTab === 'shelf' && !isDocHidden ? 'always' : 'never'}
+          frameloop={
+            activeTab === 'shelf' &&
+            !isDocHidden &&
+            !isModalOpen &&
+            modalEditingBook === null &&
+            !isAccountModalOpen &&
+            !bookReminderModalState.open &&
+            settingsPopup === null
+              ? 'always'
+              : 'never'
+          }
           dpr={qualityProfile.initialDpr}
           camera={{ position: [0, 0.15, 9.94], fov: 45 }}
           shadows={qualityProfile.shadowsEnabled ? { type: THREE.PCFShadowMap } : false}

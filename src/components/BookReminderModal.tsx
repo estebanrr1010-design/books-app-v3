@@ -229,9 +229,7 @@ function BookReminderModalInner({
           maxHeight:
             'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
           overflow: 'hidden',
-          background: 'var(--lg-glass-thick)',
-          backdropFilter: 'var(--lg-backdrop-strong)',
-          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+          background: 'var(--lg-sheet-surface)',
           border: uiPillBorder,
           borderRadius: 24,
           boxShadow: 'var(--lg-shadow-float)',
@@ -431,21 +429,43 @@ function BookReminderModalInner({
             </div>
           )}
 
-          {/* Segmented Control: Repeat vs One-Time */}
+          {/* Segmented Control: Repeat vs One-Time (120fps GPU sliding thumb) */}
           <div
             role="tablist"
             aria-label="Reminder schedule type"
             style={{
+              position: 'relative',
               flexShrink: 0,
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
-              gap: 4,
               padding: 4,
               borderRadius: 13,
               background: 'rgba(var(--lg-ink), 0.06)',
               border: '1px solid rgba(var(--lg-ink), 0.10)'
             }}
           >
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 4,
+                bottom: 4,
+                left: 4,
+                width: 'calc(50% - 4px)',
+                borderRadius: 9,
+                background: 'var(--lg-selected-solid)',
+                border: '1px solid rgba(var(--lg-ink), 0.16)',
+                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.12)',
+                transform:
+                  scheduleType === 'once'
+                    ? 'translate3d(100%, 0, 0)'
+                    : 'translate3d(0%, 0, 0)',
+                transition: 'transform 0.25s var(--lg-spring)',
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+                pointerEvents: 'none'
+              }}
+            />
             {(
               [
                 { id: 'recurring', label: 'Repeat' },
@@ -460,17 +480,18 @@ function BookReminderModalInner({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setScheduleType(tab.id)}
-                  className="hig-press"
                   style={{
+                    position: 'relative',
+                    zIndex: 1,
                     minHeight: 35,
                     borderRadius: 9,
-                    border: active ? '1px solid rgba(var(--lg-ink), 0.16)' : '1px solid transparent',
-                    background: active ? 'var(--lg-selected-solid)' : 'transparent',
+                    border: 'none',
+                    background: 'transparent',
                     color: active ? 'var(--lg-label)' : 'var(--lg-label-2)',
                     fontSize: 13,
                     fontWeight: 600,
                     cursor: 'pointer',
-                    transition: 'background-color 0.18s ease, color 0.18s ease'
+                    transition: 'color 0.18s ease'
                   }}
                 >
                   {tab.label}

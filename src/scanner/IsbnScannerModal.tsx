@@ -659,9 +659,7 @@ function AddBookModalInner({
           }, 140);
         }}
         style={{
-          background: hig.sheetGlassBg,
-          backdropFilter: 'var(--lg-backdrop-strong)',
-          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+          background: 'var(--lg-sheet-surface)',
           border: isLight ? hig.glassBorder : uiPillBorder,
           borderRadius: 24,
           padding: isMobile ? '18px 18px 26px' : '22px 24px',

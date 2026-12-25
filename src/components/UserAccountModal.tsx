@@ -45,6 +45,7 @@ export function UserProfileAvatarButton({
     <button
       type="button"
       onClick={onClick}
+      className="hig-press"
       title={user ? `Account (${user.displayName})` : 'Account & Cloud Sync'}
       aria-label={user ? `Account (${user.displayName})` : 'Account & Cloud Sync'}
       style={{
@@ -434,6 +435,7 @@ function UserAccountModalInner({
 
   return (
     <div
+      className="hig-backdrop-enter"
       onClick={onClose}
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
@@ -441,9 +443,9 @@ function UserAccountModalInner({
         position: 'fixed',
         inset: 0,
         zIndex: 135,
-        background: isLight ? 'rgba(34, 28, 22, 0.24)' : 'rgba(0, 0, 0, 0.48)',
-        backdropFilter: 'blur(8px)',
-        WebkitBackdropFilter: 'blur(8px)',
+        background: 'var(--lg-scrim)',
+        backdropFilter: 'var(--lg-backdrop)',
+        WebkitBackdropFilter: 'var(--lg-backdrop)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -460,9 +462,7 @@ function UserAccountModalInner({
           maxHeight:
             'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
           overflow: 'hidden',
-          background: 'var(--lg-glass-thick)',
-          backdropFilter: 'var(--lg-backdrop-strong)',
-          WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+          background: 'var(--lg-sheet-surface)',
           border: uiPillBorder,
           borderRadius: 24,
           boxShadow: 'var(--lg-shadow-float)',
@@ -559,20 +559,41 @@ function UserAccountModalInner({
                 all your devices. Once signed in, you stay signed in.
               </div>
 
-              {/* Segmented Sign In / Create Account Switch */}
+              {/* Segmented Sign In / Create Account Switch (120fps GPU sliding thumb) */}
               <div
                 role="tablist"
                 style={{
+                  position: 'relative',
                   flexShrink: 0,
                   display: 'grid',
                   gridTemplateColumns: '1fr 1fr',
-                  gap: 4,
                   padding: 3,
                   borderRadius: 12,
                   background: 'rgba(var(--lg-ink), 0.07)',
                   border: '1px solid rgba(var(--lg-ink), 0.08)'
                 }}
               >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: 3,
+                    bottom: 3,
+                    left: 3,
+                    width: 'calc(50% - 3px)',
+                    borderRadius: 9,
+                    background: isLight ? '#ffffff' : 'rgba(255, 255, 255, 0.16)',
+                    boxShadow: '0 1px 4px rgba(0, 0, 0, 0.12)',
+                    transform:
+                      authTab === 'signin'
+                        ? 'translate3d(100%, 0, 0)'
+                        : 'translate3d(0%, 0, 0)',
+                    transition: 'transform 0.25s var(--lg-spring)',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
+                    pointerEvents: 'none'
+                  }}
+                />
                 {(
                   [
                     { id: 'signup', label: 'Create Account' },
@@ -592,19 +613,17 @@ function UserAccountModalInner({
                         setFeedbackMsg(null);
                       }}
                       style={{
+                        position: 'relative',
+                        zIndex: 1,
                         height: 34,
                         borderRadius: 9,
                         border: 'none',
-                        background: active
-                          ? isLight
-                            ? '#ffffff'
-                            : 'rgba(255, 255, 255, 0.16)'
-                          : 'transparent',
-                        boxShadow: active ? '0 1px 4px rgba(0, 0, 0, 0.12)' : 'none',
+                        background: 'transparent',
                         color: active ? 'var(--lg-label)' : 'var(--lg-label-2)',
                         fontSize: 13,
                         fontWeight: active ? 600 : 500,
-                        cursor: 'pointer'
+                        cursor: 'pointer',
+                        transition: 'color 0.18s ease'
                       }}
                     >
                       {tab.label}

@@ -1,8 +1,7 @@
-import { useState } from 'react';
-
 /**
  * Authentic Apple iOS / macOS Toggle Switch (44px min touch target height).
- * Liquid Glass: while pressed, the knob stretches and lifts into a clear glass lens.
+ * Animates 100% on the GPU compositor thread via `translate3d` (zero `left`/`width`
+ * layout recalculation and zero dynamic `backdrop-filter` layer churn).
  */
 export function HigSwitch({
   checked,
@@ -19,8 +18,6 @@ export function HigSwitch({
 }) {
   const trackOff = isLight ? 'rgba(120, 108, 94, 0.24)' : 'rgba(255, 248, 240, 0.18)';
   const trackOn = isLight ? '#34a853' : '#32b357';
-  const [isPressed, setIsPressed] = useState(false);
-  const knobW = isPressed ? 32 : 24;
 
   return (
     <button
@@ -30,11 +27,7 @@ export function HigSwitch({
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={onChange}
-      onPointerDown={() => !disabled && setIsPressed(true)}
-      onPointerUp={() => setIsPressed(false)}
-      onPointerLeave={() => setIsPressed(false)}
-      onPointerCancel={() => setIsPressed(false)}
-      className="hig-press"
+      className="hig-switch-btn"
       style={{
         minWidth: 50,
         minHeight: 44,
@@ -46,7 +39,8 @@ export function HigSwitch({
         justifyContent: 'flex-end',
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.5 : 1,
-        flexShrink: 0
+        flexShrink: 0,
+        touchAction: 'manipulation'
       }}
     >
       <span
@@ -56,28 +50,24 @@ export function HigSwitch({
           height: 28,
           borderRadius: 999,
           background: checked ? trackOn : trackOff,
-          transition: 'background-color 0.22s cubic-bezier(0.32, 0.72, 0, 1)',
+          transition: 'background-color 0.2s cubic-bezier(0.32, 0.72, 0, 1)',
           display: 'inline-block',
           boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.06)'
         }}
       >
         <span
+          className="hig-switch-knob"
           style={{
             position: 'absolute',
             top: 2,
-            left: checked ? 46 - 2 - knobW : 2,
-            width: knobW,
+            left: 2,
+            width: 24,
             height: 24,
             borderRadius: 999,
-            background: isPressed ? 'rgba(255, 255, 255, 0.34)' : '#ffffff',
-            backdropFilter: isPressed ? 'blur(2px) saturate(180%) brightness(1.15)' : 'none',
-            WebkitBackdropFilter: isPressed ? 'blur(2px) saturate(180%) brightness(1.15)' : 'none',
-            boxShadow: isPressed
-              ? 'inset 0 1px 1px rgba(255, 255, 255, 0.95), inset 0 -1px 2px rgba(255, 255, 255, 0.4), inset 0 0 0 0.5px rgba(255, 255, 255, 0.8), 0 4px 12px rgba(0, 0, 0, 0.22)'
-              : '0 2px 6px rgba(0, 0, 0, 0.26), 0 0.5px 1px rgba(0, 0, 0, 0.16)',
-            transform: isPressed ? 'scale(1.28)' : 'scale(1)',
-            transition:
-              'left 0.42s var(--lg-spring-bouncy), width 0.32s var(--lg-spring), transform 0.4s var(--lg-spring-bouncy), background-color 0.2s ease, box-shadow 0.2s ease'
+            background: '#ffffff',
+            boxShadow: '0 2px 6px rgba(0, 0, 0, 0.24), 0 0.5px 1px rgba(0, 0, 0, 0.16)',
+            transform: checked ? 'translate3d(18px, 0, 0)' : 'translate3d(0, 0, 0)',
+            transformOrigin: checked ? '100% 50%' : '0% 50%'
           }}
         />
       </span>

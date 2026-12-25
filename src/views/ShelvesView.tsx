@@ -47,14 +47,22 @@ export function ShelvesView({
   onScrollCompactChange?: (compact: boolean) => void;
 }) {
   const lastScrollTopRef = useRef(0);
+  const isCompactRef = useRef(false);
   const handleContentScroll = (e: UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
     const delta = st - lastScrollTopRef.current;
-    if (st < 24) {
-      onScrollCompactChange?.(false);
+    if (st < 18) {
+      if (isCompactRef.current) {
+        isCompactRef.current = false;
+        onScrollCompactChange?.(false);
+      }
       lastScrollTopRef.current = st;
-    } else if (Math.abs(delta) > 6) {
-      onScrollCompactChange?.(delta > 0);
+    } else if (Math.abs(delta) > 10) {
+      const nextCompact = delta > 0 && st > 36;
+      if (nextCompact !== isCompactRef.current) {
+        isCompactRef.current = nextCompact;
+        onScrollCompactChange?.(nextCompact);
+      }
       lastScrollTopRef.current = st;
     }
   };
@@ -116,6 +124,7 @@ export function ShelvesView({
         background: pageBg,
         overflowY: 'auto',
         overflowX: 'hidden',
+        WebkitOverflowScrolling: 'touch',
         paddingTop: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 76px)' : 92,
         paddingBottom: isMobile
           ? 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'

@@ -42,29 +42,71 @@ button, input, select, textarea {
   font-family: var(--font-ui);
 }
 
-/* Tactile Apple HIG Interactive Feedback & Focus Accessibility */
+button,
+[role="button"],
+[role="switch"],
+[role="tab"],
+a,
+label,
+select,
+summary {
+  touch-action: manipulation;
+}
+
+/* Tactile Apple HIG Interactive Feedback & Focus Accessibility
+   Uses independent `scale` property on the GPU compositor thread so inline `transform`
+   (e.g. translateX(-50%)) is preserved and press response starts with 0ms JS latency. */
 .hig-press {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition:
-    transform 0.18s var(--hig-ease),
-    background-color 0.2s var(--hig-ease),
-    border-color 0.2s var(--hig-ease),
-    box-shadow 0.2s var(--hig-ease),
-    opacity 0.18s var(--hig-ease);
+    scale 0.16s var(--hig-spring),
+    background-color 0.18s var(--hig-ease),
+    border-color 0.18s var(--hig-ease),
+    opacity 0.16s var(--hig-ease);
 }
 
 .hig-press:active:not(:disabled) {
-  transform: scale(0.96);
+  scale: 0.96;
+}
+
+.lg-glass-btn {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transition:
+    scale 0.18s var(--hig-spring),
+    transform 0.2s var(--hig-spring),
+    background-color 0.18s ease,
+    border-color 0.18s ease !important;
+}
+
+.lg-glass-btn:active:not(:disabled) {
+  scale: 0.93;
 }
 
 .hig-card-press {
+  contain: layout style;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition:
-    transform 0.22s var(--hig-ease),
-    border-color 0.22s var(--hig-ease),
-    box-shadow 0.22s var(--hig-ease);
+    scale 0.18s var(--hig-spring),
+    border-color 0.2s var(--hig-ease);
 }
 
 .hig-card-press:active {
-  transform: scale(0.985);
+  scale: 0.985;
+}
+
+/* Pure GPU-composited Apple iOS Toggle Switch knob */
+.hig-switch-btn .hig-switch-knob {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hig-switch-btn:active:not(:disabled) .hig-switch-knob {
+  scale: 1.08 0.96;
 }
 
 button:focus-visible,
@@ -75,15 +117,15 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Smooth Apple Sheet & Popover Entrance Animations */
+/* Smooth Apple Sheet & Popover Entrance Animations (100% GPU compositor: opacity + transform) */
 @keyframes higSheetPop {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.975);
+    transform: translate3d(0, 8px, 0) scale3d(0.97, 0.97, 1);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
 }
 
@@ -97,11 +139,15 @@ textarea:focus-visible {
 }
 
 .hig-popover-enter {
-  animation: higSheetPop 0.24s var(--hig-ease) both;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: higSheetPop 0.22s var(--hig-spring) both;
 }
 
 .hig-backdrop-enter {
-  animation: higBackdropFade 0.22s ease both;
+  will-change: opacity;
+  animation: higBackdropFade 0.18s ease-out both;
 }
 
 /* Native-style Select Dropdown with Custom Chevron */
@@ -169,17 +215,15 @@ select.hig-select-light {
   --lg-border: 1px solid rgba(255, 255, 255, 0.13);
   --lg-border-selected: 1px solid rgba(255, 255, 255, 0.42);
 
-  /* Lensing approximation: light blur + saturation + luminosity lift */
-  --lg-backdrop: blur(14px) saturate(190%) brightness(1.06) contrast(1.03);
-  --lg-backdrop-clear: blur(5px) saturate(160%) brightness(0.96);
-  --lg-backdrop-strong: blur(26px) saturate(190%) brightness(1.04);
+  /* Single-pass GPU backdrop blur kernels + opaque-frosted modal sheet surface */
+  --lg-backdrop: blur(14px) saturate(175%);
+  --lg-backdrop-clear: blur(5px) saturate(150%);
+  --lg-backdrop-strong: blur(20px) saturate(180%);
+  --lg-sheet-surface: rgba(30, 26, 22, 0.95);
 
-  --lg-rim-hi: rgba(255, 255, 255, 0.34);
+  --lg-rim-hi: rgba(255, 255, 255, 0.32);
   --lg-rim-lo: rgba(255, 255, 255, 0.1);
-  --lg-drop: rgba(0, 0, 0, 0.42);
-
-  --lg-tilt-x: 0;
-  --lg-tilt-y: 0;
+  --lg-drop: rgba(0, 0, 0, 0.4);
 }
 
 :root[data-lg-theme='light'] {
@@ -204,55 +248,38 @@ select.hig-select-light {
   --lg-border: 1px solid rgba(255, 255, 255, 0.62);
   --lg-border-selected: 1px solid rgba(40, 32, 24, 0.22);
 
-  --lg-backdrop: blur(14px) saturate(180%) brightness(1.08);
-  --lg-backdrop-clear: blur(5px) saturate(150%) brightness(1.04);
-  --lg-backdrop-strong: blur(26px) saturate(180%) brightness(1.06);
+  --lg-backdrop: blur(14px) saturate(175%);
+  --lg-backdrop-clear: blur(5px) saturate(145%);
+  --lg-backdrop-strong: blur(20px) saturate(175%);
+  --lg-sheet-surface: rgba(252, 249, 244, 0.96);
 
-  --lg-rim-hi: rgba(255, 255, 255, 0.95);
+  --lg-rim-hi: rgba(255, 255, 255, 0.94);
   --lg-rim-lo: rgba(255, 255, 255, 0.42);
-  --lg-drop: rgba(60, 44, 28, 0.2);
+  --lg-drop: rgba(60, 44, 28, 0.18);
 }
 
-/* Specular rim (moves with device tilt / pointer) + adaptive drop shadow */
+/* Crisp static optical specular rim + drop shadow (zero per-frame box-shadow repaints) */
 :root {
   --lg-shadow:
-    inset calc(var(--lg-tilt-x) * 1.4px) calc(1px + var(--lg-tilt-y) * 1px) 0.5px -0.5px var(--lg-rim-hi),
-    inset calc(var(--lg-tilt-x) * -1px) calc(-1px + var(--lg-tilt-y) * -0.6px) 1px -0.5px var(--lg-rim-lo),
+    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
+    inset 0 -1px 1px -0.5px var(--lg-rim-lo),
     inset 0 0 0 0.5px var(--lg-rim-lo),
-    inset 0 0 14px rgba(255, 255, 255, 0.05),
-    calc(var(--lg-tilt-x) * -3px) calc(10px - var(--lg-tilt-y) * 2px) 28px -6px var(--lg-drop),
+    0 10px 26px -6px var(--lg-drop),
     0 2px 6px -2px var(--lg-drop);
   --lg-shadow-float:
-    inset calc(var(--lg-tilt-x) * 1.4px) calc(1px + var(--lg-tilt-y) * 1px) 0.5px -0.5px var(--lg-rim-hi),
+    inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
     inset 0 0 0 0.5px var(--lg-rim-lo),
-    calc(var(--lg-tilt-x) * -4px) calc(22px - var(--lg-tilt-y) * 3px) 48px -10px var(--lg-drop),
+    0 20px 44px -10px var(--lg-drop),
     0 4px 12px -4px var(--lg-drop);
   --lg-shadow-selected:
     inset 0 1px 0.5px -0.5px var(--lg-rim-hi),
     inset 0 0 0 1px var(--lg-rim-lo),
-    inset 0 0 18px rgba(255, 255, 255, 0.12),
-    0 8px 22px -6px var(--lg-drop);
+    0 8px 20px -6px var(--lg-drop);
 
-  /* Fluid spring curves (approximated with CSS linear()) */
+  /* Hardware-accelerated Core Animation cubic-bezier spring curves (120Hz render-server native) */
   --lg-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --lg-spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --lg-spring-bouncy: cubic-bezier(0.34, 1.36, 0.64, 1);
   --lg-ease: cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-@supports (transition-timing-function: linear(0, 1)) {
-  :root {
-    --lg-spring: linear(
-      0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%,
-      0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%,
-      1.001
-    );
-    --lg-spring-bouncy: linear(
-      0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017,
-      1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%,
-      1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%,
-      0.997 69.8%, 1.003 76.9%, 1
-    );
-  }
 }
 
 /* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque */
@@ -275,92 +302,32 @@ select.hig-select-light {
 }
 
 /* ---------------------------------------------------------------------------
-   Touch: glass illuminates from within at the contact point and flexes
-   (gel-like scale up, springy release). Uses the independent `scale`
-   property so inline `transform` (e.g. translateX(-50%)) is preserved.
-   --------------------------------------------------------------------------- */
-.lg-touch {
-  position: relative;
-  animation: lgPressIn 0.34s var(--lg-spring) forwards;
-}
-.lg-touch.lg-touch-self {
-  animation-name: lgPressInGrow;
-}
-.lg-touch::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(
-    circle at var(--lg-px, 50%) var(--lg-py, 50%),
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(255, 255, 255, 0.12) 38%,
-    rgba(255, 255, 255, 0) 70%
-  );
-  mix-blend-mode: plus-lighter;
-  animation: lgGlowIn 0.22s ease-out both;
-}
-.lg-release {
-  animation: lgPressOut 0.62s var(--lg-spring-bouncy) both;
-}
-.lg-release.lg-touch-self {
-  animation-name: lgPressOutGrow;
-}
-
-@keyframes lgPressIn {
-  to { scale: 0.97; }
-}
-@keyframes lgPressInGrow {
-  to { scale: 1.09; }
-}
-@keyframes lgPressOut {
-  from { scale: 0.97; }
-  to { scale: 1; }
-}
-@keyframes lgPressOutGrow {
-  from { scale: 1.09; }
-  to { scale: 1; }
-}
-@keyframes lgGlowIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* Content-layer buttons keep the subtle HIG press-down, unless glass engine owns it */
-.hig-press:active:not(.lg-touch) {
-  transform: none;
-  scale: 0.97;
-}
-
-/* ---------------------------------------------------------------------------
-   Materialize: glass appears by modulating light (lens blur + luminosity),
-   scaling out of its source with a fluid spring — not a flat fade.
+   Materialize: 100% GPU-compositor Apple spring entrance (opacity + scale).
+   Avoids animated `filter: blur()` over `backdrop-filter` elements so popovers
+   and modal sheets open instantaneously at 120fps without offscreen texture stalls,
+   and preserves inline `transform` (e.g. translateX(-50%)).
    --------------------------------------------------------------------------- */
 .lg-materialize {
-  animation: lgMaterialize 0.52s var(--lg-spring) both;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: scale, opacity;
+  animation: lgMaterialize 0.24s var(--lg-spring) both;
 }
 @keyframes lgMaterialize {
   0% {
     opacity: 0;
-    scale: 0.78;
-    filter: blur(10px) brightness(1.35) saturate(1.4);
-  }
-  55% {
-    opacity: 1;
-    filter: blur(0) brightness(1.04) saturate(1.05);
+    scale: 0.94;
   }
   100% {
     opacity: 1;
     scale: 1;
-    filter: none;
   }
 }
 
 /* Selection "droplet" that glides between segments.
-   Border, rim highlight and fill are ONE box (border-box) moved by ONE transform
+   Border, rim highlight and fill are ONE box (border-box) moved by ONE GPU transform
    with ONE non-overshooting curve, so the edge and the inside always travel
-   together and can never spill outside the track. */
+   together and never spill outside the track. */
 .lg-droplet {
   position: absolute;
   top: 4px;
@@ -371,42 +338,41 @@ select.hig-select-light {
   pointer-events: none;
   background: var(--lg-selected);
   box-shadow: var(--lg-shadow-selected);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   transition:
-    transform 0.36s var(--lg-ease),
-    width 0.36s var(--lg-ease),
-    background-color 0.3s ease;
+    transform 0.26s var(--lg-spring),
+    width 0.26s var(--lg-spring),
+    background-color 0.22s ease;
   will-change: transform, width;
 }
 
-/* Scroll edge effect: soft progressive blur instead of a hard bar */
+/* Scroll edge effect: lightweight GPU translucent fade under the floating glass nav
+   (avoids fixed masked backdrop-filter re-captures on every scroll pixel) */
 .lg-scroll-edge {
-  backdrop-filter: blur(10px) saturate(150%);
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 45%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 38%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 38%, transparent 100%);
 }
 
-/* Navigation layer minimizes on scroll to prioritize content */
+/* Navigation layer minimizes on scroll to prioritize content (compositor-only) */
 .lg-nav {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, scale, opacity;
   transition:
-    opacity 0.32s var(--lg-ease),
-    transform 0.42s var(--lg-spring),
-    scale 0.5s var(--lg-spring),
-    filter 0.32s ease;
+    opacity 0.24s var(--lg-ease),
+    transform 0.3s var(--lg-spring),
+    scale 0.3s var(--lg-spring);
   transform-origin: 50% 0%;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lg-touch,
-  .lg-release,
   .lg-materialize {
     animation: none !important;
   }
-  .lg-touch::after {
-    animation: none !important;
-  }
   .lg-droplet,
-  .lg-nav {
+  .lg-nav,
+  .hig-switch-btn .hig-switch-knob {
     transition-duration: 0.01s !important;
   }
 }
