@@ -168,7 +168,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.2';
+const APP_BUILD_VERSION = 'v3.2.3';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1318,6 +1318,11 @@ function MainShelfApp() {
   // Settings & Audio States
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const [accountModalInitialTab, setAccountModalInitialTab] = useState<'signin' | 'signup'>(
+    'signup'
+  );
+  const [placementConfirmedNonce, setPlacementConfirmedNonce] = useState(0);
+  const onboardingDraftBookIdRef = useRef<number | null>(null);
   const [isGraphicsExpanded, setIsGraphicsExpanded] = useState(false);
   const [settingsPopup, setSettingsPopup] = useState<'notifications' | 'data-update' | null>(null);
   const [bgMusicEnabled, setBgMusicEnabled] = useState(true);
@@ -1361,8 +1366,7 @@ function MainShelfApp() {
     rawBooks !== undefined &&
     rawShelves !== undefined &&
     !onboardingDismissed &&
-    cloudAuth.user === null &&
-    (isOnboardingSessionActive || rawBooks.length === 0);
+    (isOnboardingSessionActive || (cloudAuth.user === null && rawBooks.length === 0));
 
   const isOnboardingOpen = isOnboardingReplay || isAutoFirstTimeOnboarding;
   const isOnboardingStudyLit = !isOnboardingOpen || onboardingLitNonce === onboardingNonce;
@@ -1387,7 +1391,13 @@ function MainShelfApp() {
     cloudAuth.user
   ]);
 
+  const handleOnboardingSetBrowseMode = useCallback((active: boolean) => {
+    setIsBrowseMode(active);
+    if (active) setBrowseFloat(0);
+  }, []);
+
   const handleCompleteOnboarding = useCallback(() => {
+    onboardingDraftBookIdRef.current = null;
     setOnboardingLitNonce(onboardingNonce);
     setOnboardingCameraStage(null);
     setOnboardingLivePlaqueTitle(null);
@@ -1602,7 +1612,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v16');
+          const shellCache = await window.caches.open('books-app-v3-shell-v17');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2506,6 +2516,7 @@ function MainShelfApp() {
     if (newlyAdded) {
       startPlacingBook(newlyAdded, { row: centerRow, slot: centerSlot });
     }
+    return newId;
   };
 
   const handleUpdateExistingBook = useCallback(async (payload: EditBookSavePayload) => {
@@ -2574,8 +2585,12 @@ function MainShelfApp() {
     if (editingBook) {
       audioManager.playThump();
       const bookToMove = editingBook;
+      if (onboardingDraftBookIdRef.current === bookToMove.id) {
+        onboardingDraftBookIdRef.current = null;
+      }
       setEditingBook(null);
       await handleMoveBook(bookToMove, row, slot);
+      setPlacementConfirmedNonce((n) => n + 1);
     }
   };
 
@@ -4612,6 +4627,8 @@ function MainShelfApp() {
           {/* D-Pad Controller */}
           {isHoldingPlacingBook && placementMode === 'dpad' && (
             <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 bottom: isMobile ? mobileBottomInset(84) : 96,
@@ -4623,8 +4640,8 @@ function MainShelfApp() {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 46px)',
-                  gridTemplateRows: 'repeat(3, 46px)',
+                  gridTemplateColumns: 'repeat(3, 50px)',
+                  gridTemplateRows: 'repeat(3, 50px)',
                   gap: 6,
                   background: uiPillBg,
                   backdropFilter: 'var(--lg-backdrop-strong)',
@@ -4637,6 +4654,8 @@ function MainShelfApp() {
               >
                 <div />
                 <button
+                  type="button"
+                  aria-label="Move shelf up"
                   onClick={() => handleDPadMove(1, 0)}
                   style={{
                     background: 'rgba(var(--lg-ink), 0.1)',
@@ -4652,6 +4671,8 @@ function MainShelfApp() {
                 <div />
 
                 <button
+                  type="button"
+                  aria-label="Move slot left"
                   onClick={() => handleDPadMove(0, -1)}
                   style={{
                     background: 'rgba(var(--lg-ink), 0.1)',
@@ -4666,9 +4687,15 @@ function MainShelfApp() {
                 </button>
 
                 <button
+                  type="button"
+                  aria-label="Confirm placement"
                   onClick={async () => {
-                    if (editingBook && hoveredPlacement) {
-                      await handleConfirmPlacement(hoveredPlacement.row, hoveredPlacement.slot);
+                    if (editingBook) {
+                      const target = hoveredPlacement ?? {
+                        row: editingBook.shelfRow ?? Math.floor(totalShelves / 2),
+                        slot: editingBook.shelfIndex ?? 0
+                      };
+                      await handleConfirmPlacement(target.row, target.slot);
                     }
                   }}
                   title="Confirm Placement"
@@ -4687,6 +4714,8 @@ function MainShelfApp() {
                 </button>
 
                 <button
+                  type="button"
+                  aria-label="Move slot right"
                   onClick={() => handleDPadMove(0, 1)}
                   style={{
                     background: 'rgba(var(--lg-ink), 0.1)',
@@ -4702,6 +4731,8 @@ function MainShelfApp() {
 
                 <div />
                 <button
+                  type="button"
+                  aria-label="Move shelf down"
                   onClick={() => handleDPadMove(-1, 0)}
                   style={{
                     background: 'rgba(var(--lg-ink), 0.1)',
@@ -4722,6 +4753,8 @@ function MainShelfApp() {
           {/* RESTORED ORIGINAL CLEAR WHITE SVG PLACEMENT MODE DOCK */}
           {isHoldingPlacingBook && (
             <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 bottom: isMobile ? mobileBottomInset(16) : 26,
@@ -4798,10 +4831,19 @@ function MainShelfApp() {
               </button>
 
               <button
+                type="button"
                 onClick={() => {
                   audioManager.playButtonHum();
+                  const cancelledId = editingBook?.id;
                   if (editingBook) setEditingBook(null);
                   setHoveredPlacement(null);
+                  if (
+                    cancelledId !== undefined &&
+                    onboardingDraftBookIdRef.current === cancelledId
+                  ) {
+                    onboardingDraftBookIdRef.current = null;
+                    void db.books.delete(cancelledId);
+                  }
                 }}
                 title="Cancel Placement"
                 className="lg-glass-btn" style={{
@@ -7681,6 +7723,7 @@ function MainShelfApp() {
           <NeutralLibraryLightingRig
             totalShelves={totalShelves}
             isSelected={isSelected}
+            isPickingPosition={isHoldingPlacingBook}
             isMobile={isMobile}
             lampMood={lampMood}
             studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
@@ -7875,7 +7918,12 @@ function MainShelfApp() {
           setIsModalOpen(false);
           setModalEditingBook(null);
         }}
-        onSaveBook={handleSaveNewBook}
+        onSaveBook={async (payload) => {
+          const addedId = await handleSaveNewBook(payload);
+          if (isOnboardingOpen) {
+            onboardingDraftBookIdRef.current = addedId;
+          }
+        }}
         onUpdateBook={handleUpdateExistingBook}
       />
 
@@ -7910,6 +7958,7 @@ function MainShelfApp() {
         initialShelfName={activeShelfObj?.name || 'Main Shelf'}
         booksCount={books.length}
         isHoldingPlacingBook={isHoldingPlacingBook}
+        placementConfirmedNonce={placementConfirmedNonce}
         isStudyLit={isOnboardingStudyLit}
         isBrowseMode={isBrowseMode}
         activeBrowseIndex={activeBrowseIndex}
@@ -7917,14 +7966,12 @@ function MainShelfApp() {
         dailyReminderEnabled={notifPrefs.streakReminderEnabled}
         dailyReminderTime={notifPrefs.reminderTime}
         isSignedIn={cloudAuth.user !== null}
+        signedInDisplayName={cloudAuth.user?.displayName || cloudAuth.user?.email}
         onSessionInteract={() => setIsOnboardingSessionActive(true)}
         onCameraStageChange={setOnboardingCameraStage}
         onLiveDraftShelfName={setOnboardingLivePlaqueTitle}
         onRequestPlacementMode={setPlacementMode}
-        onSetBrowseMode={(active) => {
-          setIsBrowseMode(active);
-          if (active) setBrowseFloat(0);
-        }}
+        onSetBrowseMode={handleOnboardingSetBrowseMode}
         onPullLampChainWithTheme={(chosenTheme) => {
           setIsOnboardingSessionActive(true);
           setLampPullSignal((s) => s + 1);
@@ -7942,7 +7989,7 @@ function MainShelfApp() {
         }}
         onPickStarterOrResolvedBook={async (resolved: ResolvedBookData, dominantColor?: string) => {
           setIsOnboardingSessionActive(true);
-          await handleSaveNewBook({
+          const addedId = await handleSaveNewBook({
             resolvedBook: resolved,
             pageCount: resolved.pageCount || 320,
             format: resolved.format || 'Hardcover',
@@ -7952,12 +7999,20 @@ function MainShelfApp() {
             personalNotes: '',
             ...(dominantColor ? { spineDominantColor: dominantColor } : {})
           });
+          onboardingDraftBookIdRef.current = addedId;
         }}
         onOpenFullAddBookScanner={() => {
           setIsOnboardingSessionActive(true);
           setIsModalOpen(true);
         }}
         onOpenAccountSignIn={() => {
+          setIsOnboardingSessionActive(true);
+          setAccountModalInitialTab('signin');
+          setIsAccountModalOpen(true);
+        }}
+        onOpenAccountSignUp={() => {
+          setIsOnboardingSessionActive(true);
+          setAccountModalInitialTab('signup');
           setIsAccountModalOpen(true);
         }}
         onToggleDailyReminder={() => {
@@ -7975,6 +8030,8 @@ function MainShelfApp() {
         isLight={isLight}
         uiPillBorder={uiPillBorder}
         authSnapshot={cloudAuth}
+        initialTab={accountModalInitialTab}
+        backLabel={isOnboardingOpen ? '‹ Tour' : '‹ Settings'}
         localCounts={{
           books: allBooks.length,
           shelves: shelves.length,
@@ -7983,7 +8040,9 @@ function MainShelfApp() {
         }}
         onBackToSettings={() => {
           setIsAccountModalOpen(false);
-          setIsSettingsOpen(true);
+          if (!isOnboardingOpen) {
+            setIsSettingsOpen(true);
+          }
         }}
         onClose={() => {
           setIsAccountModalOpen(false);

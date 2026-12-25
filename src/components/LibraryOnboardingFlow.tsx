@@ -13,9 +13,7 @@ import {
   AppLogoBadge,
   HigSwitch,
   IconBell,
-  IconBookOpen,
   IconSearch,
-  IconShelf3D,
   IconSparkles
 } from './HigPrimitives';
 
@@ -395,6 +393,7 @@ export interface LibraryOnboardingFlowProps {
   initialShelfName: string;
   booksCount: number;
   isHoldingPlacingBook: boolean;
+  placementConfirmedNonce: number;
   isStudyLit: boolean;
   isBrowseMode: boolean;
   activeBrowseIndex: number;
@@ -402,6 +401,7 @@ export interface LibraryOnboardingFlowProps {
   dailyReminderEnabled: boolean;
   dailyReminderTime: string;
   isSignedIn: boolean;
+  signedInDisplayName?: string;
   onSessionInteract?: () => void;
   onCameraStageChange?: (stage: OnboardingCameraStage) => void;
   onLiveDraftShelfName?: (draft: string | null) => void;
@@ -412,6 +412,7 @@ export interface LibraryOnboardingFlowProps {
   onPickStarterOrResolvedBook: (book: ResolvedBookData, dominantColor?: string) => Promise<void>;
   onOpenFullAddBookScanner: () => void;
   onOpenAccountSignIn: () => void;
+  onOpenAccountSignUp: () => void;
   onToggleDailyReminder: () => void;
   onChangeDailyReminderTime: (time: string) => void;
   onCompleteOnboarding: () => void;
@@ -436,6 +437,7 @@ export function LibraryOnboardingFlow({
   initialShelfName,
   booksCount,
   isHoldingPlacingBook,
+  placementConfirmedNonce,
   isStudyLit,
   isBrowseMode,
   activeBrowseIndex,
@@ -443,6 +445,7 @@ export function LibraryOnboardingFlow({
   dailyReminderEnabled,
   dailyReminderTime,
   isSignedIn,
+  signedInDisplayName,
   onSessionInteract,
   onCameraStageChange,
   onLiveDraftShelfName,
@@ -453,6 +456,7 @@ export function LibraryOnboardingFlow({
   onPickStarterOrResolvedBook,
   onOpenFullAddBookScanner,
   onOpenAccountSignIn,
+  onOpenAccountSignUp,
   onToggleDailyReminder,
   onChangeDailyReminderTime,
   onCompleteOnboarding
@@ -502,8 +506,12 @@ export function LibraryOnboardingFlow({
   const stageMeasureRef = useRef<HTMLDivElement>(null);
   const [morphHeight, setMorphHeight] = useState<number | null>(null);
 
-  const wasPlacingRef = useRef(false);
-  const booksBaselineRef = useRef(booksCount);
+  // Deterministic placement confirmation tracking (immune to IndexedDB live-query timing & replay book counts!)
+  const [armedPlacementNonce, setArmedPlacementNonce] = useState<number | null>(null);
+  const [consumedConfirmNonce, setConsumedConfirmNonce] =
+    useState<number>(placementConfirmedNonce);
+  const pendingStarterIdRef = useRef<string | null>(null);
+  const lastChimedConfirmNonceRef = useRef<number>(-1);
   const postPlaceTimerRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; inCarousel: boolean } | null>(null);
 
@@ -551,6 +559,9 @@ export function LibraryOnboardingFlow({
         window.clearTimeout(postPlaceTimerRef.current);
         postPlaceTimerRef.current = null;
       }
+      pendingStarterIdRef.current = null;
+      setArmedPlacementNonce(null);
+      setConsumedConfirmNonce(placementConfirmedNonce);
       onSessionInteract?.();
       const curIdx = ORDERED_STEPS.indexOf(step);
       const nextIdx = ORDERED_STEPS.indexOf(nextStep);
@@ -568,7 +579,7 @@ export function LibraryOnboardingFlow({
       }
       setStep(nextStep);
     },
-    [step, onSessionInteract, onSetBrowseMode]
+    [step, placementConfirmedNonce, onSessionInteract, onSetBrowseMode]
   );
 
   // Sync live 3D camera choreography stage to App.tsx
@@ -621,10 +632,19 @@ export function LibraryOnboardingFlow({
     }
   }, [isOpen, step, shelfNameDraft, editedShelfName, onLiveDraftShelfName]);
 
+  const isBookPlacementStep = step === 'first-book' || step === 'second-book';
+  const isWaitingForPostPlaceSettle =
+    isBookPlacementStep &&
+    armedPlacementNonce !== null &&
+    placementConfirmedNonce > armedPlacementNonce &&
+    consumedConfirmNonce < placementConfirmedNonce;
+  const isTuckedFor3DPlacement =
+    isBookPlacementStep && (isHoldingPlacingBook || isWaitingForPostPlaceSettle);
+
   // Measure active stage content height for seamless Dynamic-Island-style Liquid Glass morphing
   const hasSearchMessage = Boolean(searchMessage);
   useLayoutEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isTuckedFor3DPlacement) return;
     const el = stageMeasureRef.current;
     if (!el) return;
     const syncH = () => {
@@ -641,9 +661,10 @@ export function LibraryOnboardingFlow({
     step,
     showLitAtmosphere,
     isStandalone,
+    isSignedIn,
     searchResults.length,
     hasSearchMessage,
-    isHoldingPlacingBook,
+    isTuckedFor3DPlacement,
     hasTriedBrowseScroll,
     isBrowseMode
   ]);
@@ -672,43 +693,53 @@ export function LibraryOnboardingFlow({
     };
   }, [isOpen, step, isReplay, navigateToStep]);
 
-  // Unhurried auto-advance after Book #1 ('first-book' -> 'second-book') and Book #2 ('second-book' -> 'browse-tour')
+  // Deterministic unhurried auto-advance once Book #1 ('first-book' -> 'second-book') or Book #2 ('second-book' -> 'browse-tour') is confirmed on the shelf!
   useEffect(() => {
-    if (!isOpen) return;
-    if (step === 'first-book' || step === 'second-book') {
-      if (isHoldingPlacingBook && !wasPlacingRef.current) {
-        wasPlacingRef.current = true;
-      } else if (!isHoldingPlacingBook && wasPlacingRef.current) {
-        wasPlacingRef.current = false;
-        if (booksCount > booksBaselineRef.current) {
-          booksBaselineRef.current = booksCount;
-          audioManager.playMilestoneChime();
-          const targetNext: OnboardingStep =
-            step === 'first-book' ? 'second-book' : 'browse-tour';
-          const settleDelayMs = step === 'first-book' ? 860 : 920;
-          if (postPlaceTimerRef.current !== null) {
-            window.clearTimeout(postPlaceTimerRef.current);
-          }
-          postPlaceTimerRef.current = window.setTimeout(() => {
-            postPlaceTimerRef.current = null;
-            setTransitionDir('fwd');
-            if (targetNext === 'browse-tour') {
-              initialBrowseIdxRef.current = null;
-              onSetBrowseMode(true);
-            } else {
-              setSearchResults([]);
-              setSearchMessage(null);
-              setBookSearchInput('');
-            }
-            setStep(targetNext);
-          }, settleDelayMs);
-        }
-      }
-    } else {
-      wasPlacingRef.current = false;
-      booksBaselineRef.current = booksCount;
+    if (!isOpen || !isWaitingForPostPlaceSettle) return;
+
+    if (lastChimedConfirmNonceRef.current !== placementConfirmedNonce) {
+      lastChimedConfirmNonceRef.current = placementConfirmedNonce;
+      audioManager.playMilestoneChime();
     }
-  }, [isOpen, step, isHoldingPlacingBook, booksCount, onSetBrowseMode]);
+
+    const targetNext: OnboardingStep =
+      step === 'first-book' ? 'second-book' : 'browse-tour';
+    const settleDelayMs = step === 'first-book' ? 760 : 840;
+
+    if (postPlaceTimerRef.current !== null) {
+      window.clearTimeout(postPlaceTimerRef.current);
+    }
+
+    postPlaceTimerRef.current = window.setTimeout(() => {
+      postPlaceTimerRef.current = null;
+      const confirmedStarter = pendingStarterIdRef.current;
+      pendingStarterIdRef.current = null;
+      if (confirmedStarter) {
+        setPlacedStarterIds((prev) =>
+          prev.includes(confirmedStarter) ? prev : [...prev, confirmedStarter]
+        );
+      }
+      setConsumedConfirmNonce(placementConfirmedNonce);
+      setArmedPlacementNonce(null);
+      setTransitionDir('fwd');
+      if (targetNext === 'browse-tour') {
+        initialBrowseIdxRef.current = null;
+        onSetBrowseMode(true);
+      } else {
+        setSearchResults([]);
+        setSearchMessage(null);
+        setBookSearchInput('');
+      }
+      setStep(targetNext);
+    }, settleDelayMs);
+
+    return () => {
+      if (postPlaceTimerRef.current !== null) {
+        window.clearTimeout(postPlaceTimerRef.current);
+        postPlaceTimerRef.current = null;
+      }
+    };
+  }, [isOpen, isWaitingForPostPlaceSettle, placementConfirmedNonce, step, onSetBrowseMode]);
 
   useEffect(() => {
     return () => {
@@ -797,7 +828,8 @@ export function LibraryOnboardingFlow({
     async (classic: StarterClassicSpec) => {
       if (isSavingBook) return;
       setIsSavingBook(true);
-      booksBaselineRef.current = booksCount;
+      setArmedPlacementNonce(placementConfirmedNonce);
+      pendingStarterIdRef.current = classic.id;
 
       // Book 1 teaches Hold & Drag ('glide'); Book 2 teaches Clicking Arrows ('dpad')!
       const targetMode = step === 'second-book' ? 'dpad' : 'glide';
@@ -805,7 +837,6 @@ export function LibraryOnboardingFlow({
 
       const preloaded = starterCovers[classic.id] || buildCollectorEditionFallbackCover(classic);
       try {
-        setPlacedStarterIds((prev) => (prev.includes(classic.id) ? prev : [...prev, classic.id]));
         await onPickStarterOrResolvedBook(
           {
             title: classic.title,
@@ -825,7 +856,7 @@ export function LibraryOnboardingFlow({
     },
     [
       isSavingBook,
-      booksCount,
+      placementConfirmedNonce,
       step,
       starterCovers,
       onRequestPlacementMode,
@@ -837,7 +868,8 @@ export function LibraryOnboardingFlow({
     async (item: ResolvedBookData) => {
       if (isSavingBook) return;
       setIsSavingBook(true);
-      booksBaselineRef.current = booksCount;
+      setArmedPlacementNonce(placementConfirmedNonce);
+      pendingStarterIdRef.current = null;
 
       const targetMode = step === 'second-book' ? 'dpad' : 'glide';
       onRequestPlacementMode(targetMode);
@@ -854,13 +886,18 @@ export function LibraryOnboardingFlow({
         setIsSavingBook(false);
       }
     },
-    [isSavingBook, booksCount, step, searchCoverDataMap, onRequestPlacementMode, onPickStarterOrResolvedBook]
+    [
+      isSavingBook,
+      placementConfirmedNonce,
+      step,
+      searchCoverDataMap,
+      onRequestPlacementMode,
+      onPickStarterOrResolvedBook
+    ]
   );
 
   if (!isOpen) return null;
 
-  const isBookPlacementStep = step === 'first-book' || step === 'second-book';
-  const isTuckedFor3DPlacement = isBookPlacementStep && isHoldingPlacingBook;
   const isTopDockedForScroller = step === 'browse-tour';
   const activeStepIndex = ORDERED_STEPS.indexOf(step);
   const stageAnimKey = `${step}-${step === 'lighting' ? (showLitAtmosphere ? 'lit' : 'unlit') : 's'}`;
@@ -870,8 +907,9 @@ export function LibraryOnboardingFlow({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 165,
-        // Keep 3D canvas & bottom browse-slider 100% interactive outside the Liquid Glass card!
+        // Completely remove from hit-testing & iOS UIKit compositor scroll regions during 3D placement!
+        zIndex: isTuckedFor3DPlacement ? -1 : 165,
+        visibility: isTuckedFor3DPlacement ? 'hidden' : 'visible',
         pointerEvents: 'none',
         display: 'flex',
         flexDirection: 'column',
@@ -943,14 +981,8 @@ export function LibraryOnboardingFlow({
           borderRadius: 28,
           boxShadow: 'var(--lg-shadow-float)',
           color: 'var(--lg-label)',
-          display: 'flex',
+          display: isTuckedFor3DPlacement ? 'none' : 'flex',
           flexDirection: 'column',
-          opacity: isTuckedFor3DPlacement ? 0 : 1,
-          transform: isTuckedFor3DPlacement
-            ? 'translate3d(0, 40px, 0) scale3d(0.95, 0.95, 1)'
-            : 'translate3d(0, 0, 0) scale3d(1, 1, 1)',
-          transition:
-            'opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.54s cubic-bezier(0.22, 1, 0.36, 1)',
           backfaceVisibility: 'hidden',
           WebkitBackfaceVisibility: 'hidden'
         }}
@@ -1917,7 +1949,8 @@ export function LibraryOnboardingFlow({
                     aria-label="Scan Barcode or Custom Book"
                     onClick={() => {
                       audioManager.playButtonHum();
-                      booksBaselineRef.current = booksCount;
+                      setArmedPlacementNonce(placementConfirmedNonce);
+                      pendingStarterIdRef.current = null;
                       onRequestPlacementMode(step === 'second-book' ? 'dpad' : 'glide');
                       onOpenFullAddBookScanner();
                     }}
@@ -2170,28 +2203,54 @@ export function LibraryOnboardingFlow({
             )}
 
             {/* =============================================================
-                ACT V: LIVE 3D SHELF SCROLLER TOUR (TOP-DOCKED OVER LIVE SLIDER)
+                ACT V: COMPACT TOP-DOCKED 3D SHELF SCROLLER TOUR (ZERO COVER OVERLAP)
                 ============================================================= */}
             {step === 'browse-tour' && (
               <>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <span
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div
                     style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      letterSpacing: '0.07em',
-                      textTransform: 'uppercase',
-                      color: hasTriedBrowseScroll
-                        ? 'var(--lg-accent-label)'
-                        : 'var(--lg-warm-label)'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8
                     }}
                   >
-                    {hasTriedBrowseScroll ? '✓ Shelf Scroller Active' : '3D Shelf Scroller'}
-                  </span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        letterSpacing: '0.07em',
+                        textTransform: 'uppercase',
+                        color: hasTriedBrowseScroll
+                          ? 'var(--lg-accent-label)'
+                          : 'var(--lg-warm-label)'
+                      }}
+                    >
+                      {hasTriedBrowseScroll ? '✓ Shelf Scroller Active' : '3D Shelf Scroller'}
+                    </span>
+
+                    {isBrowseMode && (
+                      <span
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          background: 'rgba(132, 169, 140, 0.18)',
+                          border: '1px solid rgba(132, 169, 140, 0.38)',
+                          color: 'var(--lg-accent-label)',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        {booksCount > 0 ? `${activeBrowseIndex + 1} / ${booksCount}` : '0 / 0'}
+                      </span>
+                    )}
+                  </div>
 
                   <div
                     style={{
-                      fontSize: 17.5,
+                      fontSize: 16.5,
                       fontWeight: 700,
                       letterSpacing: '-0.018em',
                       lineHeight: 1.2
@@ -2201,122 +2260,100 @@ export function LibraryOnboardingFlow({
                   </div>
                   <div
                     style={{
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: 'var(--lg-label-2)',
-                      lineHeight: 1.34
+                      lineHeight: 1.3
                     }}
                   >
-                    Drag the slider at the bottom—or tap <strong style={{ color: 'var(--lg-label)' }}>‹ ›</strong>—to glide smoothly from book to book.
+                    Drag the bottom slider or tap <strong style={{ color: 'var(--lg-label)' }}>‹ ›</strong> to glide between volumes.
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: '8px 11px',
-                    borderRadius: 13,
-                    background: 'rgba(var(--lg-ink), 0.055)',
-                    border: '1px solid rgba(var(--lg-ink), 0.11)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: 40,
+                      padding: '0 11px',
+                      borderRadius: 13,
+                      background: 'rgba(var(--lg-ink), 0.055)',
+                      border: '1px solid rgba(var(--lg-ink), 0.11)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8
+                    }}
+                  >
+                    <span
                       style={{
-                        fontSize: 10.5,
-                        color: 'var(--lg-label-2)',
-                        fontWeight: 600
-                      }}
-                    >
-                      {isBrowseMode ? 'Currently Focused Volume' : 'Scroller Paused'}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: 700,
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        marginTop: 1
+                        textOverflow: 'ellipsis'
                       }}
                     >
-                      {isBrowseMode
-                        ? browsedBookTitle || 'Your Shelf'
-                        : 'Tap target button below to re-open'}
-                    </div>
+                      {isBrowseMode ? browsedBookTitle || 'Your Shelf' : 'Scroller Paused'}
+                    </span>
+
+                    {!isBrowseMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioManager.playButtonHum();
+                          onSetBrowseMode(true);
+                        }}
+                        className="hig-press"
+                        style={{
+                          height: 26,
+                          padding: '0 9px',
+                          borderRadius: 999,
+                          border: '1px solid rgba(132, 169, 140, 0.45)',
+                          background: 'rgba(132, 169, 140, 0.2)',
+                          color: 'var(--lg-accent-label)',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          flexShrink: 0
+                        }}
+                      >
+                        Show
+                      </button>
+                    )}
                   </div>
 
-                  {isBrowseMode ? (
-                    <span
-                      style={{
-                        padding: '3px 9px',
-                        borderRadius: 999,
-                        background: 'rgba(132, 169, 140, 0.2)',
-                        border: '1px solid rgba(132, 169, 140, 0.42)',
-                        color: 'var(--lg-accent-label)',
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        fontVariantNumeric: 'tabular-nums',
-                        flexShrink: 0
-                      }}
-                    >
-                      {booksCount > 0 ? `${activeBrowseIndex + 1} / ${booksCount}` : '0 / 0'}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        audioManager.playButtonHum();
-                        onSetBrowseMode(true);
-                      }}
-                      className="hig-press"
-                      style={{
-                        height: 28,
-                        padding: '0 10px',
-                        borderRadius: 999,
-                        border: '1px solid rgba(132, 169, 140, 0.45)',
-                        background: 'rgba(132, 169, 140, 0.2)',
-                        color: 'var(--lg-accent-label)',
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Show Slider
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioManager.playButtonHum();
+                      navigateToStep('ready');
+                    }}
+                    className="hig-press"
+                    style={{
+                      minHeight: 40,
+                      padding: '0 16px',
+                      borderRadius: 13,
+                      border: '1px solid rgba(132, 169, 140, 0.52)',
+                      background: hasTriedBrowseScroll
+                        ? 'rgba(132, 169, 140, 0.28)'
+                        : 'rgba(132, 169, 140, 0.22)',
+                      color: 'var(--lg-accent-label)',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    Continue →
+                  </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    navigateToStep('ready');
-                  }}
-                  className="hig-press"
-                  style={{
-                    width: '100%',
-                    minHeight: 43,
-                    borderRadius: 14,
-                    border: '1px solid rgba(132, 169, 140, 0.52)',
-                    background: hasTriedBrowseScroll
-                      ? 'rgba(132, 169, 140, 0.28)'
-                      : 'rgba(132, 169, 140, 0.2)',
-                    color: 'var(--lg-accent-label)',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Continue →
-                </button>
               </>
             )}
 
             {/* =============================================================
-                ACT VI: HERO PORTRAIT FINALE OVER YOUR PLACED BOOKS
+                ACT VI: HERO PORTRAIT FINALE + OPTIONAL CREATE AN ACCOUNT
                 ============================================================= */}
             {step === 'ready' && (
               <>
@@ -2354,78 +2391,107 @@ export function LibraryOnboardingFlow({
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr 1fr',
-                    gap: 6
-                  }}
-                >
+                {/* Optional Create an Account & Cross-Device Cloud Sync Card */}
+                {!isSignedIn ? (
                   <div
                     style={{
-                      padding: '8px 6px',
-                      borderRadius: 12,
-                      background: 'rgba(var(--lg-ink), 0.045)',
-                      border: '1px solid rgba(var(--lg-ink), 0.09)',
+                      padding: '10px 11px',
+                      borderRadius: 15,
+                      background: isLight
+                        ? 'linear-gradient(135deg, rgba(132, 169, 140, 0.14) 0%, rgba(227, 168, 97, 0.12) 100%)'
+                        : 'linear-gradient(135deg, rgba(132, 169, 140, 0.15) 0%, rgba(227, 168, 97, 0.1) 100%)',
+                      border: '1px solid rgba(132, 169, 140, 0.34)',
                       display: 'flex',
-                      flexDirection: 'column',
                       alignItems: 'center',
-                      gap: 4,
-                      textAlign: 'center'
+                      justifyContent: 'space-between',
+                      gap: 10
                     }}
                   >
-                    <IconShelf3D size={15} />
-                    <span style={{ fontSize: 11, fontWeight: 600 }}>3D Spotlight</span>
-                  </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          Create an Account
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            letterSpacing: '0.04em',
+                            textTransform: 'uppercase',
+                            padding: '1.5px 6px',
+                            borderRadius: 999,
+                            background: 'rgba(var(--lg-ink), 0.08)',
+                            color: 'var(--lg-label-2)'
+                          }}
+                        >
+                          Optional
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--lg-label-2)',
+                          marginTop: 2,
+                          lineHeight: 1.3
+                        }}
+                      >
+                        Sync &amp; back up your books across devices with Email or Google.
+                      </div>
+                    </div>
 
-                  <div
-                    style={{
-                      padding: '8px 6px',
-                      borderRadius: 12,
-                      background: 'rgba(227, 168, 97, 0.1)',
-                      border: '1px solid rgba(227, 168, 97, 0.24)',
-                      color: 'var(--lg-warm-label)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 4,
-                      textAlign: 'center'
-                    }}
-                  >
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.1"
-                      strokeLinecap="round"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioManager.playButtonHum();
+                        onOpenAccountSignUp();
+                      }}
+                      className="hig-press"
+                      style={{
+                        minHeight: 36,
+                        padding: '0 12px',
+                        borderRadius: 11,
+                        border: '1px solid rgba(132, 169, 140, 0.52)',
+                        background: 'rgba(132, 169, 140, 0.24)',
+                        color: 'var(--lg-accent-label)',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                        whiteSpace: 'nowrap'
+                      }}
                     >
-                      <circle cx="12" cy="13" r="8" />
-                      <polyline points="12 9 12 13 14.8 14.8" />
-                      <line x1="10" y1="2" x2="14" y2="2" />
-                    </svg>
-                    <span style={{ fontSize: 11, fontWeight: 600 }}>Fire Timer</span>
+                      Create Account
+                    </button>
                   </div>
-
+                ) : (
                   <div
                     style={{
-                      padding: '8px 6px',
-                      borderRadius: 12,
-                      background: 'rgba(132, 169, 140, 0.12)',
-                      border: '1px solid rgba(132, 169, 140, 0.26)',
-                      color: 'var(--lg-accent-label)',
+                      padding: '9px 11px',
+                      borderRadius: 14,
+                      background: 'rgba(132, 169, 140, 0.14)',
+                      border: '1px solid rgba(132, 169, 140, 0.36)',
                       display: 'flex',
-                      flexDirection: 'column',
                       alignItems: 'center',
-                      gap: 4,
-                      textAlign: 'center'
+                      justifyContent: 'space-between',
+                      gap: 8
                     }}
                   >
-                    <IconBookOpen size={15} />
-                    <span style={{ fontSize: 11, fontWeight: 600 }}>Streaks</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: 'var(--lg-accent-label)'
+                        }}
+                      >
+                        ✓ Signed in{signedInDisplayName ? ` as ${signedInDisplayName}` : ''}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--lg-label-2)', marginTop: 1 }}>
+                        Cloud backup &amp; cross-device sync active.
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Optional Daily Reading Nudge Row */}
                 <div

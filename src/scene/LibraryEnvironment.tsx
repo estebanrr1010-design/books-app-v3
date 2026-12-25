@@ -144,7 +144,7 @@ export const SceneThemeController = React.memo(function SceneThemeController({
   return null;
 });
 
-const DEFINITIVE_SCROLLER_SCALE = 0.9;
+const DEFINITIVE_SCROLLER_SCALE = 1.08;
 
 export const CameraController = React.memo(function CameraController({
   isSelected,
@@ -417,12 +417,16 @@ export const CameraController = React.memo(function CameraController({
         wasSelected.current = false;
       }
     } else if (isBrowseMode && browsedTargetPos) {
-      // Definitive 0.90x book scroller perspective distance, centered cleanly in the safe zone
-      // between the top title pill and the bottom scrollable slider bar (with gentle pullback for tall 800+ page volumes!)
+      // Pull camera comfortably back in Perspective Browse so full book covers & neighboring spines
+      // remain completely unobstructed between the top UI / onboarding card and the bottom scroller!
+      const isTourBrowse = onboardingStage === 'browse-tour';
       const bookH = browsedTargetPos.height ?? 2.15;
       const tallScale = 1 + Math.max(0, (bookH - 2.12) * 0.25);
-      const scrollerScale = DEFINITIVE_SCROLLER_SCALE * tallScale;
-      const lookY = browsedTargetPos.y - (isMobile ? 0.08 : 0.04);
+      const tourPullback = isTourBrowse ? (isMobile ? 1.28 : 1.18) : 1.0;
+      const scrollerScale = DEFINITIVE_SCROLLER_SCALE * tallScale * tourPullback;
+      const lookY = isTourBrowse
+        ? browsedTargetPos.y + (isMobile ? 0.38 : 0.22)
+        : browsedTargetPos.y - (isMobile ? 0.04 : 0.02);
       SCRATCH_VEC_A.set(browsedTargetPos.x, lookY, 1.45);
       const camDistX = (isMobile ? 5.4 : 4.9) * scrollerScale;
       const camDistY =
@@ -932,6 +936,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   brassMaterial,
   bulbMaterial,
   highlightPullChain = false,
+  disableInteraction = false,
   pullSignal = 0,
   onToggleLamp
 }: {
@@ -939,6 +944,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   brassMaterial: THREE.MeshStandardMaterial;
   bulbMaterial: THREE.MeshBasicMaterial;
   highlightPullChain?: boolean;
+  disableInteraction?: boolean;
   pullSignal?: number;
   onToggleLamp: () => void;
 }) {
@@ -1072,6 +1078,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     <group
       position={position}
       onPointerOver={(e) => {
+        if (disableInteraction) return;
         e.stopPropagation();
         document.body.style.cursor = highlightPullChain ? 'grab' : 'pointer';
       }}
@@ -1081,6 +1088,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         }
       }}
       onPointerDown={(e) => {
+        if (disableInteraction) return;
         e.stopPropagation();
         activeDragCleanupRef.current?.();
 
@@ -1148,7 +1156,11 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       }}
     >
       {/* Invisible generous hit-box centered around the brass shade & hanging acorn chain for effortless phone touch */}
-      <mesh position={[0.24, -0.02, 0.34]} visible={false}>
+      <mesh
+        position={[0.24, -0.02, 0.34]}
+        visible={false}
+        raycast={disableInteraction ? NOOP_CURTAIN_RAYCAST : undefined}
+      >
         <boxGeometry args={[1.55, 1.55, 1.45]} />
         <meshBasicMaterial />
       </mesh>
@@ -1359,6 +1371,7 @@ export const ShelfBookend = React.memo(function ShelfBookend({
 export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLightingRig({
   totalShelves,
   isSelected,
+  isPickingPosition = false,
   isMobile,
   lampMood,
   studyDimmed = false,
@@ -1369,6 +1382,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 }: {
   totalShelves: number;
   isSelected: boolean;
+  isPickingPosition?: boolean;
   isMobile: boolean;
   lampMood: LampMood;
   studyDimmed?: boolean;
@@ -1588,6 +1602,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[-4.2, topCrownY + 0.14, 0.98]}
         brassMaterial={brassMaterial}
         bulbMaterial={lampBulbMaterial}
+        disableInteraction={isPickingPosition}
         onToggleLamp={onToggleLampMood}
       />
       <BookcaseLamp
@@ -1595,6 +1610,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         brassMaterial={brassMaterial}
         bulbMaterial={lampBulbMaterial}
         highlightPullChain={studyDimmed}
+        disableInteraction={isPickingPosition}
         pullSignal={lampPullSignal}
         onToggleLamp={onToggleLampMood}
       />
@@ -1602,6 +1618,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[4.2, topCrownY + 0.14, 0.98]}
         brassMaterial={brassMaterial}
         bulbMaterial={lampBulbMaterial}
+        disableInteraction={isPickingPosition}
         onToggleLamp={onToggleLampMood}
       />
 
@@ -2176,6 +2193,18 @@ export function GlidedPlacementPlane({
   onEndDrag: () => void;
 }) {
   const isPointerDown = useRef(false);
+  const latestSlotRef = useRef<{ row: number; slot: number } | null>(hoveredPlacement);
+  const windowCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    latestSlotRef.current = hoveredPlacement;
+  }, [hoveredPlacement]);
+
+  useEffect(() => {
+    return () => {
+      windowCleanupRef.current?.();
+    };
+  }, []);
 
   const calculatePlacement = (point: THREE.Vector3) => {
     let closestRow = 0;
@@ -2217,42 +2246,80 @@ export function GlidedPlacementPlane({
 
   return (
     <mesh
-      position={[0, 0, 1.55]}
+      position={[0, 0, 1.65]}
       onPointerDown={(e) => {
         e.stopPropagation();
+        windowCleanupRef.current?.();
         isPointerDown.current = true;
         onStartDrag();
         if (e.point) {
           const res = calculatePlacement(e.point);
+          latestSlotRef.current = res;
           onHoverSlot(res);
           if (!isMobile) {
+            isPointerDown.current = false;
+            onEndDrag();
             onConfirmPlacement(res.row, res.slot);
+            return;
           }
         }
+
+        // Guarantee touch release places the book cleanly even if the user lifts their finger near the
+        // screen edge, over the held 3D book, or where iOS Safari dispatches pointercancel!
+        const finishTouchDrag = (ev: PointerEvent) => {
+          windowCleanupRef.current?.();
+          if (!isPointerDown.current) return;
+          isPointerDown.current = false;
+          onEndDrag();
+
+          // Ignore release if the user explicitly tapped a bottom placement dock button (mode switch or ✕ cancel)
+          const targetEl = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+          if (targetEl?.closest?.('button')) {
+            return;
+          }
+
+          const finalSlot = latestSlotRef.current;
+          if (finalSlot) {
+            onConfirmPlacement(finalSlot.row, finalSlot.slot);
+          }
+        };
+
+        const cleanup = () => {
+          window.removeEventListener('pointerup', finishTouchDrag);
+          window.removeEventListener('pointercancel', finishTouchDrag);
+          windowCleanupRef.current = null;
+        };
+        window.addEventListener('pointerup', finishTouchDrag, { passive: true });
+        window.addEventListener('pointercancel', finishTouchDrag, { passive: true });
+        windowCleanupRef.current = cleanup;
       }}
       onPointerMove={(e) => {
         if (e.point) {
           if (!isMobile || isPointerDown.current) {
             e.stopPropagation();
             const res = calculatePlacement(e.point);
+            latestSlotRef.current = res;
             onHoverSlot(res);
           }
         }
       }}
       onPointerUp={(e) => {
         e.stopPropagation();
-        if (isMobile && isPointerDown.current && hoveredPlacement) {
-          onConfirmPlacement(hoveredPlacement.row, hoveredPlacement.slot);
+        windowCleanupRef.current?.();
+        if (isMobile && isPointerDown.current) {
+          isPointerDown.current = false;
+          onEndDrag();
+          const finalSlot = latestSlotRef.current ?? hoveredPlacement;
+          if (finalSlot) {
+            onConfirmPlacement(finalSlot.row, finalSlot.slot);
+          }
+          return;
         }
         isPointerDown.current = false;
         onEndDrag();
       }}
-      onPointerCancel={() => {
-        isPointerDown.current = false;
-        onEndDrag();
-      }}
     >
-      <planeGeometry args={[SHELF_WIDTH + 4, totalShelves * SHELF_HEIGHT_GAP + 4]} />
+      <planeGeometry args={[SHELF_WIDTH + 12, totalShelves * SHELF_HEIGHT_GAP + 12]} />
       <meshBasicMaterial transparent opacity={0} depthWrite={false} />
     </mesh>
   );

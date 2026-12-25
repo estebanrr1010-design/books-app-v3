@@ -191,6 +191,8 @@ export function UserAccountModal({
   uiPillBorder,
   authSnapshot,
   localCounts,
+  initialTab = 'signup',
+  backLabel = '‹ Settings',
   onBackToSettings,
   onClose
 }: {
@@ -199,6 +201,8 @@ export function UserAccountModal({
   uiPillBorder: string;
   authSnapshot: CloudAuthSnapshot;
   localCounts: { books: number; shelves: number; entries: number; sessions: number };
+  initialTab?: 'signin' | 'signup';
+  backLabel?: string;
   onBackToSettings: () => void;
   onClose: () => void;
 }) {
@@ -206,11 +210,13 @@ export function UserAccountModal({
 
   return (
     <UserAccountModalInner
-      key={authSnapshot.user?.id || 'guest'}
+      key={`${authSnapshot.user?.id || 'guest'}-${initialTab}`}
       isLight={isLight}
       uiPillBorder={uiPillBorder}
       authSnapshot={authSnapshot}
       localCounts={localCounts}
+      initialTab={initialTab}
+      backLabel={backLabel}
       onBackToSettings={onBackToSettings}
       onClose={onClose}
     />
@@ -222,6 +228,8 @@ function UserAccountModalInner({
   uiPillBorder,
   authSnapshot,
   localCounts,
+  initialTab,
+  backLabel,
   onBackToSettings,
   onClose
 }: {
@@ -229,12 +237,14 @@ function UserAccountModalInner({
   uiPillBorder: string;
   authSnapshot: CloudAuthSnapshot;
   localCounts: { books: number; shelves: number; entries: number; sessions: number };
+  initialTab: 'signin' | 'signup';
+  backLabel: string;
   onBackToSettings: () => void;
   onClose: () => void;
 }) {
   const { user, syncStatus, lastSyncedAt, syncError, oauthConfig } = authSnapshot;
 
-  const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signup');
+  const [authTab, setAuthTab] = useState<'signin' | 'signup'>(initialTab);
   const [displayName, setDisplayName] = useState<string>(() => user?.displayName || '');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
@@ -505,7 +515,7 @@ function UserAccountModalInner({
                 gap: 4
               }}
             >
-              ‹ Settings
+              {backLabel}
             </button>
             <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em' }}>
               {user ? 'User Settings' : 'Account'}
