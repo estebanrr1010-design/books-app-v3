@@ -2054,15 +2054,15 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         return;
       }
 
-      const defocusAmount = THREE.MathUtils.clamp(dofBlurProgressRef.current, 0, 1.25);
-      const entryBlend = smoothstepRange(0.01, 0.14, defocusAmount);
+      const defocusAmount = THREE.MathUtils.clamp(dofBlurProgressRef.current, 0, 1.0);
+      const entryBlend = smoothstepRange(0.02, 0.24, defocusAmount);
       const activeTier = quality?.tier ?? 'high';
 
-      // Phase-locked 1:1 60/120fps capture on EVERY frame whenever the camera is moving (0 background slip or jitter!),
-      // and 60/120fps on High/Balanced at the table so crackling firelight bokeh stays silky smooth!
-      const shouldCaptureEveryFrame = isCamMoving || activeTier !== 'low';
+      // Phase-locked 1:1 capture while the camera is moving (0 flight parallax jitter!),
+      // and lightweight 20fps refresh once stationary at the table (0 slip since camera/table are still, 50% lower GPU load!).
+      const stationaryInterval = activeTier === 'low' ? 1 / 14 : 1 / 20;
       dofCaptureAccumRef.current += dt;
-      if (shouldCaptureEveryFrame || dofCaptureAccumRef.current >= 1 / 30) {
+      if (isCamMoving || dofCaptureAccumRef.current >= stationaryInterval) {
         dofCaptureAccumRef.current = 0;
 
         studyBackdropGroupRef.current.visible = includeParlorBackdrop;
@@ -2349,12 +2349,12 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Quick, lush optical rack-focus (u = 0.02 -> 0.24) behind the razor-sharp flying book,
-      // using wide geometric hemisphere visibility so neither parlor nor shelf ever pops in/out mid-FOV!
-      const arrivalTableBlur = smoothstepRange(0.02, 0.24, u) * 1.15;
+      // Subtle, natural rack-focus (u = 0.08 -> 0.34) so background is gently, slightly out of focus,
+      // with tight true-FOV frustum culling so shelf and parlor aren't rendered simultaneously across the whole flight!
+      const arrivalTableBlur = smoothstepRange(0.08, 0.34, u) * 0.68;
       camera.getWorldDirection(camForwardScratch);
-      const canSeeMainShelf = camForwardScratch.z < 0.72;
-      const canSeeParlor = camForwardScratch.z > -0.72;
+      const canSeeMainShelf = camForwardScratch.z < 0.38;
+      const canSeeParlor = camForwardScratch.z > -0.38;
       applyBackdropDofAfterCamera(true, arrivalTableBlur, canSeeMainShelf, canSeeParlor);
 
       if (u >= 1 && !completedToTableRef.current) {
@@ -2446,8 +2446,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Keep background behind & around the table softly out of focus during Timer / Stopwatch choice too (shelf culled behind camera)!
-      applyBackdropDofAfterCamera(camBlend < 0.998, 1.06, false, true);
+      // Keep background behind & around the table slightly out of focus during Timer / Stopwatch choice (shelf culled behind camera)!
+      applyBackdropDofAfterCamera(camBlend < 0.998, 0.64, false, true);
       return;
     }
 
@@ -2484,8 +2484,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Always keep the cozy curved parlor behind the table softly out of focus during active reading & stop confirmation (shelf culled behind camera)!
-      applyBackdropDofAfterCamera(camBlend < 0.998, 1.22, false, true);
+      // Keep the cozy curved parlor behind the table gently, slightly out of focus during active reading (shelf culled behind camera)!
+      applyBackdropDofAfterCamera(camBlend < 0.998, 0.72, false, true);
       return;
     }
 
@@ -2516,7 +2516,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         curLookTargetRef.current.lerpVectors(stageStartLookRef.current, camGoalLook, closeBlend);
         lookMat.lookAt(camera.position, curLookTargetRef.current, VEC_LOCAL_X_TO_UP);
         camera.quaternion.setFromRotationMatrix(lookMat);
-        applyBackdropDofAfterCamera(true, 1.06, false, true);
+        applyBackdropDofAfterCamera(true, 0.64, false, true);
         return;
       }
 
@@ -2585,11 +2585,11 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Maintain smooth optical bokeh while departing the table, pulling focus smoothly back onto the shelf near arrival (u = 0.72 -> 0.96)!
-      const departTableBlur = (1 - smoothstepRange(0.72, 0.96, u)) * 1.15;
+      // Maintain gentle slight out-of-focus look while departing the table, pulling focus smoothly back onto the shelf near arrival!
+      const departTableBlur = (1 - smoothstepRange(0.68, 0.94, u)) * 0.68;
       camera.getWorldDirection(camForwardScratch);
-      const canSeeMainShelf = camForwardScratch.z < 0.72;
-      const canSeeParlor = camForwardScratch.z > -0.72;
+      const canSeeMainShelf = camForwardScratch.z < 0.38;
+      const canSeeParlor = camForwardScratch.z > -0.38;
       applyBackdropDofAfterCamera(true, departTableBlur, canSeeMainShelf, canSeeParlor);
 
       if (u >= 1 && !completedToShelfRef.current) {
@@ -2727,12 +2727,13 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         decay={1.24}
       />
 
-      {/* Fullscreen clip-space Depth-of-Field quad (opaque renderOrder -50, depthWrite false) so sharp foreground book & table render seamlessly on top! */}
+      {/* Fullscreen clip-space Depth-of-Field quad (opaque renderOrder -50, depthWrite false, raycast disabled!) */}
       <mesh
         ref={dofQuadMeshRef}
         visible={false}
         renderOrder={-50}
         frustumCulled={false}
+        raycast={NOOP_RAYCAST}
         geometry={dofPipeline.quadGeom}
         material={dofPipeline.compositeMat}
       />
@@ -3472,7 +3473,11 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         <group
           ref={tableOpenBookGroupRef}
           position={[0, tableTopY + 0.098, TABLE_CENTER_Z]}
-          visible={false}
+          visible={
+            stage === 'choosing-mode' ||
+            stage === 'reading-active' ||
+            stage === 'confirm-stop'
+          }
         >
           {/* Hardcover Rounded Spine Casing & Woven Head/Tailbands (Hidden for Paperbacks!) */}
           <group ref={spineBackstripMeshRef} visible={bookSpec.isHardcover}>
@@ -3593,17 +3598,22 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
             receiveShadow
             frustumCulled={false}
             onPointerOver={(e) => {
-              if (stage !== 'choosing-mode') return;
+              if (stage !== 'choosing-mode' || e.pointerType === 'touch') return;
               e.stopPropagation();
               setHoveredChoice('timer');
               document.body.style.cursor = 'pointer';
             }}
-            onPointerOut={() => {
-              if (stage !== 'choosing-mode') return;
+            onPointerOut={(e) => {
+              if (stage !== 'choosing-mode' || e.pointerType === 'touch') return;
               setHoveredChoice((prev) => (prev === 'timer' ? null : prev));
               document.body.style.cursor = 'default';
             }}
             onPointerDown={(e) => {
+              if (stage !== 'choosing-mode') return;
+              e.stopPropagation();
+              triggerChoiceSelection('timer');
+            }}
+            onClick={(e) => {
               if (stage !== 'choosing-mode') return;
               e.stopPropagation();
               triggerChoiceSelection('timer');
@@ -3618,17 +3628,22 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
             receiveShadow
             frustumCulled={false}
             onPointerOver={(e) => {
-              if (stage !== 'choosing-mode') return;
+              if (stage !== 'choosing-mode' || e.pointerType === 'touch') return;
               e.stopPropagation();
               setHoveredChoice('stopwatch');
               document.body.style.cursor = 'pointer';
             }}
-            onPointerOut={() => {
-              if (stage !== 'choosing-mode') return;
+            onPointerOut={(e) => {
+              if (stage !== 'choosing-mode' || e.pointerType === 'touch') return;
               setHoveredChoice((prev) => (prev === 'stopwatch' ? null : prev));
               document.body.style.cursor = 'default';
             }}
             onPointerDown={(e) => {
+              if (stage !== 'choosing-mode') return;
+              e.stopPropagation();
+              triggerChoiceSelection('stopwatch');
+            }}
+            onClick={(e) => {
               if (stage !== 'choosing-mode') return;
               e.stopPropagation();
               triggerChoiceSelection('stopwatch');
@@ -3678,6 +3693,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   );
 });
 
+const NOOP_RAYCAST = () => null;
 const SCRATCH_BASIS_MAT = new THREE.Matrix4();
 const VEC_LOCAL_X_TO_UP = new THREE.Vector3(0, 1, 0);
 const VEC_LOCAL_Y_TO_NORTH = new THREE.Vector3(0, 0, 1);

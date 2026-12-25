@@ -151,6 +151,15 @@ export interface LiveBookPose {
   scale: number;
 }
 
+export interface SceneBookInteractionState {
+  hasSelection: boolean;
+  isBlocked: boolean;
+}
+
+const NOOP_BOOK_RAYCAST = () => null;
+const SHARED_BOOK_HITBOX_GEOM = new THREE.BoxGeometry(1, 1, 1);
+const SHARED_BOOK_HITBOX_MAT = new THREE.MeshBasicMaterial({ visible: false });
+
 export interface BookMeshProps {
   book: SavedBook;
   shelfX: number;
@@ -174,6 +183,7 @@ export interface BookMeshProps {
   isBrowseMode: boolean;
   isMobile: boolean;
   hasSelection: boolean;
+  sceneInteractionRef?: React.MutableRefObject<SceneBookInteractionState>;
   keepShelfVisibleOnSelect?: boolean;
   shadowsEnabled?: boolean;
   livePosesRef?: React.MutableRefObject<Map<number, LiveBookPose>>;
@@ -209,6 +219,7 @@ export const BookMesh = React.memo(function BookMesh({
   isBrowseMode,
   isMobile,
   hasSelection,
+  sceneInteractionRef,
   keepShelfVisibleOnSelect = false,
   shadowsEnabled = true,
   livePosesRef,
@@ -221,6 +232,7 @@ export const BookMesh = React.memo(function BookMesh({
   onTurnOpenPage
 }: BookMeshProps) {
   const groupRef = useRef<THREE.Group>(null!);
+  const hitMeshRef = useRef<THREE.Mesh>(null!);
   const closedBodyRef = useRef<THREE.Group>(null!);
   const openSpreadRef = useRef<THREE.Group>(null!);
   const leftWingRef = useRef<THREE.Group>(null!);
@@ -275,15 +287,19 @@ export const BookMesh = React.memo(function BookMesh({
   }, []);
 
   useEffect(() => {
-    if (groupRef.current) {
-      // Disable raycasting on ALL books while placing/moving, or on background books while one is selected!
-      const blockRaycast = isPlacing || isEditingOrAdding || (hasSelection && !isSelected);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (groupRef.current as any).raycast = blockRaycast
-        ? () => null
+    if (hitMeshRef.current) {
+      const liveHasSelection = sceneInteractionRef
+        ? sceneInteractionRef.current.hasSelection
+        : hasSelection;
+      const liveBlocked = sceneInteractionRef
+        ? sceneInteractionRef.current.isBlocked
+        : isEditingOrAdding;
+      const blockRaycast = isPlacing || liveBlocked || (liveHasSelection && !isSelected);
+      hitMeshRef.current.raycast = blockRaycast
+        ? NOOP_BOOK_RAYCAST
         : THREE.Mesh.prototype.raycast;
     }
-  }, [isPlacing, isEditingOrAdding, hasSelection, isSelected]);
+  }, [isPlacing, isEditingOrAdding, hasSelection, isSelected, sceneInteractionRef]);
 
   useEffect(() => {
     if (!book.coverDataUrl && book.coverUrl) {
@@ -876,10 +892,25 @@ export const BookMesh = React.memo(function BookMesh({
   useFrame((state, delta) => {
     if (!groupRef.current) return;
 
+    const liveHasSelection = sceneInteractionRef
+      ? sceneInteractionRef.current.hasSelection
+      : hasSelection;
+    const liveBlocked = sceneInteractionRef
+      ? sceneInteractionRef.current.isBlocked
+      : isEditingOrAdding;
+
+    if (hitMeshRef.current) {
+      const blockHit = isPlacing || liveBlocked || (liveHasSelection && !isSelected);
+      const desiredRaycast = blockHit ? NOOP_BOOK_RAYCAST : THREE.Mesh.prototype.raycast;
+      if (hitMeshRef.current.raycast !== desiredRaycast) {
+        hitMeshRef.current.raycast = desiredRaycast;
+      }
+    }
+
     // Fast O(1) early-exit when resting statically on the shelf (0 vector math, 0 material loops across idle library!)
     const targetOpacity =
-      hasSelection && !isSelected && !isPlacing && !keepShelfVisibleOnSelect ? 0.0 : 1.0;
-    const canRipple = !hasSelection && !isEditingOrAdding && !isPlacing;
+      liveHasSelection && !isSelected && !isPlacing && !keepShelfVisibleOnSelect ? 0.0 : 1.0;
+    const canRipple = !liveHasSelection && !liveBlocked && !isPlacing;
     const isPrimaryElevated = canRipple && (isHovered || isHighlighted);
     const isNeighborRipple = canRipple && !isPrimaryElevated && isNeighborHovered && !isBrowseMode;
     const canFastExitOnShelf =
@@ -1156,68 +1187,95 @@ export const BookMesh = React.memo(function BookMesh({
   return (
     <group
       ref={groupRef}
-      userData={{ isSelectedBook: isSelected }}
-      onPointerOver={(e) => {
-        if (isPlacing || isEditingOrAdding || book.id === undefined) return;
-        e.stopPropagation();
-        onHover(book.id);
-      }}
-      onPointerOut={() => {
-        if (isPlacing || isEditingOrAdding || book.id === undefined) return;
-        onUnhover(book.id);
-      }}
-      onPointerDown={(e) => {
-        if (isDeleting || isPlacing || isEditingOrAdding || book.id === undefined) return;
-        e.stopPropagation();
-
-        if (isSelected) {
-          isDraggingInspect.current = true;
-          pointerDownPos.current = { x: e.clientX, y: e.clientY };
-          lastDragPos.current = { x: e.clientX, y: e.clientY };
-        } else {
-          inspectRot.current = { x: 0, y: 0 };
-          onSelect(book.id);
-        }
-      }}
-      onPointerMove={(e) => {
-        if (isSelected && isDraggingInspect.current) {
+      userData={{ isBookRoot: true, isSelectedBook: isSelected }}
+    >
+      {/* Dedicated 12-triangle invisible bounding-box raycast target (eliminates raycasting 7 high-poly visual meshes per book!) */}
+      <mesh
+        ref={hitMeshRef}
+        geometry={SHARED_BOOK_HITBOX_GEOM}
+        material={SHARED_BOOK_HITBOX_MAT}
+        scale={[
+          isBookOpen ? depth * 1.96 : thickness,
+          height,
+          isBookOpen ? Math.max(0.32, thickness * 1.6) : depth
+        ]}
+        onPointerOver={(e) => {
+          if (e.pointerType === 'touch') return;
+          const liveHasSelection = sceneInteractionRef
+            ? sceneInteractionRef.current.hasSelection
+            : hasSelection;
+          const liveBlocked = sceneInteractionRef
+            ? sceneInteractionRef.current.isBlocked
+            : isEditingOrAdding;
+          if (isPlacing || liveBlocked || liveHasSelection || book.id === undefined) return;
           e.stopPropagation();
-          const dx = e.clientX - lastDragPos.current.x;
-          const dy = e.clientY - lastDragPos.current.y;
-          inspectRot.current.y += dx * 0.0075;
-          inspectRot.current.x += dy * 0.0075;
-          lastDragPos.current = { x: e.clientX, y: e.clientY };
-        }
-      }}
-      onPointerUp={(e) => {
-        if (isSelected) {
+          onHover(book.id);
+        }}
+        onPointerOut={(e) => {
+          if (e.pointerType === 'touch') return;
+          const liveBlocked = sceneInteractionRef
+            ? sceneInteractionRef.current.isBlocked
+            : isEditingOrAdding;
+          if (isPlacing || liveBlocked || book.id === undefined) return;
+          onUnhover(book.id);
+        }}
+        onPointerDown={(e) => {
+          const liveBlocked = sceneInteractionRef
+            ? sceneInteractionRef.current.isBlocked
+            : isEditingOrAdding;
+          if (isDeleting || isPlacing || liveBlocked || book.id === undefined) return;
           e.stopPropagation();
-          const moved = Math.hypot(
-            e.clientX - pointerDownPos.current.x,
-            e.clientY - pointerDownPos.current.y
-          );
-          isDraggingInspect.current = false;
 
-          // Tap directly on left/right 3D open page to turn pages!
-          if (isBookOpen && moved < 6 && onTurnOpenPage && groupRef.current) {
-            const localPt = groupRef.current.worldToLocal(e.point.clone());
-            // In book-local coordinates (with R_y(PI) facing camera), -X is right side of screen, +X is left side!
-            if (localPt.x < -0.12) {
-              onTurnOpenPage(1);
-            } else if (localPt.x > 0.12) {
-              onTurnOpenPage(-1);
+          if (isSelected) {
+            isDraggingInspect.current = true;
+            pointerDownPos.current = { x: e.clientX, y: e.clientY };
+            lastDragPos.current = { x: e.clientX, y: e.clientY };
+          } else {
+            inspectRot.current = { x: 0, y: 0 };
+            onSelect(book.id);
+          }
+        }}
+        onPointerMove={(e) => {
+          if (isSelected && isDraggingInspect.current) {
+            e.stopPropagation();
+            const dx = e.clientX - lastDragPos.current.x;
+            const dy = e.clientY - lastDragPos.current.y;
+            inspectRot.current.y += dx * 0.0075;
+            inspectRot.current.x += dy * 0.0075;
+            lastDragPos.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        onPointerUp={(e) => {
+          if (isSelected) {
+            e.stopPropagation();
+            const moved = Math.hypot(
+              e.clientX - pointerDownPos.current.x,
+              e.clientY - pointerDownPos.current.y
+            );
+            isDraggingInspect.current = false;
+
+            // Tap directly on left/right 3D open page to turn pages!
+            if (isBookOpen && moved < 6 && onTurnOpenPage && groupRef.current) {
+              const localPt = groupRef.current.worldToLocal(e.point.clone());
+              // In book-local coordinates (with R_y(PI) facing camera), -X is right side of screen, +X is left side!
+              if (localPt.x < -0.12) {
+                onTurnOpenPage(1);
+              } else if (localPt.x > 0.12) {
+                onTurnOpenPage(-1);
+              }
             }
           }
-        }
-      }}
-      onPointerCancel={() => {
-        isDraggingInspect.current = false;
-      }}
-    >
-      {/* CLOSED PHYSICAL BOOK BODY */}
+        }}
+        onPointerCancel={() => {
+          isDraggingInspect.current = false;
+        }}
+      />
+
+      {/* CLOSED PHYSICAL BOOK BODY (Raycast disabled on all high-poly visual meshes!) */}
       <group ref={closedBodyRef}>
         {!isHardcover && paperbackGeom && (
           <mesh
+            raycast={NOOP_BOOK_RAYCAST}
             geometry={paperbackGeom}
             material={paperbackMaterialArray}
             castShadow={shadowsEnabled}
@@ -1228,6 +1286,7 @@ export const BookMesh = React.memo(function BookMesh({
         {isHardcover && hardcoverDimensions && (
           <group>
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[0, 0, hardcoverDimensions.pagesZ]}
               material={[
                 materialBundle.endpaperMat,
@@ -1250,6 +1309,7 @@ export const BookMesh = React.memo(function BookMesh({
             </mesh>
 
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[0, hardcoverDimensions.pagesH / 2 + 0.012, hardcoverDimensions.spineCenterZ - 0.022]}
               rotation={[0, 0, Math.PI / 2]}
               material={materialBundle.headbandMat}
@@ -1257,6 +1317,7 @@ export const BookMesh = React.memo(function BookMesh({
               <cylinderGeometry args={[0.015, 0.015, hardcoverDimensions.pagesW, 10]} />
             </mesh>
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[0, -hardcoverDimensions.pagesH / 2 - 0.012, hardcoverDimensions.spineCenterZ - 0.022]}
               rotation={[0, 0, Math.PI / 2]}
               material={materialBundle.headbandMat}
@@ -1265,6 +1326,7 @@ export const BookMesh = React.memo(function BookMesh({
             </mesh>
 
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[
                 thickness / 2 - hardcoverDimensions.boardThickness / 2,
                 0,
@@ -1291,6 +1353,7 @@ export const BookMesh = React.memo(function BookMesh({
             </mesh>
 
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[
                 -(thickness / 2) + hardcoverDimensions.boardThickness / 2,
                 0,
@@ -1318,6 +1381,7 @@ export const BookMesh = React.memo(function BookMesh({
 
             {hardcoverSpineGeom && (
               <mesh
+                raycast={NOOP_BOOK_RAYCAST}
                 position={[0, 0, hardcoverDimensions.spineCenterZ]}
                 geometry={hardcoverSpineGeom}
                 material={[
@@ -1337,7 +1401,12 @@ export const BookMesh = React.memo(function BookMesh({
 
         {showRibbon && (
           <group position={[0, -pageHeight / 2 + 0.01, isHardcover ? depth / 2 - 0.16 : -depth / 2 + 0.18]}>
-            <mesh position={[0, -0.06, 0.05]} rotation={[0.35, 0, 0.08]} material={materialBundle.ribbonMat}>
+            <mesh
+              raycast={NOOP_BOOK_RAYCAST}
+              position={[0, -0.06, 0.05]}
+              rotation={[0.35, 0, 0.08]}
+              material={materialBundle.ribbonMat}
+            >
               <planeGeometry args={[0.048, 0.16]} />
             </mesh>
           </group>
@@ -1349,6 +1418,7 @@ export const BookMesh = React.memo(function BookMesh({
         <group ref={openSpreadRef} visible={false}>
           {/* Curved Outer Spine Shell cradling the back of the shared binding crease */}
           <mesh
+            raycast={NOOP_BOOK_RAYCAST}
             position={[0, 0, gutterZ + 0.016]}
             rotation={[0, -Math.PI / 2, 0]}
             material={materialBundle.jacketTrimMat}
@@ -1370,6 +1440,7 @@ export const BookMesh = React.memo(function BookMesh({
 
           {/* Silk Bookmark Ribbon tucked directly into the shared central binding crease */}
           <mesh
+            raycast={NOOP_BOOK_RAYCAST}
             position={[0, -0.04, gutterZ - 0.004]}
             rotation={[0, Math.PI, 0.02]}
             material={materialBundle.ribbonMat}
@@ -1380,6 +1451,7 @@ export const BookMesh = React.memo(function BookMesh({
           {/* Animated 3D Flipping Page Sheet pivoting around the exact same (0, 0, gutterZ) line! */}
           <mesh
             ref={flipSheetRef}
+            raycast={NOOP_BOOK_RAYCAST}
             position={[0, 0, gutterZ]}
             geometry={openGeoms.rightPage}
             material={openPageMaterials.flipMat}
@@ -1390,6 +1462,7 @@ export const BookMesh = React.memo(function BookMesh({
           <group ref={leftWingRef} position={[0, 0, gutterZ]}>
             {/* Seamless Left Reading Page stemming from (0, y, 0) */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               geometry={openGeoms.leftPage}
               material={openPageMaterials.leftMat}
               receiveShadow
@@ -1397,6 +1470,7 @@ export const BookMesh = React.memo(function BookMesh({
 
             {/* Tapered Left Page Block flush behind reading page */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[0.002, 0, 0]}
               geometry={openGeoms.leftBlock}
               material={[
@@ -1413,6 +1487,7 @@ export const BookMesh = React.memo(function BookMesh({
 
             {/* Outer Front Cover Board behind page block */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[wingPageThick + wingCoverThick / 2 - 0.006, 0, -openBoardDepth / 2]}
               material={[
                 materialBundle.frontMat,
@@ -1433,6 +1508,7 @@ export const BookMesh = React.memo(function BookMesh({
           <group ref={rightWingRef} position={[0, 0, gutterZ]}>
             {/* Seamless Right Reading Page stemming from (0, y, 0) */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               geometry={openGeoms.rightPage}
               material={openPageMaterials.rightMat}
               receiveShadow
@@ -1440,6 +1516,7 @@ export const BookMesh = React.memo(function BookMesh({
 
             {/* Tapered Right Page Block flush behind reading page */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[-0.002, 0, 0]}
               geometry={openGeoms.rightBlock}
               material={[
@@ -1456,6 +1533,7 @@ export const BookMesh = React.memo(function BookMesh({
 
             {/* Outer Back Cover Board behind page block */}
             <mesh
+              raycast={NOOP_BOOK_RAYCAST}
               position={[-(wingPageThick + wingCoverThick / 2 - 0.006), 0, -openBoardDepth / 2]}
               material={[
                 materialBundle.endpaperMat,

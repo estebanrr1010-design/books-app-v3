@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { QualityTier } from './devicePerformance';
 
-const PYRAMID_VERTEX_SHADER = /* glsl */ `
+const DEFOCUS_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
@@ -10,18 +10,18 @@ const PYRAMID_VERTEX_SHADER = /* glsl */ `
 `;
 
 /**
- * Pass 1 (sceneRT -> down1RT):
- * 13-tap Jiménez anti-flicker downsample (5 overlapping 2x2 bilinear quads = 36 source texels).
- * Eliminates sub-pixel temporal crawl/shimmer on thin book spines, wood joints & fairy lights.
+ * Pass 1 (sceneRT ~1.0x CSS -> soft1RT ~0.55x CSS):
+ * 13-tap Jiménez anti-aliased prefilter downsample.
+ * Smooths sub-pixel edges (thin book spines, wood grain, sconces) without needing costly 4x MSAA or HalfFloat buffers!
  */
-const DOWNSAMPLE_PREFILTER_FRAGMENT_SHADER = /* glsl */ `
+const PREFILTER_DOWNSAMPLE_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uInputTex;
   uniform vec2 uTexelSize;
   varying vec2 vUv;
 
   vec3 softCompressHighlights(vec3 c) {
     float peak = max(c.r, max(c.g, c.b));
-    return c / (1.0 + max(0.0, peak - 1.45) * 0.38);
+    return c / (1.0 + max(0.0, peak - 1.55) * 0.32);
   }
 
   vec3 tap(vec2 offset) {
@@ -30,19 +30,19 @@ const DOWNSAMPLE_PREFILTER_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    vec3 a = tap(vec2(-2.0,  2.0));
-    vec3 b = tap(vec2( 0.0,  2.0));
-    vec3 c = tap(vec2( 2.0,  2.0));
-    vec3 d = tap(vec2(-2.0,  0.0));
+    vec3 a = tap(vec2(-1.5,  1.5));
+    vec3 b = tap(vec2( 0.0,  1.5));
+    vec3 c = tap(vec2( 1.5,  1.5));
+    vec3 d = tap(vec2(-1.5,  0.0));
     vec3 e = tap(vec2( 0.0,  0.0));
-    vec3 f = tap(vec2( 2.0,  0.0));
-    vec3 g = tap(vec2(-2.0, -2.0));
-    vec3 h = tap(vec2( 0.0, -2.0));
-    vec3 i = tap(vec2( 2.0, -2.0));
-    vec3 j = tap(vec2(-1.0,  1.0));
-    vec3 k = tap(vec2( 1.0,  1.0));
-    vec3 l = tap(vec2(-1.0, -1.0));
-    vec3 m = tap(vec2( 1.0, -1.0));
+    vec3 f = tap(vec2( 1.5,  0.0));
+    vec3 g = tap(vec2(-1.5, -1.5));
+    vec3 h = tap(vec2( 0.0, -1.5));
+    vec3 i = tap(vec2( 1.5, -1.5));
+    vec3 j = tap(vec2(-0.75,  0.75));
+    vec3 k = tap(vec2( 0.75,  0.75));
+    vec3 l = tap(vec2(-0.75, -0.75));
+    vec3 m = tap(vec2( 0.75, -0.75));
 
     vec3 centerQuad = (j + k + l + m) * 0.125;
     vec3 outerQuads = (
@@ -57,92 +57,63 @@ const DOWNSAMPLE_PREFILTER_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
- * Passes 2, 3 & 4 (down1RT -> down2RT -> down3RT -> down4RT):
- * Radially isotropic 9-tap Gaussian-Kawase downsample (center*4 + 4 diagonals*2 + 4 cardinals*1) / 16
- * so point highlights bloom into round optical circles rather than boxy diamonds.
+ * Pass 2 (soft1RT -> soft2RT at ~0.55x CSS):
+ * Single radially isotropic 13-tap circular optical lens defocus disk (~2.5 - 3.6 CSS pt radius).
+ * Keeps bookshelves, spines, armchair, rug & hearth clearly recognizable — just gently, smoothly out of focus!
  */
-const ISOTROPIC_KAWASE_DOWN_FRAGMENT_SHADER = /* glsl */ `
+const GENTLE_LENS_DEFOCUS_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uInputTex;
   uniform vec2 uTexelSize;
-  uniform float uSpread;
+  uniform float uRadius;
   varying vec2 vUv;
 
   vec3 tap(vec2 offset) {
-    vec2 p = clamp(vUv + offset * uTexelSize * uSpread, vec2(0.004), vec2(0.996));
+    vec2 p = clamp(vUv + offset * uTexelSize * uRadius, vec2(0.0025), vec2(0.9975));
     return texture2D(uInputTex, p).rgb;
   }
 
   void main() {
-    vec3 sum = tap(vec2(0.0, 0.0)) * 4.0;
-    sum += tap(vec2(-1.0, -1.0)) * 2.0;
-    sum += tap(vec2( 1.0, -1.0)) * 2.0;
-    sum += tap(vec2(-1.0,  1.0)) * 2.0;
-    sum += tap(vec2( 1.0,  1.0)) * 2.0;
-    sum += tap(vec2(-1.45,  0.0));
-    sum += tap(vec2( 1.45,  0.0));
-    sum += tap(vec2( 0.0, -1.45));
-    sum += tap(vec2( 0.0,  1.45));
-    gl_FragColor = vec4(sum * 0.0625, 1.0);
-  }
-`;
-
-/**
- * Passes 5, 6 & 7 (Progressive Rack-Focus 3x3 Tent Upsample Cascade: down4 -> up3 -> up2 -> up1):
- * Three cascaded 9-tap 3x3 Tent Filters ([1,2,1; 2,4,2; 1,2,1] / 16) with progressive mip blending
- * continuously widen the true optical circle of confusion (0 -> ~30 CSS pt) with zero sharp-over-blur
- * haloing and zero piecewise-linear bilinear Mach bands or pixelation!
- */
-const TENT_UPSAMPLE_BLEND_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uCoarseTex;
-  uniform sampler2D uFineTex;
-  uniform vec2 uCoarseTexelSize;
-  uniform float uRadius;
-  uniform float uCoarseWeight;
-  varying vec2 vUv;
-
-  vec3 tapCoarse(vec2 offset) {
-    vec2 p = clamp(vUv + offset * uCoarseTexelSize * uRadius, vec2(0.004), vec2(0.996));
-    return texture2D(uCoarseTex, p).rgb;
-  }
-
-  void main() {
-    vec3 s = tapCoarse(vec2(0.0, 0.0)) * 4.0;
-    s += tapCoarse(vec2(-1.0,  0.0)) * 2.0;
-    s += tapCoarse(vec2( 1.0,  0.0)) * 2.0;
-    s += tapCoarse(vec2( 0.0, -1.0)) * 2.0;
-    s += tapCoarse(vec2( 0.0,  1.0)) * 2.0;
-    s += tapCoarse(vec2(-1.0, -1.0));
-    s += tapCoarse(vec2( 1.0, -1.0));
-    s += tapCoarse(vec2(-1.0,  1.0));
-    s += tapCoarse(vec2( 1.0,  1.0));
-    vec3 upsampled = s * 0.0625;
-
-    if (uCoarseWeight >= 0.999) {
-      gl_FragColor = vec4(upsampled, 1.0);
-    } else {
-      vec3 fine = texture2D(uFineTex, vUv).rgb;
-      gl_FragColor = vec4(mix(fine, upsampled, uCoarseWeight), 1.0);
+    if (uRadius <= 0.02) {
+      gl_FragColor = vec4(texture2D(uInputTex, vUv).rgb, 1.0);
+      return;
     }
+    // Isotropic 2-ring circular aperture kernel (center + 4 inner ring + 8 outer circular ring)
+    vec3 sum = tap(vec2(0.0, 0.0)) * 4.0;
+    sum += tap(vec2( 0.75,  0.00)) * 2.0;
+    sum += tap(vec2(-0.75,  0.00)) * 2.0;
+    sum += tap(vec2( 0.00,  0.75)) * 2.0;
+    sum += tap(vec2( 0.00, -0.75)) * 2.0;
+
+    sum += tap(vec2( 1.45,  0.00));
+    sum += tap(vec2(-1.45,  0.00));
+    sum += tap(vec2( 0.00,  1.45));
+    sum += tap(vec2( 0.00, -1.45));
+    sum += tap(vec2( 1.03,  1.03));
+    sum += tap(vec2(-1.03,  1.03));
+    sum += tap(vec2( 1.03, -1.03));
+    sum += tap(vec2(-1.03, -1.03));
+
+    gl_FragColor = vec4(sum * 0.05, 1.0);
   }
 `;
 
 /**
  * Shared GLSL snippet for final display materials (DarkFocusCurtain & ReadingTableDirector DoF quad):
- * 4-tap rotated sub-texel micro-filter + 1/255 interleaved gradient noise dithering for zero OLED banding.
+ * 4-tap rotated sub-texel micro-filter + subtle 8-bit sRGB triangular dithering.
  */
 export const OPTICAL_BOKEH_SAMPLE_GLSL = /* glsl */ `
   vec3 sampleOpticalBokehSmooth(sampler2D tex, vec2 uv, vec2 texelSize) {
-    vec3 c  = texture2D(tex, clamp(uv + vec2( 0.38,  0.15) * texelSize, vec2(0.002), vec2(0.998))).rgb;
-         c += texture2D(tex, clamp(uv + vec2(-0.15,  0.38) * texelSize, vec2(0.002), vec2(0.998))).rgb;
-         c += texture2D(tex, clamp(uv + vec2(-0.38, -0.15) * texelSize, vec2(0.002), vec2(0.998))).rgb;
-         c += texture2D(tex, clamp(uv + vec2( 0.15, -0.38) * texelSize, vec2(0.002), vec2(0.998))).rgb;
+    vec3 c  = texture2D(tex, clamp(uv + vec2( 0.36,  0.14) * texelSize, vec2(0.002), vec2(0.998))).rgb;
+         c += texture2D(tex, clamp(uv + vec2(-0.14,  0.36) * texelSize, vec2(0.002), vec2(0.998))).rgb;
+         c += texture2D(tex, clamp(uv + vec2(-0.36, -0.14) * texelSize, vec2(0.002), vec2(0.998))).rgb;
+         c += texture2D(tex, clamp(uv + vec2( 0.14, -0.36) * texelSize, vec2(0.002), vec2(0.998))).rgb;
     return max(vec3(0.0), c * 0.25);
   }
 
   vec3 applyOpticalBokehSrgbDither(vec3 srgbColor) {
     float n1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float n2 = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
-    float tri = (n1 + n2 - 1.0) * (1.15 / 255.0);
+    float tri = (n1 + n2 - 1.0) * (1.0 / 255.0);
     return clamp(srgbColor + vec3(tri), 0.0, 1.0);
   }
 `;
@@ -153,9 +124,9 @@ export interface OpticalBokehPyramid {
   outputTexture: THREE.Texture;
   outputTexelSize: THREE.Vector2;
   /**
-   * Captures `scene` into an anti-aliased half-res target and runs the 4-level downsample +
-   * 3-level 3x3 Tent upsample pyramid.
-   * @param defocusAmount 0..1 continuous optical circle-of-confusion radius (1.0 = deep creamy bokeh)
+   * Captures `scene` into a lightweight zero-MSAA RGBA8 target (~0.85x CSS resolution) and runs
+   * a fast 2-pass gentle circular optical defocus (~2.5-3.6 CSS pt radius — slightly out of focus,
+   * zero pixelation, and >10x lower mobile TBDR GPU bandwidth than multi-pass MSAA HalfFloat!).
    */
   renderSceneToBokeh: (
     gl: THREE.WebGLRenderer,
@@ -169,17 +140,13 @@ export interface OpticalBokehPyramid {
   dispose: () => void;
 }
 
-function smoothBand(edge0: number, edge1: number, x: number): number {
-  const t = THREE.MathUtils.clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function computeAlignedCaptureSize(
+function computeGentleCaptureSizes(
   cssWidth: number,
   cssHeight: number,
   tier: QualityTier
-): { w0: number; h0: number; samples: number } {
+): { w0: number; h0: number; w1: number; h1: number } {
   const aspect = Math.max(0.25, Math.min(4.0, cssWidth / Math.max(1, cssHeight)));
+  // High: ~640px long edge (~0.75x CSS on 852pt iPhone) -> crisp zero-blockiness capture with tiny fill cost!
   const maxDim = tier === 'high' ? 640 : tier === 'balanced' ? 512 : 384;
   let w0: number;
   let h0: number;
@@ -190,19 +157,18 @@ function computeAlignedCaptureSize(
     h0 = maxDim;
     w0 = Math.max(160, Math.round(maxDim * aspect));
   }
-  // Exact multiples of 16 so /2, /4, /8, /16 mip pyramid levels divide cleanly into exact integers!
-  w0 = Math.max(160, Math.round(w0 / 16) * 16);
-  h0 = Math.max(160, Math.round(h0 / 16) * 16);
-  const samples = tier === 'high' ? 4 : tier === 'balanced' ? 2 : 0;
-  return { w0, h0, samples };
+  w0 = Math.max(160, Math.round(w0 / 8) * 8);
+  h0 = Math.max(160, Math.round(h0 / 8) * 8);
+  // Soft target stays at ~62% of w0 (~400px long edge on High) so fine shapes stay recognizable, never blocky or soupy!
+  const w1 = Math.max(112, Math.round((w0 * 0.625) / 4) * 4);
+  const h1 = Math.max(112, Math.round((h0 * 0.625) / 4) * 4);
+  return { w0, h0, w1, h1 };
 }
 
 export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): OpticalBokehPyramid {
-  // Use 16-bit HalfFloatType across the linear HDR blur pyramid to eliminate 8-bit linear shadow banding
-  // in deep espresso/burgundy gradients while preserving soft HDR specular bokeh highlights!
-  let currentBufferType: THREE.TextureDataType = THREE.HalfFloatType;
+  // Pure RGBA8 zero-MSAA targets: ultra-fast on iPhone TBDR tile memory (zero HalfFloat MSAA resolve stalls!)
   const baseColorOpts: THREE.RenderTargetOptions = {
-    type: currentBufferType,
+    type: THREE.UnsignedByteType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
@@ -210,29 +176,20 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
     stencilBuffer: false
   };
 
-  const initDim = computeAlignedCaptureSize(393, 852, initialTier);
+  const initDim = computeGentleCaptureSizes(393, 852, initialTier);
 
   const sceneRT = new THREE.WebGLRenderTarget(initDim.w0, initDim.h0, {
     ...baseColorOpts,
-    depthBuffer: true,
-    samples: initDim.samples
+    depthBuffer: true
   });
-  let currentSamples = initDim.samples;
+  const soft1RT = new THREE.WebGLRenderTarget(initDim.w1, initDim.h1, baseColorOpts);
+  const soft2RT = new THREE.WebGLRenderTarget(initDim.w1, initDim.h1, baseColorOpts);
 
-  const down1RT = new THREE.WebGLRenderTarget(initDim.w0 / 2, initDim.h0 / 2, baseColorOpts);
-  const down2RT = new THREE.WebGLRenderTarget(initDim.w0 / 4, initDim.h0 / 4, baseColorOpts);
-  const down3RT = new THREE.WebGLRenderTarget(initDim.w0 / 8, initDim.h0 / 8, baseColorOpts);
-  const down4RT = new THREE.WebGLRenderTarget(initDim.w0 / 16, initDim.h0 / 16, baseColorOpts);
-
-  const up3RT = new THREE.WebGLRenderTarget(initDim.w0 / 8, initDim.h0 / 8, baseColorOpts);
-  const up2RT = new THREE.WebGLRenderTarget(initDim.w0 / 4, initDim.h0 / 4, baseColorOpts);
-  const up1RT = new THREE.WebGLRenderTarget(initDim.w0 / 2, initDim.h0 / 2, baseColorOpts);
-
-  const outputTexelSize = new THREE.Vector2(1 / up1RT.width, 1 / up1RT.height);
+  const outputTexelSize = new THREE.Vector2(1 / soft2RT.width, 1 / soft2RT.height);
 
   const prefilterMat = new THREE.ShaderMaterial({
-    vertexShader: PYRAMID_VERTEX_SHADER,
-    fragmentShader: DOWNSAMPLE_PREFILTER_FRAGMENT_SHADER,
+    vertexShader: DEFOCUS_VERTEX_SHADER,
+    fragmentShader: PREFILTER_DOWNSAMPLE_FRAGMENT_SHADER,
     uniforms: {
       uInputTex: { value: sceneRT.texture },
       uTexelSize: { value: new THREE.Vector2(1 / sceneRT.width, 1 / sceneRT.height) }
@@ -242,28 +199,13 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
     toneMapped: false
   });
 
-  const kawaseDownMat = new THREE.ShaderMaterial({
-    vertexShader: PYRAMID_VERTEX_SHADER,
-    fragmentShader: ISOTROPIC_KAWASE_DOWN_FRAGMENT_SHADER,
+  const lensDefocusMat = new THREE.ShaderMaterial({
+    vertexShader: DEFOCUS_VERTEX_SHADER,
+    fragmentShader: GENTLE_LENS_DEFOCUS_FRAGMENT_SHADER,
     uniforms: {
-      uInputTex: { value: down1RT.texture },
-      uTexelSize: { value: new THREE.Vector2(1 / down1RT.width, 1 / down1RT.height) },
-      uSpread: { value: 1.2 }
-    },
-    depthTest: false,
-    depthWrite: false,
-    toneMapped: false
-  });
-
-  const tentUpMat = new THREE.ShaderMaterial({
-    vertexShader: PYRAMID_VERTEX_SHADER,
-    fragmentShader: TENT_UPSAMPLE_BLEND_FRAGMENT_SHADER,
-    uniforms: {
-      uCoarseTex: { value: down4RT.texture },
-      uFineTex: { value: down3RT.texture },
-      uCoarseTexelSize: { value: new THREE.Vector2(1 / down4RT.width, 1 / down4RT.height) },
-      uRadius: { value: 1.35 },
-      uCoarseWeight: { value: 1.0 }
+      uInputTex: { value: soft1RT.texture },
+      uTexelSize: { value: new THREE.Vector2(1 / soft1RT.width, 1 / soft1RT.height) },
+      uRadius: { value: 0.85 }
     },
     depthTest: false,
     depthWrite: false,
@@ -284,116 +226,47 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
     cssWidth: number,
     cssHeight: number,
     tier: QualityTier,
-    defocusAmount = 1.0
+    defocusAmount = 0.72
   ) => {
-    const { w0, h0, samples } = computeAlignedCaptureSize(cssWidth, cssHeight, tier);
-    const maxSupportedSamples = gl.capabilities.isWebGL2 ? gl.capabilities.maxSamples : 0;
-    const targetSamples = Math.min(samples, maxSupportedSamples);
-    const supportsHalfFloatRT =
-      gl.capabilities.isWebGL2 &&
-      Boolean(
-        gl.extensions.get('EXT_color_buffer_float') ||
-          gl.extensions.get('EXT_color_buffer_half_float')
-      );
-    const targetType: THREE.TextureDataType = supportsHalfFloatRT
-      ? THREE.HalfFloatType
-      : THREE.UnsignedByteType;
-
-    if (currentBufferType !== targetType) {
-      currentBufferType = targetType;
-      for (const rt of [sceneRT, down1RT, down2RT, down3RT, down4RT, up3RT, up2RT, up1RT]) {
-        rt.texture.type = targetType;
-        rt.dispose();
-      }
-    }
-
-    if (sceneRT.width !== w0 || sceneRT.height !== h0 || currentSamples !== targetSamples) {
-      currentSamples = targetSamples;
-      sceneRT.samples = targetSamples;
+    const { w0, h0, w1, h1 } = computeGentleCaptureSizes(cssWidth, cssHeight, tier);
+    if (
+      sceneRT.width !== w0 ||
+      sceneRT.height !== h0 ||
+      soft1RT.width !== w1 ||
+      soft1RT.height !== h1
+    ) {
       sceneRT.setSize(w0, h0);
-      down1RT.setSize(w0 / 2, h0 / 2);
-      down2RT.setSize(w0 / 4, h0 / 4);
-      down3RT.setSize(w0 / 8, h0 / 8);
-      down4RT.setSize(w0 / 16, h0 / 16);
-      up3RT.setSize(w0 / 8, h0 / 8);
-      up2RT.setSize(w0 / 4, h0 / 4);
-      up1RT.setSize(w0 / 2, h0 / 2);
-      outputTexelSize.set(1 / up1RT.width, 1 / up1RT.height);
+      soft1RT.setSize(w1, h1);
+      soft2RT.setSize(w1, h1);
+      outputTexelSize.set(1 / w1, 1 / h1);
     }
 
-    const focus = THREE.MathUtils.clamp(defocusAmount, 0, 1.35);
-    const focus01 = THREE.MathUtils.clamp(focus, 0, 1);
-    const spreadBoost = THREE.MathUtils.lerp(0.92, 1.28, THREE.MathUtils.clamp(focus / 1.15, 0, 1));
-
-    // Progressive mip weights so circle-of-confusion radius expands smoothly from 2pt -> 6pt -> 14pt -> 30pt!
-    const wLevel4 = smoothBand(0.45, 0.92, focus01);
-    const wLevel3 = smoothBand(0.22, 0.68, focus01);
-    const wLevel2 = smoothBand(0.05, 0.40, focus01);
+    // Gentle optical circle-of-confusion (~2.4 to 3.6 CSS pt radius — slightly out of focus, never soupy!)
+    const focus = THREE.MathUtils.clamp(defocusAmount, 0, 1.2);
+    const lensRadius = THREE.MathUtils.lerp(0.15, 0.96, THREE.MathUtils.clamp(focus, 0, 1));
 
     const prevRT = gl.getRenderTarget();
     const prevAutoClear = gl.autoClear;
     gl.autoClear = true;
 
-    // Pass 0: Render 3D background into anti-aliased half-res sceneRT (4x MSAA on WebGL2)
+    // Pass 0: Render background into crisp RGBA8 zero-MSAA target
     gl.setRenderTarget(sceneRT);
     gl.clear();
     gl.render(scene, camera);
 
-    // Pass 1: 13-tap anti-flicker prefilter downsample -> down1RT (1/2)
+    // Pass 1: 13-tap anti-aliased prefilter -> soft1RT
     quadMesh.material = prefilterMat;
     prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
     prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
-    gl.setRenderTarget(down1RT);
+    gl.setRenderTarget(soft1RT);
     gl.render(passScene, orthoCam);
 
-    // Pass 2: Isotropic Kawase downsample -> down2RT (1/4)
-    quadMesh.material = kawaseDownMat;
-    kawaseDownMat.uniforms.uInputTex.value = down1RT.texture;
-    kawaseDownMat.uniforms.uTexelSize.value.set(1 / down1RT.width, 1 / down1RT.height);
-    kawaseDownMat.uniforms.uSpread.value = 1.15 * spreadBoost;
-    gl.setRenderTarget(down2RT);
-    gl.render(passScene, orthoCam);
-
-    // Pass 3: Isotropic Kawase downsample -> down3RT (1/8)
-    kawaseDownMat.uniforms.uInputTex.value = down2RT.texture;
-    kawaseDownMat.uniforms.uTexelSize.value.set(1 / down2RT.width, 1 / down2RT.height);
-    kawaseDownMat.uniforms.uSpread.value = 1.22 * spreadBoost;
-    gl.setRenderTarget(down3RT);
-    gl.render(passScene, orthoCam);
-
-    // Pass 4: Isotropic Kawase downsample -> down4RT (1/16 — deep wide optical bokeh core!)
-    kawaseDownMat.uniforms.uInputTex.value = down3RT.texture;
-    kawaseDownMat.uniforms.uTexelSize.value.set(1 / down3RT.width, 1 / down3RT.height);
-    kawaseDownMat.uniforms.uSpread.value = 1.26 * spreadBoost;
-    gl.setRenderTarget(down4RT);
-    gl.render(passScene, orthoCam);
-
-    // Pass 5: Tent upsample 1 (down4RT + down3RT -> up3RT, 1/8)
-    quadMesh.material = tentUpMat;
-    tentUpMat.uniforms.uCoarseTex.value = down4RT.texture;
-    tentUpMat.uniforms.uFineTex.value = down3RT.texture;
-    tentUpMat.uniforms.uCoarseTexelSize.value.set(1 / down4RT.width, 1 / down4RT.height);
-    tentUpMat.uniforms.uRadius.value = 1.36 * spreadBoost;
-    tentUpMat.uniforms.uCoarseWeight.value = wLevel4;
-    gl.setRenderTarget(up3RT);
-    gl.render(passScene, orthoCam);
-
-    // Pass 6: Tent upsample 2 (up3RT + down2RT -> up2RT, 1/4)
-    tentUpMat.uniforms.uCoarseTex.value = up3RT.texture;
-    tentUpMat.uniforms.uFineTex.value = down2RT.texture;
-    tentUpMat.uniforms.uCoarseTexelSize.value.set(1 / up3RT.width, 1 / up3RT.height);
-    tentUpMat.uniforms.uRadius.value = 1.32 * spreadBoost;
-    tentUpMat.uniforms.uCoarseWeight.value = wLevel3;
-    gl.setRenderTarget(up2RT);
-    gl.render(passScene, orthoCam);
-
-    // Pass 7: Tent upsample 3 (up2RT + down1RT -> up1RT, 1/2 — C2 cubic-smooth optical bokeh!)
-    tentUpMat.uniforms.uCoarseTex.value = up2RT.texture;
-    tentUpMat.uniforms.uFineTex.value = down1RT.texture;
-    tentUpMat.uniforms.uCoarseTexelSize.value.set(1 / up2RT.width, 1 / up2RT.height);
-    tentUpMat.uniforms.uRadius.value = 1.26 * spreadBoost;
-    tentUpMat.uniforms.uCoarseWeight.value = wLevel2;
-    gl.setRenderTarget(up1RT);
+    // Pass 2: 13-tap circular gentle optical defocus -> soft2RT
+    quadMesh.material = lensDefocusMat;
+    lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
+    lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
+    lensDefocusMat.uniforms.uRadius.value = lensRadius;
+    gl.setRenderTarget(soft2RT);
     gl.render(passScene, orthoCam);
 
     gl.setRenderTarget(prevRT);
@@ -402,23 +275,17 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
 
   const dispose = () => {
     sceneRT.dispose();
-    down1RT.dispose();
-    down2RT.dispose();
-    down3RT.dispose();
-    down4RT.dispose();
-    up3RT.dispose();
-    up2RT.dispose();
-    up1RT.dispose();
+    soft1RT.dispose();
+    soft2RT.dispose();
     prefilterMat.dispose();
-    kawaseDownMat.dispose();
-    tentUpMat.dispose();
+    lensDefocusMat.dispose();
     quadGeom.dispose();
   };
 
   return {
     sceneRT,
     sharpTexture: sceneRT.texture,
-    outputTexture: up1RT.texture,
+    outputTexture: soft2RT.texture,
     outputTexelSize,
     renderSceneToBokeh,
     dispose

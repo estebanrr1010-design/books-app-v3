@@ -553,6 +553,8 @@ export function createRestingTopPageGeometry(): THREE.BufferGeometry {
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geom.setIndex(indices);
+  // Pre-seed generous bounding sphere so early raycasts before Frame 1 deformation never cache radius=0!
+  geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.08, 0), 3.2);
   return geom;
 }
 
@@ -634,6 +636,17 @@ export function updateRestingTopPageGeometry(
   posAttr.needsUpdate = true;
   normAttr.needsUpdate = true;
   colAttr.needsUpdate = true;
+
+  // Keep raycast boundingSphere synchronized in O(1) so tapping Timer / Stopwatch pages NEVER misses!
+  if (!geom.boundingSphere) {
+    geom.boundingSphere = new THREE.Sphere();
+  }
+  geom.boundingSphere.center.set(
+    dir * pageW * 0.52,
+    baseY + safeThick * 0.5 + archAmp * 0.5,
+    0
+  );
+  geom.boundingSphere.radius = Math.hypot(pageW * 0.62, halfH) + safeThick + archAmp + 0.25;
 }
 
 // ============================================================================

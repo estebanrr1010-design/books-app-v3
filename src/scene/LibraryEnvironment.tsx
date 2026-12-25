@@ -508,6 +508,7 @@ const BOKEH_BLUR_FRAGMENT_SHADER = /* glsl */ `
 
 const CURTAIN_TINT_SCRATCH = new THREE.Color();
 const CURTAIN_DRAW_SIZE = new THREE.Vector2();
+const NOOP_CURTAIN_RAYCAST = () => null;
 
 export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   active,
@@ -579,7 +580,27 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   const lastCapturedTheme = useRef(-1);
   const needsSettledCaptureRef = useRef(false);
   const cachedBlurHiddenTargetsRef = useRef<THREE.Object3D[]>([]);
+  const cachedSpotlightBgTargetsRef = useRef<THREE.Object3D[]>([]);
+  const spotlightBgCulledRef = useRef(false);
   const wasActiveRef = useRef(false);
+
+  const restoreSpotlightBg = () => {
+    if (!spotlightBgCulledRef.current) return;
+    spotlightBgCulledRef.current = false;
+    const bgList = cachedSpotlightBgTargetsRef.current;
+    for (let i = 0; i < bgList.length; i++) {
+      bgList[i].visible = true;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      const bgList = cachedSpotlightBgTargetsRef.current;
+      for (let i = 0; i < bgList.length; i++) {
+        bgList[i].visible = true;
+      }
+    };
+  }, []);
 
   useFrame((state, delta) => {
     if (!meshRef.current) return;
@@ -589,6 +610,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     // Immediately dismiss Spotlight curtain on Frame 0 when launching Reading Table flythrough or Trashcan throw
     // so a world-space plane at z=2.2 never lingers while the camera orbits across the room!
     if (!active && fastDismiss) {
+      restoreSpotlightBg();
       wasActiveRef.current = false;
       opacityRef.current = 0;
       meshRef.current.visible = false;
@@ -598,15 +620,25 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
 
     if (!active) {
       wasActiveRef.current = false;
+      restoreSpotlightBg();
     } else if (!wasActiveRef.current) {
       wasActiveRef.current = true;
+      restoreSpotlightBg();
       const targets: THREE.Object3D[] = [];
+      const bgTargets: THREE.Object3D[] = [];
       state.scene.traverse((obj) => {
         if (obj.userData?.isSelectedBook || obj.userData?.isFallingSnow) {
           targets.push(obj);
         }
+        if (
+          obj.userData?.isSpotlightBg ||
+          (obj.userData?.isBookRoot && !obj.userData?.isSelectedBook)
+        ) {
+          bgTargets.push(obj);
+        }
       });
       cachedBlurHiddenTargetsRef.current = targets;
+      cachedSpotlightBgTargetsRef.current = bgTargets;
     }
 
     if (!softDim) {
@@ -626,6 +658,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     opacityRef.current = THREE.MathUtils.lerp(opacityRef.current, targetOpacity, fadeAlpha);
 
     if (opacityRef.current <= 0.005) {
+      restoreSpotlightBg();
       meshRef.current.visible = false;
       lastCapturedCamPos.current.set(999, 999, 999);
       return;
@@ -634,8 +667,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     state.gl.getDrawingBufferSize(CURTAIN_DRAW_SIZE);
     const pyramid = bokehPyramidRef.current;
 
-    // Phase-locked 1:1 capture on every single frame while the camera glides into/out of Spotlight (0 background jitter!),
-    // freezing cleanly to 0.00ms/frame once the camera settles at the Spotlight inspection pose!
+    // Phase-locked 1:1 capture while the camera glides into/out of Spotlight, freezing to 0.00ms/frame once settled!
     const camMoved =
       state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.000015;
     const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.003;
@@ -650,6 +682,9 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
 
     if (shouldCapture) {
       if (!camMoved) needsSettledCaptureRef.current = false;
+
+      // Temporarily un-cull background shelf for the offscreen capture pass
+      restoreSpotlightBg();
 
       const candidates = cachedBlurHiddenTargetsRef.current;
       const hiddenForBlur: THREE.Object3D[] = [];
@@ -669,7 +704,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
         state.size.width,
         state.size.height,
         quality?.tier ?? 'high',
-        1.12
+        0.72
       );
 
       for (let i = 0; i < hiddenForBlur.length; i++) {
@@ -680,12 +715,26 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
       lastCapturedTheme.current = tp;
     }
 
+    // Once the curtain reaches full opacity, cull the hidden 3D bookcase, garlands & unselected books
+    // from R3F's main Retina MSAA pass so inspecting/rotating the selected book renders ONLY 1 book!
+    if (active && opacityRef.current >= 0.992) {
+      if (!spotlightBgCulledRef.current) {
+        spotlightBgCulledRef.current = true;
+        const bgList = cachedSpotlightBgTargetsRef.current;
+        for (let i = 0; i < bgList.length; i++) {
+          bgList[i].visible = false;
+        }
+      }
+    } else {
+      restoreSpotlightBg();
+    }
+
     shaderMat.uniforms.uBokehTex.value = pyramid.outputTexture;
     shaderMat.uniforms.uBokehTexelSize.value.copy(pyramid.outputTexelSize);
     shaderMat.uniforms.uDrawingSize.value.copy(CURTAIN_DRAW_SIZE);
     CURTAIN_TINT_SCRATCH.lerpColors(DARK_CURTAIN, LIGHT_CURTAIN, tp);
     shaderMat.uniforms.uTintColor.value.copy(CURTAIN_TINT_SCRATCH);
-    shaderMat.uniforms.uDimStrength.value = THREE.MathUtils.lerp(0.28, 0.14, tp);
+    shaderMat.uniforms.uDimStrength.value = THREE.MathUtils.lerp(0.18, 0.08, tp);
     shaderMat.uniforms.uOpacity.value = opacityRef.current;
     meshRef.current.visible = true;
   });
@@ -695,6 +744,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
       ref={meshRef}
       position={[0, 0, 2.2]}
       visible={false}
+      raycast={NOOP_CURTAIN_RAYCAST}
       material={softDim ? blurShaderMat : legacyBasicMat}
     >
       <planeGeometry args={[65, 40]} />
@@ -877,6 +927,7 @@ export const ShelfBookend = React.memo(function ShelfBookend({
   return (
     <group
       ref={groupRef}
+      userData={{ isSpotlightBg: true }}
       position={[x + 0.05, shelfTopY, 0.04]}
       onPointerOver={(e) => {
         if (!interactive) return;
@@ -1390,7 +1441,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
   const floorY = bottomY - 0.22;
 
   return (
-    <group>
+    <group userData={{ isSpotlightBg: true }}>
       {/* Single Grounded Wide-Plank Hardwood Floor spanning Bookcase, Reading Table, and Far Study Wall */}
       <mesh
         userData={{ isLibraryFloor: true }}

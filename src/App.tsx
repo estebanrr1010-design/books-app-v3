@@ -37,7 +37,11 @@ import {
   GhostBookPreview,
   type LampMood
 } from './scene/LibraryEnvironment';
-import { BookMesh, type LiveBookPose } from './scene/BookMesh';
+import {
+  BookMesh,
+  type LiveBookPose,
+  type SceneBookInteractionState
+} from './scene/BookMesh';
 import {
   AddBookModal,
   type AddBookSavePayload,
@@ -145,7 +149,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.0.7';
+const APP_BUILD_VERSION = 'v3.0.8';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1423,7 +1427,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v8');
+          const shellCache = await window.caches.open('books-app-v3-shell-v9');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2033,6 +2037,19 @@ function MainShelfApp() {
   const isBrowseRef = useRef(isBrowseMode);
   const isPlacingRef = useRef(isHoldingPlacingBook);
   const isDeletingRef = useRef(isDeletingBook || isTableActive);
+  const selectedIdLiveRef = useRef<number | null>(selectedId);
+  const sceneInteractionRef = useRef<SceneBookInteractionState>({
+    hasSelection: selectedId !== null,
+    isBlocked: isEditingOrAdding || isDeletingBook || isTableActive
+  });
+  // Sync live selection/block state synchronously in useLayoutEffect so all 60 BookMeshes read it in useFrame
+  // WITHOUT invalidating React.memo(BookMesh) across the entire library when selecting a book or starting Timer!
+  useLayoutEffect(() => {
+    selectedIdLiveRef.current = selectedId;
+    sceneInteractionRef.current.hasSelection = selectedId !== null;
+    sceneInteractionRef.current.isBlocked = isEditingOrAdding || isDeletingBook || isTableActive;
+  }, [selectedId, isEditingOrAdding, isDeletingBook, isTableActive]);
+
   const lastHoverTickRef = useRef(0);
   useEffect(() => {
     isBrowseRef.current = isBrowseMode;
@@ -2041,7 +2058,12 @@ function MainShelfApp() {
   }, [isBrowseMode, isHoldingPlacingBook, isDeletingBook, isTableActive]);
 
   const handleBookHover = useCallback((id: number) => {
-    if (!isBrowseRef.current && !isPlacingRef.current && !isDeletingRef.current) {
+    if (
+      !isBrowseRef.current &&
+      !isPlacingRef.current &&
+      !isDeletingRef.current &&
+      selectedIdLiveRef.current === null
+    ) {
       setHoveredBookId((prev) => {
         if (prev !== id) {
           const now = performance.now();
@@ -2065,19 +2087,18 @@ function MainShelfApp() {
 
   const handleBookSelect = useCallback((id: number) => {
     if (isPlacingRef.current || isDeletingRef.current) return;
-    setSelectedId((prev) => {
-      if (prev === id) return prev;
-      audioManager.playDeepSoftWhoosh();
-      setIsFlipped(false);
-      setIsBookOpen(false);
-      setOpenPageIndex(0);
-      setShowDetailsSheet(false);
-      setIsActionMenuOpen(false);
-      setIsDropdownOpen(false);
-      setIsSettingsOpen(false);
-      requestGyroPermission();
-      return id;
-    });
+    if (selectedIdLiveRef.current === id) return;
+    audioManager.playDeepSoftWhoosh();
+    setHoveredBookId(null);
+    setIsFlipped(false);
+    setIsBookOpen(false);
+    setOpenPageIndex(0);
+    setShowDetailsSheet(false);
+    setIsActionMenuOpen(false);
+    setIsDropdownOpen(false);
+    setIsSettingsOpen(false);
+    setSelectedId(id);
+    requestGyroPermission();
   }, []);
 
   // Open a specific book in 3D Spotlight when launching or focusing from a Book Reminder notification!
@@ -7454,11 +7475,13 @@ function MainShelfApp() {
           />
 
           {isFestiveSkin && (
-            <FestiveHolidaySkin
-              totalShelves={totalShelves}
-              quality={qualityProfile}
-              themeProgressRef={themeProgressRef}
-            />
+            <group userData={{ isSpotlightBg: true }}>
+              <FestiveHolidaySkin
+                totalShelves={totalShelves}
+                quality={qualityProfile}
+                themeProgressRef={themeProgressRef}
+              />
+            </group>
           )}
 
           {!isHoldingPlacingBook &&
@@ -7532,12 +7555,13 @@ function MainShelfApp() {
                   isDeleting={false}
                   isHighlighted={highlightedBookId === book.id}
                   isPlacing={editingBook?.id === book.id}
-                  isHovered={effectiveHoveredId === book.id && !isDeletingBook && !isTableActive}
-                  isNeighborHovered={isNeighbor && !isDeletingBook && !isTableActive}
-                  isEditingOrAdding={isEditingOrAdding || isDeletingBook || isTableActive}
+                  isHovered={effectiveHoveredId === book.id}
+                  isNeighborHovered={isNeighbor}
+                  isEditingOrAdding={false}
                   isBrowseMode={isBrowseMode}
                   isMobile={isMobile}
-                  hasSelection={selectedId !== null}
+                  hasSelection={false}
+                  sceneInteractionRef={sceneInteractionRef}
                   keepShelfVisibleOnSelect={true}
                   shadowsEnabled={qualityProfile.shadowsEnabled}
                   livePosesRef={liveBookPosesRef}
