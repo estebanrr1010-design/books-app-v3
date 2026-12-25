@@ -11,6 +11,8 @@ import { getSharedLightPoolTexture, getSharedPaperGrainBumpTexture } from './pbr
 import { getSharedPineBoughTexture } from './festiveSkinUtils';
 import type { QualityProfile } from './devicePerformance';
 
+const NOOP_FESTIVE_RAYCAST = () => null;
+
 /**
  * Lightweight zero-dependency BufferGeometry merger (converts indexed geometries to non-indexed
  * position + normal buffers so 15+ small static bronze sub-meshes draw in 1 single WebGL draw call!).
@@ -412,11 +414,13 @@ const BULB_OFF_COLOR = new THREE.Color('#bfb4a3');
  */
 export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
   totalShelves,
+  studyDimmed = false,
   quality,
   themeProgressRef,
   isHidden = false
 }: {
   totalShelves: number;
+  studyDimmed?: boolean;
   quality?: QualityProfile;
   themeProgressRef: React.MutableRefObject<number>;
   isHidden?: boolean;
@@ -676,32 +680,32 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
     const speeds = new Float32Array(count);
     const swaySeeds = new Float32Array(count);
 
-    let seed = 88421;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
+    const rng = { s: 88421 };
+    const nextRand = () => {
+      rng.s = (rng.s * 16807) % 2147483647;
+      return (rng.s - 1) / 2147483646;
     };
 
     const yMin = -((totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 2.9;
     const yMax = topCrownY + 2.8;
 
     for (let i = 0; i < count; i++) {
-      let x = (rand() - 0.5) * 18.5;
-      const y = yMin + rand() * (yMax - yMin);
-      let z = -0.35 + rand() * 2.15;
+      let x = (nextRand() - 0.5) * 18.5;
+      const y = yMin + nextRand() * (yMax - yMin);
+      let z = -0.35 + nextRand() * 2.15;
 
       if (i >= shelfFlakeCutoff) {
-        z = 12.4 + rand() * 11.2;
+        z = 12.4 + nextRand() * 11.2;
         if (z > 13.4 && z < 19.2 && Math.abs(x) < 2.3) {
-          x = (x >= 0 ? 1 : -1) * (2.3 + rand() * 6.0);
+          x = (x >= 0 ? 1 : -1) * (2.3 + nextRand() * 6.0);
         }
       }
 
       positions[i * 3] = x;
       positions[i * 3 + 1] = y;
       positions[i * 3 + 2] = z;
-      speeds[i] = 0.26 + rand() * 0.36;
-      swaySeeds[i] = rand() * Math.PI * 2;
+      speeds[i] = 0.26 + nextRand() * 0.36;
+      swaySeeds[i] = nextRand() * Math.PI * 2;
     }
 
     const geom = new THREE.BufferGeometry();
@@ -874,8 +878,20 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
   }, [festiveLayout]);
 
   const haloDummy = useMemo(() => new THREE.Object3D(), []);
+  const skinAssetsRef = useRef(skinAssets);
+  const snowParticlesRef = useRef(snowParticles);
   const elapsedRef = useRef(0);
   const haloAccumSecRef = useRef(0);
+  const wasStudyDimmedRef = useRef(studyDimmed);
+  const studyBloomElapsedRef = useRef(studyDimmed ? 0 : 10);
+
+  useEffect(() => {
+    skinAssetsRef.current = skinAssets;
+  }, [skinAssets]);
+
+  useEffect(() => {
+    snowParticlesRef.current = snowParticles;
+  }, [snowParticles]);
 
   useFrame((_, delta) => {
     if (isHidden) return;
@@ -884,17 +900,38 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
     const t = elapsedRef.current;
     const tp = themeProgressRef.current;
 
+    if (studyDimmed) {
+      studyBloomElapsedRef.current = 0;
+    } else {
+      if (wasStudyDimmedRef.current) {
+        studyBloomElapsedRef.current = 0;
+      }
+      studyBloomElapsedRef.current = Math.min(10, studyBloomElapsedRef.current + dt);
+    }
+    wasStudyDimmedRef.current = studyDimmed;
+
+    // Delayed warm S-curve swell (1.45s -> 3.35s) after the brass chain is released so the overhead
+    // brass lamps & cascading shelf pucks lead the theatrical reveal before fairy lights bloom in!
+    let studyCinemaFactor = 1.0;
+    if (studyDimmed) {
+      studyCinemaFactor = 0.0;
+    } else if (studyBloomElapsedRef.current < 3.4) {
+      const u = THREE.MathUtils.clamp((studyBloomElapsedRef.current - 1.45) / 1.9, 0, 1);
+      studyCinemaFactor = u * u * (3 - 2 * u);
+    }
+
     // 1. Theme-aware snow & fairy bulb glow (warm golden twinkle in Dark Mode; unlit warm glass bulbs in Light Mode)
-    const darkOnFactor = Math.max(0, 1 - tp * 1.25);
-    skinAssets.restingSnowMat.color.lerpColors(DARK_SNOW_COLOR, LIGHT_SNOW_COLOR, tp);
-    skinAssets.fallingSnowMat.color.lerpColors(DARK_FLAKE_COLOR, LIGHT_FLAKE_COLOR, tp);
-    skinAssets.fallingSnowMat.opacity = THREE.MathUtils.lerp(0.86, 0.78, tp);
+    const assets = skinAssetsRef.current;
+    const darkOnFactor = Math.max(0, 1 - tp * 1.25) * studyCinemaFactor;
+    assets.restingSnowMat.color.lerpColors(DARK_SNOW_COLOR, LIGHT_SNOW_COLOR, tp);
+    assets.fallingSnowMat.color.lerpColors(DARK_FLAKE_COLOR, LIGHT_FLAKE_COLOR, tp);
+    assets.fallingSnowMat.opacity = THREE.MathUtils.lerp(0.86, 0.78, tp);
 
     const globalTwinkle = 0.88 + 0.12 * Math.sin(t * 1.8);
-    skinAssets.bulbMat.color.lerpColors(BULB_OFF_COLOR, BULB_LIT_COLOR, darkOnFactor);
-    skinAssets.bulbMat.emissiveIntensity = 1.85 * darkOnFactor * globalTwinkle;
-    skinAssets.haloMat.opacity = 0.62 * darkOnFactor * globalTwinkle;
-    skinAssets.haloMat.visible = skinAssets.haloMat.opacity > 0.01;
+    assets.bulbMat.color.lerpColors(BULB_OFF_COLOR, BULB_LIT_COLOR, darkOnFactor);
+    assets.bulbMat.emissiveIntensity = 1.85 * darkOnFactor * globalTwinkle;
+    assets.haloMat.opacity = 0.62 * darkOnFactor * globalTwinkle;
+    assets.haloMat.visible = assets.haloMat.opacity > 0.01;
 
     if (fairyFillLightRef.current) {
       fairyFillLightRef.current.intensity = 0.85 * darkOnFactor * globalTwinkle;
@@ -919,15 +956,15 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
     }
 
     // 2. Gentle drifting 3D snowflakes
-    const posArr = snowParticles.positions;
-    const spanY = snowParticles.yMax - snowParticles.yMin;
-    for (let i = 0; i < snowParticles.count; i++) {
+    const sp = snowParticlesRef.current;
+    const posArr = sp.positions;
+    const spanY = sp.yMax - sp.yMin;
+    for (let i = 0; i < sp.count; i++) {
       const idx = i * 3;
-      let ny = posArr[idx + 1] - snowParticles.speeds[i] * dt;
-      let nx =
-        posArr[idx] + Math.sin(t * 0.55 + snowParticles.swaySeeds[i]) * 0.16 * dt;
+      let ny = posArr[idx + 1] - sp.speeds[i] * dt;
+      let nx = posArr[idx] + Math.sin(t * 0.55 + sp.swaySeeds[i]) * 0.16 * dt;
 
-      if (ny < snowParticles.yMin) {
+      if (ny < sp.yMin) {
         ny += spanY;
       }
       if (nx > 9.2) nx = -9.2;
@@ -936,7 +973,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
       posArr[idx] = nx;
       posArr[idx + 1] = ny;
     }
-    snowParticles.geom.attributes.position.needsUpdate = true;
+    sp.geom.attributes.position.needsUpdate = true;
   });
 
   return (
@@ -957,12 +994,18 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
           key={`garland-core-${idx}`}
           geometry={cg}
           material={skinAssets.pineMat}
+          raycast={NOOP_FESTIVE_RAYCAST}
         />
       ))}
 
       {/* Copper Fairy Wire Strands */}
       {festiveLayout.wireGeometries.map((wg, idx) => (
-        <mesh key={`wire-${idx}`} geometry={wg} material={skinAssets.wireMat} />
+        <mesh
+          key={`wire-${idx}`}
+          geometry={wg}
+          material={skinAssets.wireMat}
+          raycast={NOOP_FESTIVE_RAYCAST}
+        />
       ))}
 
       {/* Instanced Evergreen Pine Garland Boughs — zero shadow-map vertex bloat! */}
@@ -971,6 +1014,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
         ref={pineMeshRef}
         args={[skinAssets.boughGeom, skinAssets.pineMat, festiveLayout.pineMatrices.length]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
 
       {/* Instanced Crimson Holly Berries */}
@@ -979,6 +1023,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
         ref={berryMeshRef}
         args={[skinAssets.berryGeom, skinAssets.berryMat, festiveLayout.berryMatrices.length]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
 
       {/* Instanced Champagne-Gold & Ruby Ornaments */}
@@ -991,6 +1036,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
           festiveLayout.goldBaubleMatrices.length
         ]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
       <instancedMesh
         key={`red-${festiveLayout.redBaubleMatrices.length}`}
@@ -1001,6 +1047,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
           festiveLayout.redBaubleMatrices.length
         ]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
 
       {/* Instanced Fairy Light Micro-Bulbs & Soft Golden Glow Halos */}
@@ -1009,12 +1056,14 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
         ref={bulbMeshRef}
         args={[skinAssets.bulbGeom, skinAssets.bulbMat, festiveLayout.bulbPositions.length]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
       <instancedMesh
         key={`halo-${festiveLayout.bulbPositions.length}`}
         ref={haloMeshRef}
         args={[skinAssets.haloGeom, skinAssets.haloMat, festiveLayout.bulbPositions.length]}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
 
       {/* Sculpted Resting Snowdrifts on Top Crown & Shelves */}
@@ -1025,6 +1074,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
           geometry={patch.geom}
           material={skinAssets.restingSnowMat}
           receiveShadow={shadowsEnabled}
+          raycast={NOOP_FESTIVE_RAYCAST}
         />
       ))}
 
@@ -1034,6 +1084,7 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
         geometry={snowParticles.geom}
         material={skinAssets.fallingSnowMat}
         frustumCulled={false}
+        raycast={NOOP_FESTIVE_RAYCAST}
       />
     </group>
   );

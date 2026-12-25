@@ -7,7 +7,7 @@ import {
   upgradeBookCoverUrl,
   type ResolvedBookData
 } from '../books/bookUtils';
-import type { OnboardingCameraStage } from '../scene/LibraryEnvironment';
+import type { LampPullPhase, OnboardingCameraStage } from '../scene/LibraryEnvironment';
 import { persistentCoverTexCache } from '../scene/pbrAssets';
 import {
   AppLogoBadge,
@@ -395,6 +395,7 @@ export interface LibraryOnboardingFlowProps {
   isHoldingPlacingBook: boolean;
   placementConfirmedNonce: number;
   isStudyLit: boolean;
+  lampPullPhase?: LampPullPhase;
   isBrowseMode: boolean;
   activeBrowseIndex: number;
   browsedBookTitle: string;
@@ -439,6 +440,7 @@ export function LibraryOnboardingFlow({
   isHoldingPlacingBook,
   placementConfirmedNonce,
   isStudyLit,
+  lampPullPhase = 'idle',
   isBrowseMode,
   activeBrowseIndex,
   browsedBookTitle,
@@ -470,7 +472,11 @@ export function LibraryOnboardingFlow({
   );
   const [transitionDir, setTransitionDir] = useState<'fwd' | 'back'>('fwd');
 
-  // Unhurried breathing reveal after the user physically pulls the 3D brass chain so they watch the warm light bloom!
+  // Two-stage unhurried theatrical lighting reveal after releasing the fully-pulled 3D brass chain:
+  // 0.00s..1.25s: camera lingers on the brass lamp ('lamp-igniting') as the filament warms ember -> gold
+  // 1.25s..3.95s: slow sweeping crane pullback ('lamp-lit') as warm light cascades down every shelf bay
+  // 3.95s: morph bottom glass whisper into Choose Your Atmosphere
+  const [cranePullbackStarted, setCranePullbackStarted] = useState<boolean>(() => isStudyLit);
   const [litAtmosphereUnlocked, setLitAtmosphereUnlocked] = useState<boolean>(() => isStudyLit);
 
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
@@ -544,14 +550,26 @@ export function LibraryOnboardingFlow({
     };
   }, [isOpen]);
 
-  // Give the golden lamp bloom & crane pullback ~950ms to breathe before morphing into the Atmosphere Glider!
+  // Pace the two-stage cinematic lighting sequence (1.25s filament close-up -> 2.7s cascading crane shot -> Atmosphere card)
   useEffect(() => {
-    if (!isOpen || !isStudyLit || litAtmosphereUnlocked) return;
-    const timer = window.setTimeout(() => {
-      setLitAtmosphereUnlocked(true);
-    }, 950);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, isStudyLit, litAtmosphereUnlocked]);
+    if (!isOpen || !isStudyLit) return;
+    let craneTimer: number | null = null;
+    let unlockTimer: number | null = null;
+    if (!cranePullbackStarted) {
+      craneTimer = window.setTimeout(() => {
+        setCranePullbackStarted(true);
+      }, 1250);
+    }
+    if (!litAtmosphereUnlocked) {
+      unlockTimer = window.setTimeout(() => {
+        setLitAtmosphereUnlocked(true);
+      }, 3950);
+    }
+    return () => {
+      if (craneTimer !== null) window.clearTimeout(craneTimer);
+      if (unlockTimer !== null) window.clearTimeout(unlockTimer);
+    };
+  }, [isOpen, isStudyLit, cranePullbackStarted, litAtmosphereUnlocked]);
 
   const navigateToStep = useCallback(
     (nextStep: OnboardingStep) => {
@@ -594,7 +612,11 @@ export function LibraryOnboardingFlow({
     if (step === 'homescreen') {
       camStage = 'homescreen';
     } else if (step === 'lighting') {
-      camStage = isStudyLit ? 'lamp-lit' : 'lamp-unlit';
+      camStage = !isStudyLit
+        ? 'lamp-unlit'
+        : cranePullbackStarted
+        ? 'lamp-lit'
+        : 'lamp-igniting';
     } else if (step === 'shelf-name') {
       camStage = 'shelf-name';
     } else if (step === 'first-book') {
@@ -607,7 +629,14 @@ export function LibraryOnboardingFlow({
       camStage = 'ready';
     }
     onCameraStageChange?.(camStage);
-  }, [isOpen, step, isStudyLit, onCameraStageChange, onLiveDraftShelfName]);
+  }, [
+    isOpen,
+    step,
+    isStudyLit,
+    cranePullbackStarted,
+    onCameraStageChange,
+    onLiveDraftShelfName
+  ]);
 
   // Detect when the user scrolls the bottom Browse Slider between their placed books
   useEffect(() => {
@@ -660,6 +689,7 @@ export function LibraryOnboardingFlow({
     isOpen,
     step,
     showLitAtmosphere,
+    lampPullPhase,
     isStandalone,
     isSignedIn,
     searchResults.length,
@@ -954,8 +984,8 @@ export function LibraryOnboardingFlow({
           const dy = t.clientY - start.y;
           if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
             if (dx < 0 && activeStepIndex < ORDERED_STEPS.length - 1) {
-              // Require physical pull on the 3D brass chain while the study is unlit
-              if (step === 'lighting' && !isStudyLit) return;
+              // Require physical full pull + release on the 3D brass chain and let the lighting reveal finish
+              if (step === 'lighting' && !showLitAtmosphere) return;
               audioManager.playButtonHum();
               if (step === 'shelf-name') {
                 void onSaveShelfName(shelfNameDraft.trim() || 'Main Shelf');
@@ -1009,6 +1039,7 @@ export function LibraryOnboardingFlow({
                   onClick={() => {
                     audioManager.playButtonHum();
                     if (idx >= 2 && !isStudyLit) {
+                      setCranePullbackStarted(true);
                       setLitAtmosphereUnlocked(true);
                       onPullLampChainWithTheme(theme);
                     }
@@ -1445,21 +1476,40 @@ export function LibraryOnboardingFlow({
                       width: 42,
                       height: 42,
                       borderRadius: 14,
-                      background: isStudyLit
-                        ? 'rgba(132, 169, 140, 0.22)'
-                        : 'rgba(242, 194, 118, 0.18)',
-                      border: isStudyLit
-                        ? '1px solid rgba(132, 169, 140, 0.45)'
-                        : '1px solid rgba(242, 194, 118, 0.46)',
-                      color: isStudyLit ? 'var(--lg-accent-label)' : 'var(--lg-warm-label)',
+                      background:
+                        isStudyLit || lampPullPhase === 'armed'
+                          ? 'rgba(132, 169, 140, 0.22)'
+                          : 'rgba(242, 194, 118, 0.18)',
+                      border:
+                        isStudyLit || lampPullPhase === 'armed'
+                          ? '1px solid rgba(132, 169, 140, 0.48)'
+                          : '1px solid rgba(242, 194, 118, 0.46)',
+                      color:
+                        isStudyLit || lampPullPhase === 'armed'
+                          ? 'var(--lg-accent-label)'
+                          : 'var(--lg-warm-label)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      flexShrink: 0
+                      flexShrink: 0,
+                      transition: 'background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease'
                     }}
                   >
                     {isStudyLit ? (
                       <IconSparkles size={18} />
+                    ) : lampPullPhase === 'armed' ? (
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
                     ) : (
                       <svg
                         className="ob-pull-bob"
@@ -1488,7 +1538,13 @@ export function LibraryOnboardingFlow({
                         lineHeight: 1.2
                       }}
                     >
-                      {isStudyLit ? 'Illuminating Your Study…' : 'Pull Down the Brass Chain'}
+                      {isStudyLit
+                        ? 'Illuminating Your Study…'
+                        : lampPullPhase === 'armed'
+                        ? 'Let Go to Light Your Shelf'
+                        : lampPullPhase === 'pulling'
+                        ? 'Keep Pulling Down…'
+                        : 'Pull Down the Brass Chain'}
                     </div>
                     <div
                       style={{
@@ -1499,17 +1555,22 @@ export function LibraryOnboardingFlow({
                       }}
                     >
                       {isStudyLit
-                        ? 'Warm light is filling your shelves.'
-                        : 'Touch the glowing brass acorn above and drag downward to light up your shelf.'}
+                        ? 'Warm tungsten light is cascading across your shelves.'
+                        : lampPullPhase === 'armed'
+                        ? 'Switch engaged — release the brass chain to illuminate your study.'
+                        : lampPullPhase === 'pulling'
+                        ? 'Pull the brass chain all the way down until the switch engages.'
+                        : 'Grab the centered brass acorn above, pull it all the way down, and let go.'}
                     </div>
                   </div>
                 </div>
 
-                {!isSignedIn && !isStudyLit && (
+                {!isSignedIn && !isStudyLit && lampPullPhase === 'idle' && (
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       onClick={() => {
+                        setCranePullbackStarted(true);
                         setLitAtmosphereUnlocked(true);
                         onPullLampChainWithTheme(theme);
                         onOpenAccountSignIn();

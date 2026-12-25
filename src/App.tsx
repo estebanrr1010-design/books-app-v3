@@ -45,6 +45,7 @@ import {
   GlidedPlacementPlane,
   GhostBookPreview,
   type LampMood,
+  type LampPullPhase,
   type OnboardingCameraStage
 } from './scene/LibraryEnvironment';
 import {
@@ -168,7 +169,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.3';
+const APP_BUILD_VERSION = 'v3.2.4';
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -1360,6 +1361,7 @@ function MainShelfApp() {
     null
   );
   const [lampPullSignal, setLampPullSignal] = useState(0);
+  const [lampPullPhase, setLampPullPhase] = useState<LampPullPhase>('idle');
 
   const isAutoFirstTimeOnboarding =
     !isLoading &&
@@ -1399,6 +1401,7 @@ function MainShelfApp() {
   const handleCompleteOnboarding = useCallback(() => {
     onboardingDraftBookIdRef.current = null;
     setOnboardingLitNonce(onboardingNonce);
+    setLampPullPhase('idle');
     setOnboardingCameraStage(null);
     setOnboardingLivePlaqueTitle(null);
     setIsBrowseMode(false);
@@ -1425,6 +1428,7 @@ function MainShelfApp() {
     setShowDetailsSheet(false);
     setIsActionMenuOpen(false);
     setActiveTab('shelf');
+    setLampPullPhase('idle');
     setIsOnboardingReplay(true);
     setIsOnboardingSessionActive(true);
     setOnboardingNonce((n) => n + 1);
@@ -1612,7 +1616,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v17');
+          const shellCache = await window.caches.open('books-app-v3-shell-v18');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2346,9 +2350,15 @@ function MainShelfApp() {
   }, [openBookInSpotlightById]);
 
   const handleToggleLampMood = useCallback(() => {
+    if (isOnboardingOpen && onboardingLitNonce !== onboardingNonce) {
+      // First-time ignition of the unlit onboarding study: reveal in warm golden tungsten candlelight!
+      setOnboardingLitNonce(onboardingNonce);
+      setLampMood('warm');
+      return;
+    }
     setOnboardingLitNonce(onboardingNonce);
     setLampMood((curr) => (curr === 'warm' ? 'bright' : curr === 'bright' ? 'candle' : 'warm'));
-  }, [onboardingNonce]);
+  }, [isOnboardingOpen, onboardingLitNonce, onboardingNonce]);
 
   const handleToggleRowLean = useCallback(
     (row: number) => {
@@ -7729,6 +7739,7 @@ function MainShelfApp() {
             studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
             lampPullSignal={lampPullSignal}
             quality={qualityProfile}
+            onLampPullPhaseChange={setLampPullPhase}
             onToggleLampMood={handleToggleLampMood}
             themeProgressRef={themeProgressRef}
           />
@@ -7757,6 +7768,7 @@ function MainShelfApp() {
             <group userData={{ isSpotlightBg: true }}>
               <FestiveHolidaySkin
                 totalShelves={totalShelves}
+                studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
                 quality={qualityProfile}
                 themeProgressRef={themeProgressRef}
               />
@@ -7949,7 +7961,7 @@ function MainShelfApp() {
 
       {/* FIRST-TIME INTERACTIVE 3D LIBRARY ONBOARDING (starts with Add to Home Screen!) */}
       <LibraryOnboardingFlow
-        key={onboardingNonce}
+        key={`${onboardingNonce}-${isOnboardingOpen ? 'open' : 'closed'}`}
         isOpen={isOnboardingOpen && !isAccountModalOpen && !isModalOpen}
         isReplay={isOnboardingReplay}
         theme={theme}
@@ -7960,6 +7972,7 @@ function MainShelfApp() {
         isHoldingPlacingBook={isHoldingPlacingBook}
         placementConfirmedNonce={placementConfirmedNonce}
         isStudyLit={isOnboardingStudyLit}
+        lampPullPhase={lampPullPhase}
         isBrowseMode={isBrowseMode}
         activeBrowseIndex={activeBrowseIndex}
         browsedBookTitle={browsedBook?.title || ''}

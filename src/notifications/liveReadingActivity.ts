@@ -191,7 +191,7 @@ async function getOrCreateLockScreenArtworkUrl(book: SavedBook): Promise<string>
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return './icon-512.png?v=3.2.3';
+  if (!ctx) return './icon-512.png?v=3.2.4';
 
   const accent = book.extractedColor || book.color || '#9c6b3c';
 
@@ -303,7 +303,7 @@ async function getOrCreateLockScreenArtworkUrl(book: SavedBook): Promise<string>
         if (b) {
           resolve(URL.createObjectURL(b));
         } else {
-          resolve('./icon-512.png?v=3.2.3');
+          resolve('./icon-512.png?v=3.2.4');
         }
       },
       'image/png',
@@ -328,7 +328,7 @@ export interface LiveActivityUpdateParams {
 class LiveReadingActivityManager {
   private audioEl: HTMLAudioElement | null = null;
   private isActive = false;
-  private lastArtworkSrc = './icon-512.png?v=3.2.3';
+  private lastArtworkSrc = './icon-512.png?v=3.2.4';
   private lastBookKey = '';
   private lastMetadataTextKey = '';
   private lastPositionSyncMs = 0;
@@ -556,7 +556,7 @@ class LiveReadingActivityManager {
       reg
         .showNotification(bookTitle, {
           body,
-          icon: this.lastArtworkSrc || './icon-192.png?v=3.2.3',
+          icon: this.lastArtworkSrc || './icon-192.png?v=3.2.4',
           tag: ANDROID_LIVE_TAG,
           silent: true,
           data: {

@@ -27,9 +27,11 @@ import {
 } from './opticalBokeh';
 
 export type LampMood = 'warm' | 'bright' | 'candle';
+export type LampPullPhase = 'idle' | 'pulling' | 'armed';
 export type OnboardingCameraStage =
   | 'homescreen'
   | 'lamp-unlit'
+  | 'lamp-igniting'
   | 'lamp-lit'
   | 'shelf-name'
   | 'first-book'
@@ -73,9 +75,35 @@ const LIGHT_TRIM_ACCENT = new THREE.Color('#9a7958');
 const DARK_FLOOR_TINT = new THREE.Color('#423022');
 const LIGHT_FLOOR_TINT = new THREE.Color('#ccb396');
 
-const LAMP_OFF_COLOR = new THREE.Color('#473d34');
-const PUCK_OFF_COLOR = new THREE.Color('#2c241d');
+const LAMP_OFF_COLOR = new THREE.Color('#3a3028');
+const FILAMENT_EMBER_COLOR = new THREE.Color('#ff761e');
+const FILAMENT_AMBER_COLOR = new THREE.Color('#ffc164');
+const PUCK_OFF_COLOR = new THREE.Color('#261f19');
 const PUCK_ON_COLOR = new THREE.Color('#fff7df');
+
+function smoothStepWindow(t: number, start: number, duration: number): number {
+  const u = THREE.MathUtils.clamp((t - start) / Math.max(0.001, duration), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
+function setIncandescentFilamentColor(
+  out: THREE.Color,
+  offColor: THREE.Color,
+  litColor: THREE.Color,
+  progress: number
+): THREE.Color {
+  const p = THREE.MathUtils.clamp(progress, 0, 1);
+  if (p <= 0.001) {
+    return out.copy(offColor);
+  }
+  if (p < 0.38) {
+    return out.lerpColors(offColor, FILAMENT_EMBER_COLOR, p / 0.38);
+  }
+  if (p < 0.74) {
+    return out.lerpColors(FILAMENT_EMBER_COLOR, FILAMENT_AMBER_COLOR, (p - 0.38) / 0.36);
+  }
+  return out.lerpColors(FILAMENT_AMBER_COLOR, litColor, (p - 0.74) / 0.26);
+}
 
 const VEC_ZERO = new THREE.Vector3(0, 0, 0);
 const SCRATCH_VEC_A = new THREE.Vector3();
@@ -478,31 +506,40 @@ export const CameraController = React.memo(function CameraController({
       let omega = 1.75;
 
       if (onboardingStage === 'homescreen') {
-        camX = -1.65 + Math.sin(t * 0.28) * 0.24;
-        camY = -0.22 + Math.cos(t * 0.22) * 0.08;
-        camZ = isMobile ? 9.8 : 9.1;
-        lookX = 0.16;
-        lookY = 0.26;
+        camX = -1.55 + Math.sin(t * 0.28) * 0.24;
+        camY = topCrownY * 0.26 + Math.cos(t * 0.22) * 0.08;
+        camZ = isMobile ? 10.4 : 9.3;
+        lookX = 0.14;
+        lookY = topCrownY * 0.3;
         lookZ = 0;
-        omega = 1.6;
+        omega = 1.65;
       } else if (onboardingStage === 'lamp-unlit') {
-        // Intimate unhurried close-up framing the overhanging 3D brass lamp & swaying acorn chain with pulling room below
-        camX = 0.28 + Math.sin(t * 0.34) * 0.035;
-        camY = topCrownY + (isMobile ? 0.06 : 0.16);
-        camZ = isMobile ? 4.48 : 3.92;
-        lookX = 0.22;
-        lookY = topCrownY - (isMobile ? 0.04 : -0.06);
-        lookZ = 1.43;
-        omega = 1.82;
+        // Centered close-up framing the overhanging 3D brass lamp & long beaded acorn chain right down screen center
+        camX = 0.2 + Math.sin(t * 0.24) * 0.015;
+        camY = topCrownY - (isMobile ? 0.05 : 0.02);
+        camZ = isMobile ? 6.35 : 5.45;
+        lookX = 0.21;
+        lookY = topCrownY - (isMobile ? 0.08 : 0.05);
+        lookZ = 2.27;
+        omega = 2.65;
+      } else if (onboardingStage === 'lamp-igniting') {
+        // Lingers intimately on the brass lamp as the chain recoils and the tungsten filament warms from ember to gold
+        camX = 0.16 + Math.sin(t * 0.22) * 0.018;
+        camY = topCrownY - (isMobile ? 0.14 : 0.08);
+        camZ = isMobile ? 6.85 : 5.95;
+        lookX = 0.14;
+        lookY = topCrownY - (isMobile ? 0.2 : 0.12);
+        lookZ = 1.95;
+        omega = 1.02;
       } else if (onboardingStage === 'lamp-lit') {
-        // Slow, cinematic crane pullback revealing the warm illuminated bookcase
-        camX = Math.sin(t * 0.26) * 0.22;
-        camY = -0.08;
-        camZ = isMobile ? 10.35 : 9.4;
+        // Unhurried, sweeping ~3.2s cinematic crane pullback revealing the full illuminated bookcase from crown lamp to floor
+        camX = Math.sin(t * 0.22) * 0.22;
+        camY = isMobile ? -0.25 : 0.08;
+        camZ = isMobile ? 17.6 : 11.4;
         lookX = 0;
-        lookY = 0.16;
+        lookY = isMobile ? -0.35 : 0.14;
         lookZ = 0;
-        omega = 1.52;
+        omega = 0.84;
       } else if (onboardingStage === 'shelf-name') {
         // Unhurried macro glide framing the 3D engraved brushed-brass plaque on the walnut bullnose
         camX = Math.sin(t * 0.3) * 0.035;
@@ -930,7 +967,13 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   );
 });
 
-// Interactive Brass Bookcase Lamp with 1:1 Physical Pull-Down Brass Acorn Chain
+const LAMP_BASE_CORD_LEN = 0.56;
+const LAMP_MAX_PULL_WORLD = 0.6;
+const LAMP_FULL_PULL_PX = 132;
+const LAMP_RELEASE_LATCH_MIN_PX = 104;
+const LAMP_CHAIN_BEAD_FRACTIONS = [0.11, 0.21, 0.31, 0.41, 0.51, 0.61, 0.71, 0.81, 0.9] as const;
+
+// Interactive Brass Bookcase Lamp with Centered Long-Stroke Pull-Chain, Hold Tension Physics & Release Latch
 const BookcaseLamp = React.memo(function BookcaseLamp({
   position,
   brassMaterial,
@@ -938,6 +981,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   highlightPullChain = false,
   disableInteraction = false,
   pullSignal = 0,
+  onPullPhaseChange,
   onToggleLamp
 }: {
   position: [number, number, number];
@@ -946,19 +990,36 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   highlightPullChain?: boolean;
   disableInteraction?: boolean;
   pullSignal?: number;
+  onPullPhaseChange?: (phase: LampPullPhase) => void;
   onToggleLamp: () => void;
 }) {
+  const fixtureFlexGroupRef = useRef<THREE.Group>(null!);
   const pullRef = useRef<THREE.Group>(null!);
   const cordMeshRef = useRef<THREE.Mesh>(null!);
+  const beadMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
   const acornGroupRef = useRef<THREE.Group>(null!);
+  const acornMatRef = useRef<THREE.MeshStandardMaterial>(null!);
   const haloMeshRef = useRef<THREE.Mesh>(null!);
   const pullHintMeshRef = useRef<THREE.Mesh>(null!);
+
   const pullDispRef = useRef(0);
   const pullVelRef = useRef(0);
   const dragDispRef = useRef(0);
+  const dragSideXRef = useRef(0);
+  const dragProgressRef = useRef(0);
+  const dragArmedRef = useRef(false);
+  const holdElapsedRef = useRef(0);
   const isDraggingChainRef = useRef(false);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const lastSignalRef = useRef(pullSignal);
+  const reportedPhaseRef = useRef<LampPullPhase>('idle');
+
+  const reportPhase = (nextPhase: LampPullPhase) => {
+    if (reportedPhaseRef.current !== nextPhase) {
+      reportedPhaseRef.current = nextPhase;
+      onPullPhaseChange?.(nextPhase);
+    }
+  };
 
   const chainHaloMat = useMemo(
     () =>
@@ -995,10 +1056,17 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   }, [chainHaloMat, pullHintMat]);
 
   useEffect(() => {
+    if (!highlightPullChain && reportedPhaseRef.current !== 'idle') {
+      reportedPhaseRef.current = 'idle';
+      onPullPhaseChange?.('idle');
+    }
+  }, [highlightPullChain, onPullPhaseChange]);
+
+  useEffect(() => {
     if (pullSignal !== lastSignalRef.current) {
       lastSignalRef.current = pullSignal;
-      pullDispRef.current = 0.08;
-      pullVelRef.current = 1.45;
+      pullDispRef.current = 0.12;
+      pullVelRef.current = 1.55;
     }
   }, [pullSignal]);
 
@@ -1006,70 +1074,167 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     if (!pullRef.current) return;
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
+    const isHeld = isDraggingChainRef.current;
 
-    let totalDisp = 0;
-    if (isDraggingChainRef.current) {
-      pullDispRef.current = THREE.MathUtils.lerp(pullDispRef.current, 0, dt * 12);
+    let totalDisp: number;
+    let targetRotZ: number;
+    let targetRotX: number;
+
+    if (isHeld) {
+      holdElapsedRef.current += dt;
+      const ht = holdElapsedRef.current;
+      const prog = dragProgressRef.current;
+      const armedBoost = dragArmedRef.current ? 1.25 : 1.0;
+
+      pullDispRef.current = THREE.MathUtils.lerp(pullDispRef.current, 0, dt * 14);
       pullVelRef.current = 0;
-      totalDisp = THREE.MathUtils.clamp(dragDispRef.current, -0.02, 0.26);
+
+      // Continuous organic hand-tension micro-motion while holding onto the brass chain
+      // so the chain visibly breathes, sways, and trembles under spring load even while held still!
+      const holdVerticalPulse =
+        (Math.sin(ht * 6.4) * 0.015 + Math.sin(ht * 11.6) * 0.006) *
+        (0.55 + 0.65 * prog) *
+        armedBoost;
+      totalDisp = THREE.MathUtils.clamp(
+        dragDispRef.current + holdVerticalPulse,
+        -0.015,
+        LAMP_MAX_PULL_WORLD + 0.04
+      );
+
+      const fingerSwayZ = THREE.MathUtils.clamp(dragSideXRef.current * 0.42, -0.34, 0.34);
+      const liveHoldSwayZ =
+        (Math.sin(ht * 4.5) * 0.032 + Math.cos(ht * 8.1) * 0.011) *
+        (0.65 + 0.55 * prog) *
+        armedBoost;
+      targetRotZ = fingerSwayZ + liveHoldSwayZ;
+      targetRotX =
+        0.035 +
+        prog * 0.055 +
+        (Math.sin(ht * 5.3) * 0.02 + Math.cos(ht * 9.4) * 0.007) * armedBoost;
     } else {
-      // Unhurried underdamped harmonic spring rebound on the brass acorn chain yank
-      const accel = -132 * pullDispRef.current - 10.2 * pullVelRef.current;
+      holdElapsedRef.current = 0;
+      // Unhurried underdamped harmonic spring recoil when the brass chain is released
+      const accel = -118 * pullDispRef.current - 8.8 * pullVelRef.current;
       pullVelRef.current += accel * dt;
       pullDispRef.current += pullVelRef.current * dt;
       if (Math.abs(pullDispRef.current) < 0.0003 && Math.abs(pullVelRef.current) < 0.001) {
         pullDispRef.current = 0;
         pullVelRef.current = 0;
       }
-      totalDisp = THREE.MathUtils.clamp(pullDispRef.current, -0.04, 0.24);
+      totalDisp = THREE.MathUtils.clamp(pullDispRef.current, -0.08, LAMP_MAX_PULL_WORLD);
+
+      const recoilSway = pullVelRef.current * 0.028;
+      targetRotZ =
+        (highlightPullChain ? Math.sin(t * 2.05) * 0.075 : 0) +
+        THREE.MathUtils.clamp(recoilSway, -0.09, 0.09);
+      targetRotX = highlightPullChain ? Math.cos(t * 1.65) * 0.018 : 0;
     }
 
-    // Extend the brass chain smoothly out of the top shade socket without detaching!
-    const cordLen = Math.max(0.32, 0.4 + totalDisp);
+    // Extend the beaded brass chain smoothly out of the top shade socket without detaching
+    const cordLen = Math.max(0.38, LAMP_BASE_CORD_LEN + totalDisp);
     if (cordMeshRef.current) {
-      cordMeshRef.current.scale.y = cordLen / 0.4;
+      cordMeshRef.current.scale.y = cordLen / LAMP_BASE_CORD_LEN;
       cordMeshRef.current.position.y = -cordLen * 0.5;
+    }
+    for (let i = 0; i < LAMP_CHAIN_BEAD_FRACTIONS.length; i++) {
+      const bead = beadMeshRefs.current[i];
+      if (bead) {
+        bead.position.y = -cordLen * LAMP_CHAIN_BEAD_FRACTIONS[i];
+      }
     }
     if (acornGroupRef.current) {
       acornGroupRef.current.position.y = -cordLen;
+      acornGroupRef.current.rotation.y = isHeld
+        ? Math.sin(holdElapsedRef.current * 5.2) * 0.35
+        : t * 0.45;
     }
 
-    // Gentle inviting pendulum sway while awaiting the user's pull (straightens taut when grabbed)
-    const targetSway =
-      highlightPullChain && !isDraggingChainRef.current ? Math.sin(t * 2.1) * 0.072 : 0;
     pullRef.current.rotation.z = THREE.MathUtils.lerp(
       pullRef.current.rotation.z,
-      targetSway,
-      dt * (isDraggingChainRef.current ? 16 : 6.5)
+      targetRotZ,
+      dt * (isHeld ? 15 : 6.8)
     );
+    pullRef.current.rotation.x = THREE.MathUtils.lerp(
+      pullRef.current.rotation.x,
+      targetRotX,
+      dt * (isHeld ? 14 : 6.5)
+    );
+
+    // Sympathetic cantilevered brass lamp neck & shade flex under downward pull tension
+    if (fixtureFlexGroupRef.current) {
+      const tensionFrac = THREE.MathUtils.clamp(totalDisp / LAMP_MAX_PULL_WORLD, -0.15, 1.1);
+      const holdMicroDip = isHeld ? Math.sin(holdElapsedRef.current * 6.4) * 0.006 : 0;
+      const targetFlexRotX = tensionFrac * 0.062 + holdMicroDip;
+      const targetFlexRotZ = -tensionFrac * 0.028;
+      const targetFlexY = -Math.max(0, tensionFrac) * 0.022;
+
+      fixtureFlexGroupRef.current.rotation.x = THREE.MathUtils.lerp(
+        fixtureFlexGroupRef.current.rotation.x,
+        targetFlexRotX,
+        dt * 12
+      );
+      fixtureFlexGroupRef.current.rotation.z = THREE.MathUtils.lerp(
+        fixtureFlexGroupRef.current.rotation.z,
+        targetFlexRotZ,
+        dt * 12
+      );
+      fixtureFlexGroupRef.current.position.y = THREE.MathUtils.lerp(
+        fixtureFlexGroupRef.current.position.y,
+        targetFlexY,
+        dt * 12
+      );
+    }
+
+    if (acornMatRef.current) {
+      const targetEmissive = highlightPullChain
+        ? isHeld
+          ? dragArmedRef.current
+            ? 1.18 + Math.sin(holdElapsedRef.current * 9.0) * 0.22
+            : 0.72 + dragProgressRef.current * 0.32
+          : 0.54 + Math.sin(t * 2.6) * 0.12
+        : 0;
+      acornMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
+        acornMatRef.current.emissiveIntensity,
+        targetEmissive,
+        dt * 10
+      );
+    }
 
     if (haloMeshRef.current) {
       const targetOpacity = highlightPullChain
-        ? isDraggingChainRef.current
-          ? 0.68
-          : 0.44 + Math.sin(t * 2.6) * 0.16
+        ? isHeld
+          ? dragArmedRef.current
+            ? 0.88 + Math.sin(holdElapsedRef.current * 9.0) * 0.1
+            : 0.62 + dragProgressRef.current * 0.2
+          : 0.46 + Math.sin(t * 2.6) * 0.16
         : 0;
       const mat = haloMeshRef.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * 7);
+      mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * 8);
       haloMeshRef.current.visible = mat.opacity > 0.01;
-      const pulseScale = isDraggingChainRef.current ? 1.18 : 1 + Math.sin(t * 2.6) * 0.14;
+      const pulseScale = isHeld
+        ? dragArmedRef.current
+          ? 1.34 + Math.sin(holdElapsedRef.current * 9.0) * 0.08
+          : 1.12 + dragProgressRef.current * 0.16
+        : 1 + Math.sin(t * 2.6) * 0.14;
       haloMeshRef.current.scale.set(pulseScale, pulseScale, 1);
     }
 
     if (pullHintMeshRef.current) {
-      const showGuide = highlightPullChain && !isDraggingChainRef.current;
-      const cycle = (t * 0.52) % 1;
-      const strokeAlpha = showGuide ? Math.sin(cycle * Math.PI) * 0.46 : 0;
+      const showGuide = highlightPullChain && (!isHeld || !dragArmedRef.current);
+      const cycle = (t * 0.48) % 1;
+      const strokeAlpha = showGuide
+        ? Math.sin(cycle * Math.PI) * (isHeld ? 0.34 : 0.48)
+        : 0;
       const mat = pullHintMeshRef.current.material as THREE.MeshBasicMaterial;
       mat.opacity = THREE.MathUtils.lerp(mat.opacity, strokeAlpha, dt * 10);
       pullHintMeshRef.current.visible = mat.opacity > 0.01;
-      pullHintMeshRef.current.position.y = -cordLen - 0.07 - cycle * 0.2;
+      pullHintMeshRef.current.position.y = -cordLen - 0.09 - cycle * 0.34;
     }
   });
 
-  const triggerPull = (fromStretchDisp = 0.08) => {
+  const triggerPull = (fromStretchDisp = 0.14) => {
     pullDispRef.current = fromStretchDisp;
-    pullVelRef.current = fromStretchDisp > 0.1 ? -1.35 : 1.5;
+    pullVelRef.current = fromStretchDisp > 0.1 ? -2.05 : 1.5;
     audioManager.playLampSwitch();
     onToggleLamp();
   };
@@ -1092,14 +1257,23 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         e.stopPropagation();
         activeDragCleanupRef.current?.();
 
+        const startX = e.nativeEvent?.clientX ?? e.clientX ?? 0;
         const startY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
-        let hasTripped = false;
-        let hasHalfTicked = false;
+        let currentDy = 0;
+        let hasTickedThird = false;
+        let hasTickedTwoThirds = false;
+        let hasLatchedFull = false;
+
         isDraggingChainRef.current = true;
-        dragDispRef.current = 0.014;
+        holdElapsedRef.current = 0;
+        dragDispRef.current = 0.026;
+        dragSideXRef.current = 0;
+        dragProgressRef.current = 0.05;
+        dragArmedRef.current = false;
         document.body.style.cursor = 'grabbing';
 
         if (highlightPullChain) {
+          reportPhase('pulling');
           audioManager.playSpineTick();
         }
 
@@ -1112,39 +1286,79 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         };
 
         const onMove = (ev: PointerEvent) => {
-          if (hasTripped) return;
+          const dx = ev.clientX - startX;
           const dy = ev.clientY - startY;
-          dragDispRef.current = THREE.MathUtils.clamp(dy / 160, -0.015, 0.25);
+          currentDy = dy;
 
-          if (dy >= 16 && !hasHalfTicked) {
-            hasHalfTicked = true;
-            audioManager.playSpineTick();
-          }
+          // 2D finger tracking: horizontal sway + long cushioned vertical pull stroke
+          dragSideXRef.current = THREE.MathUtils.clamp(dx / 150, -0.75, 0.75);
+          const rawRatio = dy / LAMP_FULL_PULL_PX;
+          const normProg = THREE.MathUtils.clamp(rawRatio, 0, 1);
+          // Smooth cushioned elastic over-travel past 100% pull so the chain never freezes stiff
+          const overPull =
+            rawRatio > 1 ? Math.tanh((rawRatio - 1) * 1.15) * 0.11 : 0;
+          dragProgressRef.current = normProg;
+          dragDispRef.current = THREE.MathUtils.clamp(
+            0.026 + normProg * (LAMP_MAX_PULL_WORLD - 0.09) + overPull,
+            -0.015,
+            LAMP_MAX_PULL_WORLD + 0.03
+          );
 
-          if (dy >= 32) {
-            hasTripped = true;
-            const stretched = Math.max(0.14, dragDispRef.current);
-            isDraggingChainRef.current = false;
-            dragDispRef.current = 0;
-            cleanup();
-            triggerPull(stretched);
+          if (highlightPullChain) {
+            if (normProg >= 0.34 && !hasTickedThird) {
+              hasTickedThird = true;
+              audioManager.playSpineTick();
+            }
+            if (normProg >= 0.68 && !hasTickedTwoThirds) {
+              hasTickedTwoThirds = true;
+              audioManager.playSpineTick();
+            }
+            // Engage internal switch latch ONLY at full pull, and NEVER turn the shelf on until release!
+            if (dy >= LAMP_FULL_PULL_PX) {
+              if (!hasLatchedFull) {
+                hasLatchedFull = true;
+                audioManager.playSpineTick();
+              }
+              dragArmedRef.current = true;
+              reportPhase('armed');
+            } else if (hasLatchedFull && dy < LAMP_RELEASE_LATCH_MIN_PX) {
+              // Sliding back up before letting go un-arms the switch so full pull + release is honored
+              dragArmedRef.current = false;
+              reportPhase('pulling');
+            } else if (!dragArmedRef.current) {
+              reportPhase('pulling');
+            }
           }
         };
 
         const onUp = () => {
           const stretched = dragDispRef.current;
+          const wasArmedOnRelease =
+            hasLatchedFull &&
+            dragArmedRef.current &&
+            currentDy >= LAMP_RELEASE_LATCH_MIN_PX;
+
           isDraggingChainRef.current = false;
           dragDispRef.current = 0;
+          dragSideXRef.current = 0;
+          dragProgressRef.current = 0;
+          dragArmedRef.current = false;
           cleanup();
-          if (hasTripped) return;
 
           if (!highlightPullChain) {
-            // Normal post-onboarding study lamp toggle supports both quick tap and pull
-            triggerPull(Math.max(0.06, stretched));
+            // Post-onboarding normal study lamp toggle supports both quick tap and full pull-and-release
+            triggerPull(Math.max(0.08, stretched));
+            return;
+          }
+
+          reportPhase('idle');
+          if (wasArmedOnRelease) {
+            // Full pull completed AND user physically let go -> ignite the study!
+            triggerPull(Math.max(0.32, stretched));
           } else {
-            // During Act II onboarding, require a genuine downward pull — spring back playfully on a brief tap!
+            // Released before completing the full pull -> recoil chain upward without lighting the shelf
             pullDispRef.current = Math.max(0.04, stretched);
-            pullVelRef.current = 0.65;
+            pullVelRef.current = -1.65;
             audioManager.playSpineTick();
           }
         };
@@ -1155,66 +1369,96 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         activeDragCleanupRef.current = cleanup;
       }}
     >
-      {/* Invisible generous hit-box centered around the brass shade & hanging acorn chain for effortless phone touch */}
+      {/* Generous invisible hit-box centered around the hanging brass chain & pull runway for effortless touch */}
       <mesh
-        position={[0.24, -0.02, 0.34]}
+        position={[0.24, -0.22, 0.45]}
         visible={false}
         raycast={disableInteraction ? NOOP_CURTAIN_RAYCAST : undefined}
       >
-        <boxGeometry args={[1.55, 1.55, 1.45]} />
+        <boxGeometry args={[1.75, 2.05, 1.55]} />
         <meshBasicMaterial />
       </mesh>
       <mesh position={[0, 0, -0.45]} material={brassMaterial}>
         <boxGeometry args={[0.2, 0.26, 0.12]} />
       </mesh>
-      <mesh position={[0, 0.18, -0.2]} material={brassMaterial}>
-        <cylinderGeometry args={[0.022, 0.022, 0.6, 12]} />
-      </mesh>
-      <mesh position={[0, 0.35, 0.16]} rotation={[Math.PI / 3.4, 0, 0]} material={brassMaterial}>
-        <cylinderGeometry args={[0.022, 0.022, 0.5, 12]} />
-      </mesh>
-      <mesh position={[0, 0.44, 0.45]} rotation={[0, 0, Math.PI / 2]} material={brassMaterial}>
-        <cylinderGeometry args={[0.105, 0.105, 0.95, 16, 1, false, 0, Math.PI]} />
-      </mesh>
-      <mesh position={[0, 0.38, 0.45]} material={bulbMaterial}>
-        <boxGeometry args={[0.8, 0.04, 0.04]} />
-      </mesh>
-      {/* Tactile Brass Pull-Chain Acorn pivoted directly from the brass shade socket (z=0.45 -> world z=1.43, in front of cornice) */}
-      <group ref={pullRef} position={[0.34, 0.41, 0.45]}>
-        <mesh ref={cordMeshRef} position={[0, -0.2, 0]} material={brassMaterial}>
-          <cylinderGeometry args={[0.006, 0.006, 0.4, 8]} />
+      <group ref={fixtureFlexGroupRef}>
+        <mesh position={[0, 0.18, -0.2]} material={brassMaterial}>
+          <cylinderGeometry args={[0.022, 0.022, 0.6, 12]} />
         </mesh>
-        <group ref={acornGroupRef} position={[0, -0.4, 0]}>
-          <mesh>
-            <sphereGeometry args={[0.041, 16, 16]} />
-            <meshStandardMaterial
-              color="#e5c48e"
-              metalness={0.82}
-              roughness={0.22}
-              emissive="#ffcf86"
-              emissiveIntensity={highlightPullChain ? 0.52 : 0}
-            />
-          </mesh>
+        <mesh position={[0, 0.35, 0.16]} rotation={[Math.PI / 3.4, 0, 0]} material={brassMaterial}>
+          <cylinderGeometry args={[0.022, 0.022, 0.5, 12]} />
+        </mesh>
+        <mesh position={[0, 0.44, 0.45]} rotation={[0, 0, Math.PI / 2]} material={brassMaterial}>
+          <cylinderGeometry args={[0.105, 0.105, 0.95, 16, 1, false, 0, Math.PI]} />
+        </mesh>
+        <mesh position={[0, 0.422, 0.45]} rotation={[0, 0, Math.PI / 2]} material={bulbMaterial}>
+          <cylinderGeometry args={[0.022, 0.022, 0.78, 12]} />
+        </mesh>
+        {/* Tactile Beaded Brass Pull-Chain Acorn cantilevered cleanly in front of the crown & seasonal garland */}
+        <group ref={pullRef} position={[0.24, 0.41, 0.45]}>
           <mesh
-            ref={haloMeshRef}
-            position={[0, 0, 0.03]}
+            ref={cordMeshRef}
+            position={[0, -LAMP_BASE_CORD_LEN * 0.5, 0]}
+            material={brassMaterial}
+          >
+            <cylinderGeometry args={[0.0058, 0.0058, LAMP_BASE_CORD_LEN, 8]} />
+          </mesh>
+          {LAMP_CHAIN_BEAD_FRACTIONS.map((frac, idx) => (
+            <mesh
+              key={frac}
+              ref={(el) => {
+                beadMeshRefs.current[idx] = el;
+              }}
+              position={[0, -LAMP_BASE_CORD_LEN * frac, 0]}
+              material={brassMaterial}
+              raycast={NOOP_CURTAIN_RAYCAST}
+            >
+              <sphereGeometry args={[0.0115, 10, 10]} />
+            </mesh>
+          ))}
+          <group ref={acornGroupRef} position={[0, -LAMP_BASE_CORD_LEN, 0]}>
+            <mesh position={[0, 0.036, 0]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
+              <cylinderGeometry args={[0.016, 0.024, 0.022, 12]} />
+            </mesh>
+            <mesh>
+              <sphereGeometry args={[0.045, 18, 18]} />
+              <meshStandardMaterial
+                ref={acornMatRef}
+                color="#ebd09e"
+                metalness={0.84}
+                roughness={0.2}
+                emissive="#ffcf86"
+                emissiveIntensity={highlightPullChain ? 0.54 : 0}
+              />
+            </mesh>
+            <mesh
+              position={[0, -0.044, 0]}
+              material={brassMaterial}
+              raycast={NOOP_CURTAIN_RAYCAST}
+            >
+              <sphereGeometry args={[0.012, 10, 10]} />
+            </mesh>
+            <mesh
+              ref={haloMeshRef}
+              position={[0, 0, 0.03]}
+              visible={false}
+              raycast={NOOP_CURTAIN_RAYCAST}
+              material={chainHaloMat}
+            >
+              <planeGeometry args={[0.68, 0.68]} />
+            </mesh>
+          </group>
+          {/* Downward golden pull-runway guide below the acorn */}
+          <mesh
+            ref={pullHintMeshRef}
+            position={[0, -LAMP_BASE_CORD_LEN - 0.14, 0.03]}
             visible={false}
             raycast={NOOP_CURTAIN_RAYCAST}
-            material={chainHaloMat}
+            material={pullHintMat}
           >
-            <planeGeometry args={[0.64, 0.64]} />
+            <planeGeometry args={[0.17, 0.38]} />
           </mesh>
         </group>
-        {/* Subtle downward golden pull-stroke aura below the acorn while awaiting physical pull */}
-        <mesh
-          ref={pullHintMeshRef}
-          position={[0, -0.54, 0.03]}
-          visible={false}
-          raycast={NOOP_CURTAIN_RAYCAST}
-          material={pullHintMat}
-        >
-          <planeGeometry args={[0.16, 0.32]} />
-        </mesh>
       </group>
     </group>
   );
@@ -1377,6 +1621,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   studyDimmed = false,
   lampPullSignal = 0,
   quality,
+  onLampPullPhaseChange,
   onToggleLampMood,
   themeProgressRef
 }: {
@@ -1388,6 +1633,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   studyDimmed?: boolean;
   lampPullSignal?: number;
   quality?: QualityProfile;
+  onLampPullPhaseChange?: (phase: LampPullPhase) => void;
   onToggleLampMood: () => void;
   themeProgressRef: React.MutableRefObject<number>;
 }) {
@@ -1399,6 +1645,9 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   const hemiRef = useRef<THREE.HemisphereLight>(null!);
   const dirLightRef = useRef<THREE.DirectionalLight>(null!);
   const warmFillRef = useRef<THREE.DirectionalLight>(null!);
+  const bounceRimRef = useRef<THREE.DirectionalLight>(null!);
+  const centerLampPointRef = useRef<THREE.PointLight>(null!);
+  const centerShadeHaloRef = useRef<THREE.Mesh>(null!);
 
   const brassMaterial = useMemo(
     () =>
@@ -1421,28 +1670,24 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     []
   );
 
-  const puckGlowMaterial = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        map: getSharedLightPoolTexture(),
+  // Per-shelf-row puck materials so warm light cascades downward tier-by-tier during cinematic reveal
+  const rowPuckBundles = useMemo(() => {
+    const count = Math.max(1, totalShelves);
+    const poolTex = getSharedLightPoolTexture();
+    return Array.from({ length: count }, () => ({
+      lensMat: new THREE.MeshBasicMaterial({ color: '#fff7df' }),
+      glowMat: new THREE.MeshBasicMaterial({
+        map: poolTex,
         transparent: true,
         opacity: 0.34,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide
-      }),
-    []
-  );
+      })
+    }));
+  }, [totalShelves]);
 
-  const puckLensMaterial = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: '#fff7df'
-      }),
-    []
-  );
-
-  const lampBulbMaterial = useMemo(
+  const centerLampBulbMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
         color: '#fff6e3'
@@ -1450,24 +1695,63 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     []
   );
 
+  const flankLampBulbMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#fff6e3'
+      }),
+    []
+  );
+
+  const centerShadeHaloMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getSharedLightPoolTexture(),
+        color: '#ffbe6a',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      }),
+    []
+  );
+
   const brassMatRef = useRef(brassMaterial);
-  const puckGlowMatRef = useRef(puckGlowMaterial);
-  const puckLensMatRef = useRef(puckLensMaterial);
-  const lampBulbMatRef = useRef(lampBulbMaterial);
+  const rowPuckBundlesRef = useRef(rowPuckBundles);
+  const centerBulbMatRef = useRef(centerLampBulbMaterial);
+  const flankBulbMatRef = useRef(flankLampBulbMaterial);
+  const centerShadeHaloMatRef = useRef(centerShadeHaloMaterial);
+
+  useEffect(() => {
+    rowPuckBundlesRef.current = rowPuckBundles;
+    return () => {
+      for (const b of rowPuckBundles) {
+        b.lensMat.dispose();
+        b.glowMat.dispose();
+      }
+    };
+  }, [rowPuckBundles]);
 
   useEffect(() => {
     brassMatRef.current = brassMaterial;
-    puckGlowMatRef.current = puckGlowMaterial;
-    puckLensMatRef.current = puckLensMaterial;
-    lampBulbMatRef.current = lampBulbMaterial;
+    centerBulbMatRef.current = centerLampBulbMaterial;
+    flankBulbMatRef.current = flankLampBulbMaterial;
+    centerShadeHaloMatRef.current = centerShadeHaloMaterial;
     return () => {
       brassMaterial.dispose();
       puckRingMaterial.dispose();
-      puckGlowMaterial.dispose();
-      puckLensMaterial.dispose();
-      lampBulbMaterial.dispose();
+      centerLampBulbMaterial.dispose();
+      flankLampBulbMaterial.dispose();
+      centerShadeHaloMaterial.dispose();
     };
-  }, [brassMaterial, puckRingMaterial, puckGlowMaterial, puckLensMaterial, lampBulbMaterial]);
+  }, [
+    brassMaterial,
+    puckRingMaterial,
+    centerLampBulbMaterial,
+    flankLampBulbMaterial,
+    centerShadeHaloMaterial
+  ]);
 
   const inspectionTarget = useMemo(() => {
     const obj = new THREE.Object3D();
@@ -1475,45 +1759,121 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     return obj;
   }, []);
   const inspectionTargetRef = useRef(inspectionTarget);
+  const targetBulbScratch = useMemo(() => new THREE.Color(), []);
+  const keyColorScratch = useMemo(() => new THREE.Color(), []);
   const wasStudyDimmedRef = useRef(studyDimmed);
-  const lampIgnitionBloomRef = useRef(0);
+  // 99 => steady-state normal study; 0..5 => 4-wave theatrical shelf illumination sequence!
+  const cinemaElapsedRef = useRef(studyDimmed ? 0 : 99);
 
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     const p = themeProgressRef.current;
 
-    if (wasStudyDimmedRef.current && !studyDimmed) {
-      lampIgnitionBloomRef.current = 2.4;
+    if (studyDimmed) {
+      cinemaElapsedRef.current = 0;
+    } else {
+      if (wasStudyDimmedRef.current) {
+        cinemaElapsedRef.current = 0;
+      }
+      if (cinemaElapsedRef.current < 12) {
+        cinemaElapsedRef.current += dt;
+      }
     }
     wasStudyDimmedRef.current = studyDimmed;
-    if (lampIgnitionBloomRef.current > 0) {
-      lampIgnitionBloomRef.current = Math.max(0, lampIgnitionBloomRef.current - dt);
-    }
-    const lightLerpSpeed = studyDimmed ? 3.2 : lampIgnitionBloomRef.current > 0 ? 1.85 : 5.6;
+
+    const ct = cinemaElapsedRef.current;
+    const inCinema = studyDimmed || ct < 4.6;
+    const lightLerpSpeed = studyDimmed ? 3.8 : inCinema ? 6.5 : 5.6;
 
     brassMatRef.current.color.lerpColors(DARK_BRASS, LIGHT_BRASS, p);
 
-    // Turn ALL top shelf lamps & under-shelf puck lights completely OFF in Light Theme (p -> 1)
-    // or while the first-launch onboarding study awaits the user's lamp switch (studyDimmed)!
-    const dimMult = studyDimmed ? 0.24 : 1.0;
-    const darkOnFactor = studyDimmed ? 0.0 : Math.max(0, 1 - p * 1.35);
-    const moodGlowMult = lampMood === 'candle' ? 1.35 : lampMood === 'bright' ? 0.55 : 1.0;
-    const targetGlowOpacity = (isSelected ? 0.12 : 0.38 * moodGlowMult) * darkOnFactor;
-    puckGlowMatRef.current.opacity = THREE.MathUtils.lerp(
-      puckGlowMatRef.current.opacity,
-      targetGlowOpacity,
-      dt * lightLerpSpeed
-    );
-    puckGlowMatRef.current.visible = puckGlowMatRef.current.opacity > 0.004;
+    const darkThemeFactor = Math.max(0, 1 - p * 1.35);
+    // During close-up ignition, allow a warm tungsten flare even if replaying in Morning Oak mode
+    const closeUpFlareAllowance =
+      !studyDimmed && ct < 2.8
+        ? Math.max(darkThemeFactor, 1 - smoothStepWindow(ct, 1.55, 1.25) * 0.92)
+        : darkThemeFactor;
 
-    puckLensMatRef.current.color.lerpColors(PUCK_OFF_COLOR, PUCK_ON_COLOR, darkOnFactor);
+    // 4-Wave Cinematic Illumination Schedule:
+    // Wave 1 (0.04s -> 1.22s): Hero center brass lamp filament warms ember -> amber -> tungsten + warm crown pool
+    const wCenter = studyDimmed ? 0 : ct >= 4.6 ? 1 : smoothStepWindow(ct, 0.04, 1.18);
+    // Wave 2 (0.82s -> 2.04s): Flanking left & right brass gallery lamps ignite
+    const wFlank = studyDimmed ? 0 : ct >= 4.6 ? 1 : smoothStepWindow(ct, 0.82, 1.22);
+    // Wave 4 (0.95s -> 3.75s): Architectural study key, fill & ambient golden swell from deep twilight (0.14 -> 1.0)
+    const wRoom = studyDimmed ? 0 : ct >= 4.6 ? 1 : smoothStepWindow(ct, 0.95, 2.8);
 
-    SCRATCH_COLOR.set(
+    targetBulbScratch.set(
       lampMood === 'candle' ? '#ffcf87' : lampMood === 'bright' ? '#ffffff' : '#fff6e3'
     );
-    lampBulbMatRef.current.color.lerpColors(LAMP_OFF_COLOR, SCRATCH_COLOR, darkOnFactor);
 
+    setIncandescentFilamentColor(
+      SCRATCH_COLOR,
+      LAMP_OFF_COLOR,
+      targetBulbScratch,
+      wCenter * closeUpFlareAllowance
+    );
+    centerBulbMatRef.current.color.copy(SCRATCH_COLOR);
+
+    setIncandescentFilamentColor(
+      SCRATCH_COLOR,
+      LAMP_OFF_COLOR,
+      targetBulbScratch,
+      wFlank * closeUpFlareAllowance
+    );
+    flankBulbMatRef.current.color.copy(SCRATCH_COLOR);
+
+    // Warm volumetric halo & real 3D point-light pool under the hero center brass lamp shade
+    if (centerShadeHaloRef.current) {
+      const ignitionBloomBoost =
+        !studyDimmed && ct < 2.5 ? Math.sin(Math.min(1, ct / 2.5) * Math.PI) * 0.34 : 0;
+      const targetHaloOp =
+        ((isSelected ? 0.06 : 0.28) + ignitionBloomBoost) * wCenter * closeUpFlareAllowance;
+      centerShadeHaloMatRef.current.opacity = THREE.MathUtils.lerp(
+        centerShadeHaloMatRef.current.opacity,
+        targetHaloOp,
+        dt * 7.5
+      );
+      centerShadeHaloRef.current.visible = centerShadeHaloMatRef.current.opacity > 0.006;
+    }
+
+    if (centerLampPointRef.current) {
+      const closeUpPointBoost =
+        !studyDimmed && ct < 3.4 ? (1 - smoothStepWindow(ct, 1.35, 2.05)) * 2.15 : 0;
+      const targetPointInt =
+        ((isSelected ? 0.12 : 0.52) + closeUpPointBoost) * wCenter * closeUpFlareAllowance;
+      centerLampPointRef.current.intensity = THREE.MathUtils.lerp(
+        centerLampPointRef.current.intensity,
+        targetPointInt,
+        dt * 7.5
+      );
+      centerLampPointRef.current.visible = centerLampPointRef.current.intensity > 0.015;
+    }
+
+    // Wave 3 (1.18s -> 3.25s): Under-shelf puck lights cascade downward row-by-row from top bay to bottom bay
+    const moodGlowMult = lampMood === 'candle' ? 1.35 : lampMood === 'bright' ? 0.55 : 1.0;
+    const baseMaxGlow = isSelected ? 0.12 : 0.38 * moodGlowMult;
+    const bundles = rowPuckBundlesRef.current;
+    const numRows = bundles.length;
+    for (let rowIdx = 0; rowIdx < numRows; rowIdx++) {
+      const fromTopIdx = numRows - 1 - rowIdx;
+      const rowStart = 1.18 + fromTopIdx * 0.45;
+      const wRow = studyDimmed ? 0 : ct >= 4.6 ? 1 : smoothStepWindow(ct, rowStart, 1.06);
+      const rowFactor = wRow * darkThemeFactor;
+      const bundle = bundles[rowIdx];
+
+      setIncandescentFilamentColor(SCRATCH_COLOR, PUCK_OFF_COLOR, PUCK_ON_COLOR, rowFactor);
+      bundle.lensMat.color.copy(SCRATCH_COLOR);
+
+      const targetRowOp = baseMaxGlow * rowFactor;
+      bundle.glowMat.opacity = inCinema
+        ? targetRowOp
+        : THREE.MathUtils.lerp(bundle.glowMat.opacity, targetRowOp, dt * lightLerpSpeed);
+      bundle.glowMat.visible = bundle.glowMat.opacity > 0.004;
+    }
+
+    const dimMult = THREE.MathUtils.lerp(0.14, 1.0, wRoom);
     const moodAmbMult = lampMood === 'bright' ? 1.32 : lampMood === 'candle' ? 0.78 : 1.0;
+
     if (ambientRef.current) {
       ambientRef.current.color.lerpColors(DARK_AMB, LIGHT_AMB, p);
       const darkAmbInt = (isSelected ? 0.86 : 1.42) * moodAmbMult;
@@ -1541,8 +1901,15 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     }
 
     if (dirLightRef.current) {
-      const darkTargetColor = lampMood === 'candle' ? CANDLE_DIR : DARK_DIR;
-      dirLightRef.current.color.lerpColors(darkTargetColor, LIGHT_DIR, p);
+      const baseDarkColor = lampMood === 'candle' ? CANDLE_DIR : DARK_DIR;
+      keyColorScratch.lerpColors(baseDarkColor, LIGHT_DIR, p);
+      if (!studyDimmed && ct < 3.8) {
+        // Warm golden candlelight wash during the reveal before settling to balanced gallery key light
+        const warmWash = (1 - smoothStepWindow(ct, 1.3, 2.4)) * 0.72;
+        keyColorScratch.lerp(CANDLE_DIR, warmWash);
+      }
+      dirLightRef.current.color.copy(keyColorScratch);
+
       const darkDirInt = isSelected
         ? 0.92
         : lampMood === 'bright'
@@ -1561,10 +1928,18 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 
     if (warmFillRef.current) {
       const fillMult = lampMood === 'candle' ? 1.45 : lampMood === 'bright' ? 1.15 : 1.0;
-      const targetFill = (isSelected ? 0.45 : 1.35 * fillMult) * darkOnFactor;
+      const targetFill = (isSelected ? 0.45 : 1.35 * fillMult) * wRoom * darkThemeFactor;
       warmFillRef.current.intensity = THREE.MathUtils.lerp(
         warmFillRef.current.intensity,
         targetFill,
+        dt * lightLerpSpeed
+      );
+    }
+
+    if (bounceRimRef.current) {
+      bounceRimRef.current.intensity = THREE.MathUtils.lerp(
+        bounceRimRef.current.intensity,
+        0.34 * dimMult,
         dt * lightLerpSpeed
       );
     }
@@ -1599,28 +1974,49 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       <hemisphereLight ref={hemiRef} args={['#fff4dc', '#332217', 0.95]} />
 
       <BookcaseLamp
-        position={[-4.2, topCrownY + 0.14, 0.98]}
+        position={[-4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
-        bulbMaterial={lampBulbMaterial}
+        bulbMaterial={flankLampBulbMaterial}
         disableInteraction={isPickingPosition}
         onToggleLamp={onToggleLampMood}
       />
       <BookcaseLamp
-        position={[0, topCrownY + 0.14, 0.98]}
+        position={[0, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
-        bulbMaterial={lampBulbMaterial}
+        bulbMaterial={centerLampBulbMaterial}
         highlightPullChain={studyDimmed}
         disableInteraction={isPickingPosition}
         pullSignal={lampPullSignal}
+        onPullPhaseChange={onLampPullPhaseChange}
         onToggleLamp={onToggleLampMood}
       />
       <BookcaseLamp
-        position={[4.2, topCrownY + 0.14, 0.98]}
+        position={[4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
-        bulbMaterial={lampBulbMaterial}
+        bulbMaterial={flankLampBulbMaterial}
         disableInteraction={isPickingPosition}
         onToggleLamp={onToggleLampMood}
       />
+
+      {/* Hero Center Lamp Warm Tungsten Point Light & Soft Volumetric Shade Bloom */}
+      <pointLight
+        ref={centerLampPointRef}
+        position={[0, topCrownY + 0.4, 2.26]}
+        color="#ffbe6b"
+        intensity={0}
+        distance={8.2}
+        decay={1.55}
+        visible={false}
+      />
+      <mesh
+        ref={centerShadeHaloRef}
+        position={[0, topCrownY + 0.48, 2.25]}
+        visible={false}
+        raycast={NOOP_CURTAIN_RAYCAST}
+        material={centerShadeHaloMaterial}
+      >
+        <planeGeometry args={[2.35, 1.35]} />
+      </mesh>
 
       <directionalLight
         ref={dirLightRef}
@@ -1648,7 +2044,12 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       />
 
       {/* Subtle architectural bounce rim from below-front so wood mouldings & spine edges separate crisply */}
-      <directionalLight position={[0, -3.5, 6.5]} intensity={0.34} color="#f5e1c8" />
+      <directionalLight
+        ref={bounceRimRef}
+        position={[0, -3.5, 6.5]}
+        intensity={0.34}
+        color="#f5e1c8"
+      />
 
       {Array.from({ length: totalShelves }).map((_, i) => {
         const sourceShelfY =
@@ -1657,13 +2058,14 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
             : (i + 1 - (totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 1.25;
         const lampY = sourceShelfY - SHELF_THICKNESS / 2;
         const lampZ = 0.05;
+        const rowBundle = rowPuckBundles[Math.min(i, rowPuckBundles.length - 1)];
 
         return (
           <group key={`shelf-pucks-${i}`}>
-            <UnderShelfPuckVisual x={-4.4} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={puckLensMaterial} glowMat={puckGlowMaterial} />
-            <UnderShelfPuckVisual x={-1.5} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={puckLensMaterial} glowMat={puckGlowMaterial} />
-            <UnderShelfPuckVisual x={1.5} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={puckLensMaterial} glowMat={puckGlowMaterial} />
-            <UnderShelfPuckVisual x={4.4} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={puckLensMaterial} glowMat={puckGlowMaterial} />
+            <UnderShelfPuckVisual x={-4.4} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={rowBundle.lensMat} glowMat={rowBundle.glowMat} />
+            <UnderShelfPuckVisual x={-1.5} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={rowBundle.lensMat} glowMat={rowBundle.glowMat} />
+            <UnderShelfPuckVisual x={1.5} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={rowBundle.lensMat} glowMat={rowBundle.glowMat} />
+            <UnderShelfPuckVisual x={4.4} y={lampY} z={lampZ} ringMat={puckRingMaterial} lensMat={rowBundle.lensMat} glowMat={rowBundle.glowMat} />
           </group>
         );
       })}
@@ -1823,7 +2225,8 @@ const OnboardingShelfTargetAura = React.memo(function OnboardingShelfTargetAura(
   useFrame((state) => {
     if (!meshRef.current) return;
     const t = state.clock.elapsedTime;
-    mat.opacity = 0.28 + Math.sin(t * 2.8) * 0.12;
+    const m = meshRef.current.material as THREE.MeshBasicMaterial;
+    m.opacity = 0.28 + Math.sin(t * 2.8) * 0.12;
     const s = 1 + Math.sin(t * 2.8) * 0.06;
     meshRef.current.scale.set(s, s, 1);
   });
