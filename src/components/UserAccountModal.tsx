@@ -242,6 +242,7 @@ function UserAccountModalInner({
   const [draftAvatar, setDraftAvatar] = useState<string | null>(
     () => user?.avatarUrl ?? PRESET_PROFILE_AVATARS[0].dataUrl
   );
+  const [avatarExplicitlyChosen, setAvatarExplicitlyChosen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<'error' | 'ok' | 'info'>('info');
@@ -269,6 +270,7 @@ function UserAccountModalInner({
     try {
       const compressed = await compressProfileImageFile(file);
       setDraftAvatar(compressed);
+      setAvatarExplicitlyChosen(true);
       if (user) {
         setIsBusy(true);
         await cloudSyncManager.updateProfile({ avatarUrl: compressed });
@@ -286,6 +288,7 @@ function UserAccountModalInner({
   const handleSelectPresetAvatar = async (presetUrl: string) => {
     audioManager.playButtonHum();
     setDraftAvatar(presetUrl);
+    setAvatarExplicitlyChosen(true);
     setFeedbackMsg(null);
     if (user) {
       setIsBusy(true);
@@ -332,43 +335,56 @@ function UserAccountModalInner({
     const cfg = await cloudSyncManager.refreshOAuthConfig();
     if (!cfg.googleClientId) {
       setFeedbackTone('info');
-      setFeedbackMsg(
-        'Google Sign-In requires a GOOGLE_CLIENT_ID on the Cloudflare Worker. You can sign in or create an account immediately with Email + Password above.'
-      );
+      setFeedbackMsg('Google Sign-In is temporarily unavailable. Please use Email + Password.');
       return;
     }
 
+    const chosenAvatarForOAuth =
+      authTab === 'signup' && avatarExplicitlyChosen ? draftAvatar : null;
+
+    // On iPhone / Android / iOS Home Screen Standalone PWA, use direct Authorization Code Redirect
+    // so Safari popup blockers and ITP third-party cookie blocks NEVER interfere!
+    const isStandalonePwa =
+      typeof window !== 'undefined' &&
+      (Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone) ||
+        window.matchMedia?.('(display-mode: standalone)').matches);
+    const isTouchMobile =
+      typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+    if (isStandalonePwa || isTouchMobile) {
+      setIsBusy(true);
+      cloudSyncManager.startGoogleRedirectOAuth(cfg.googleClientId, chosenAvatarForOAuth);
+      return;
+    }
+
+    // On Desktop browsers, open Google's OAuth 2.0 Account-Chooser Popup (with redirect fallback)
     setIsBusy(true);
     try {
       await loadExternalScriptOnce('https://accounts.google.com/gsi/client');
-      if (!window.google?.accounts?.id) {
-        throw new Error('Google Identity Services unavailable.');
+      if (!window.google?.accounts?.oauth2?.initCodeClient) {
+        cloudSyncManager.startGoogleRedirectOAuth(cfg.googleClientId, chosenAvatarForOAuth);
+        return;
       }
-      const idToken = await new Promise<string>((resolve, reject) => {
-        window.google.accounts.id.initialize({
+      const code = await new Promise<string>((resolve, reject) => {
+        const client = window.google.accounts.oauth2.initCodeClient({
           client_id: cfg.googleClientId,
-          callback: (resp: { credential?: string; error?: string }) => {
-            if (resp?.credential) resolve(resp.credential);
+          scope: 'openid email profile',
+          ux_mode: 'popup',
+          select_account: true,
+          callback: (resp: { code?: string; error?: string }) => {
+            if (resp?.code) resolve(resp.code);
             else reject(new Error(resp?.error || 'Google Sign-In cancelled.'));
+          },
+          error_callback: (err: { message?: string; type?: string }) => {
+            reject(new Error(err?.message || err?.type || 'Google Sign-In popup closed.'));
           }
         });
-        window.google.accounts.id.prompt((notification: { isNotDisplayed?: () => boolean }) => {
-          if (notification?.isNotDisplayed?.()) {
-            reject(
-              new Error(
-                'Google One-Tap prompt was blocked by browser privacy settings. Please use Email + Password.'
-              )
-            );
-          }
-        });
+        client.requestCode();
       });
-      await cloudSyncManager.signInWithGoogleIdToken(
-        idToken,
-        authTab === 'signup' ? draftAvatar : undefined
-      );
+      await cloudSyncManager.signInWithGoogleCode(code, 'postmessage', chosenAvatarForOAuth);
     } catch (err) {
       setFeedbackTone('error');
-      setFeedbackMsg(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      setFeedbackMsg(err instanceof Error ? err.message : 'Google Sign-In cancelled or failed.');
     } finally {
       setIsBusy(false);
     }

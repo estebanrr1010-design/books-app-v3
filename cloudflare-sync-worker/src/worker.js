@@ -372,7 +372,7 @@ export default {
         );
       }
 
-      // 3. GOOGLE SIGN-IN (OIDC RS256 JWKS VERIFICATION)
+      // 3. GOOGLE SIGN-IN (AUTHORIZATION CODE EXCHANGE + OIDC RS256 JWKS VERIFICATION)
       if (request.method === 'POST' && path === '/auth/oauth/google') {
         if (!env.GOOGLE_CLIENT_ID) {
           return jsonResponse(
@@ -382,8 +382,54 @@ export default {
           );
         }
         const body = await readBoundedJson(request);
+        let idTokenToVerify = typeof body.idToken === 'string' ? body.idToken : '';
+
+        // Authorization Code exchange (works universally across iOS Home Screen PWA, Mobile Safari & Desktop Popup!)
+        if (!idTokenToVerify && typeof body.code === 'string' && body.code.length > 0) {
+          if (!env.GOOGLE_CLIENT_SECRET) {
+            return jsonResponse(
+              { ok: false, error: 'Google OAuth Client Secret is missing on server.' },
+              501,
+              corsHeaders
+            );
+          }
+          const redirectUri =
+            typeof body.redirectUri === 'string' && body.redirectUri.length > 0
+              ? body.redirectUri
+              : 'postmessage';
+
+          const tokenParams = new URLSearchParams({
+            code: body.code,
+            client_id: env.GOOGLE_CLIENT_ID,
+            client_secret: env.GOOGLE_CLIENT_SECRET,
+            redirect_uri: redirectUri,
+            grant_type: 'authorization_code'
+          });
+
+          const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: tokenParams.toString()
+          });
+          const tokenJson = await tokenRes.json().catch(() => ({}));
+          if (!tokenRes.ok || typeof tokenJson.id_token !== 'string') {
+            return jsonResponse(
+              {
+                ok: false,
+                error:
+                  tokenJson.error_description ||
+                  tokenJson.error ||
+                  'Failed to exchange Google authorization code.'
+              },
+              401,
+              corsHeaders
+            );
+          }
+          idTokenToVerify = tokenJson.id_token;
+        }
+
         const claims = await verifyOidcJwt(
-          body.idToken,
+          idTokenToVerify,
           'https://www.googleapis.com/oauth2/v3/certs',
           ['https://accounts.google.com', 'accounts.google.com'],
           env.GOOGLE_CLIENT_ID

@@ -1,5 +1,5 @@
 const SHELL_CACHE_PREFIX = 'books-app-v3-shell-';
-const SHELL_CACHE = 'books-app-v3-shell-v10';
+const SHELL_CACHE = 'books-app-v3-shell-v11';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -76,7 +76,7 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const iconUrl = new URL('./icon-192.png?v=3.1.0', self.registration.scope).href;
+  const iconUrl = new URL('./icon-192.png?v=3.1.1', self.registration.scope).href;
   const uniqueTag = payload.tag || `books-app-v3-push-${Date.now()}`;
 
   event.waitUntil(

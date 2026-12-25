@@ -10,8 +10,14 @@ export const SHELF_CLOUD_SYNC_ENDPOINT =
   'https://shelf-cloud-sync.estebanrr1010-shelf.workers.dev';
 
 const AUTH_STORAGE_KEY = 'books_v3_auth_session_v1';
+const GOOGLE_OAUTH_PENDING_KEY = 'books_v3_google_oauth_pending_v1';
 const LAST_SYNC_KEY_PREFIX = 'books_v3_cloud_since_';
 const LAST_PUSHED_KEY_PREFIX = 'books_v3_cloud_pushed_';
+
+export const DEFAULT_GOOGLE_CLIENT_ID =
+  '455608101909-ibevotqq3c4o2lq5989iq6872lhaj1vl.apps.googleusercontent.com';
+export const GOOGLE_OAUTH_CANONICAL_REDIRECT_URI =
+  'https://estebanrr1010-design.github.io/books-app-v3';
 
 export interface CloudUserProfile {
   id: string;
@@ -251,7 +257,7 @@ class CloudSyncManager {
   private syncError: string | null = null;
   private oauthConfig: OAuthServerConfig = {
     emailPasswordEnabled: true,
-    googleClientId: null,
+    googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
     appleClientId: null,
     appleRedirectUri: null
   };
@@ -376,6 +382,9 @@ class CloudSyncManager {
 
     void this.refreshOAuthConfig();
 
+    // Consume incoming Google OAuth 2.0 Authorization Code redirect (?code=...&state=...) on iOS PWA & Mobile Safari!
+    await this.consumePendingGoogleRedirectIfPresent();
+
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         if (this.token) void this.syncNow();
@@ -410,7 +419,7 @@ class CloudSyncManager {
         if (data.ok) {
           this.oauthConfig = {
             emailPasswordEnabled: data.emailPasswordEnabled !== false,
-            googleClientId: data.googleClientId || null,
+            googleClientId: data.googleClientId || DEFAULT_GOOGLE_CLIENT_ID,
             appleClientId: data.appleClientId || null,
             appleRedirectUri: data.appleRedirectUri || null
           };
@@ -577,6 +586,137 @@ class CloudSyncManager {
     }
     await this.adoptNewSession(data.token, data.user, true);
     return data.user;
+  }
+
+  async signInWithGoogleCode(
+    code: string,
+    redirectUri: string,
+    avatarUrl?: string | null
+  ): Promise<CloudUserProfile> {
+    const res = await fetch(`${SHELF_CLOUD_SYNC_ENDPOINT}/auth/oauth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        redirectUri,
+        avatarUrl: avatarUrl ?? undefined,
+        deviceLabel: getDeviceLabel()
+      })
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      error?: string;
+      token?: string;
+      user?: CloudUserProfile;
+    };
+    if (!res.ok || !data.ok || !data.token || !data.user) {
+      throw new Error(data.error || 'Google Sign-In failed.');
+    }
+    await this.adoptNewSession(data.token, data.user, true);
+    return data.user;
+  }
+
+  startGoogleRedirectOAuth(clientId: string, avatarUrl?: string | null): void {
+    if (typeof window === 'undefined') return;
+    const stateBytes = new Uint8Array(16);
+    crypto.getRandomValues(stateBytes);
+    const state = Array.from(stateBytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const cleanPath = `${window.location.origin}${window.location.pathname}`;
+    const baseDir = cleanPath.endsWith('/') ? cleanPath : cleanPath.replace(/\/[^/]*$/, '/');
+    const redirectUri = baseDir.includes('estebanrr1010-design.github.io')
+      ? GOOGLE_OAUTH_CANONICAL_REDIRECT_URI
+      : baseDir;
+
+    try {
+      localStorage.setItem(
+        GOOGLE_OAUTH_PENDING_KEY,
+        JSON.stringify({
+          state,
+          redirectUri,
+          avatarUrl: avatarUrl ?? null,
+          createdAt: Date.now()
+        })
+      );
+    } catch {
+      // ignore
+    }
+
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid email profile');
+    authUrl.searchParams.set('prompt', 'select_account');
+    authUrl.searchParams.set('state', state);
+
+    window.location.assign(authUrl.toString());
+  }
+
+  private async consumePendingGoogleRedirectIfPresent(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const oauthErr = params.get('error');
+    if (!code && !oauthErr) return;
+
+    const returnedState = params.get('state') || '';
+
+    // Scrub OAuth query parameters immediately so reloading never replays the single-use code!
+    const cleanParams = new URLSearchParams(window.location.search);
+    for (const key of ['code', 'state', 'scope', 'authuser', 'hd', 'prompt', 'error']) {
+      cleanParams.delete(key);
+    }
+    const cleanSearch = cleanParams.toString();
+    const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', cleanUrl);
+
+    let pending: {
+      state?: string;
+      redirectUri?: string;
+      avatarUrl?: string | null;
+    } | null = null;
+    try {
+      const raw = localStorage.getItem(GOOGLE_OAUTH_PENDING_KEY);
+      localStorage.removeItem(GOOGLE_OAUTH_PENDING_KEY);
+      if (raw) pending = JSON.parse(raw);
+    } catch {
+      pending = null;
+    }
+
+    if (oauthErr || !code) {
+      return;
+    }
+    if (pending?.state && returnedState && pending.state !== returnedState) {
+      this.syncStatus = 'error';
+      this.syncError = 'Google Sign-In state check failed. Please try again.';
+      this.emit();
+      return;
+    }
+
+    const cleanOriginPath = `${window.location.origin}${window.location.pathname}`;
+    const fallbackBase = cleanOriginPath.endsWith('/')
+      ? cleanOriginPath
+      : cleanOriginPath.replace(/\/[^/]*$/, '/');
+    const redirectUri =
+      pending?.redirectUri ||
+      (fallbackBase.includes('estebanrr1010-design.github.io')
+        ? GOOGLE_OAUTH_CANONICAL_REDIRECT_URI
+        : fallbackBase);
+
+    this.syncStatus = 'syncing';
+    this.syncError = null;
+    this.emit();
+
+    try {
+      await this.signInWithGoogleCode(code, redirectUri, pending?.avatarUrl ?? null);
+    } catch (err) {
+      this.syncStatus = 'error';
+      this.syncError = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      this.emit();
+    }
   }
 
   async signInWithAppleIdToken(
