@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { SavedBook } from '../db';
@@ -32,6 +32,7 @@ import {
   LAMP_RELEASE_LATCH_MIN_PX,
   type DirectLampChainInput
 } from '../components/welcomeRitualUtils';
+import type { LiveEnvironmentPalette } from './environmentLabStore';
 
 export type LampMood = 'warm' | 'bright' | 'candle';
 export type LampPullPhase = 'idle' | 'pulling' | 'armed';
@@ -125,12 +126,14 @@ const SCRATCH_VEC_D = new THREE.Vector3();
 export const SceneThemeController = React.memo(function SceneThemeController({
   theme,
   themeProgressRef,
+  envPaletteRef,
   shadowActivityKey,
   shadowsEnabled = true,
   cinemaDawnTransition = false
 }: {
   theme: 'dark' | 'light';
   themeProgressRef: React.MutableRefObject<number>;
+  envPaletteRef?: React.MutableRefObject<LiveEnvironmentPalette>;
   shadowActivityKey?: string;
   shadowsEnabled?: boolean;
   cinemaDawnTransition?: boolean;
@@ -140,10 +143,19 @@ export const SceneThemeController = React.memo(function SceneThemeController({
   const shadowWarmFramesRef = useRef(8);
   const prevActivityKeyRef = useRef<string | undefined>(undefined);
   const prevShadowsEnabledRef = useRef<boolean | undefined>(undefined);
+  // Keep a single persistent THREE.Fog attached permanently via ref so USE_FOG never toggles at runtime (0 shader recompiles!)
+  const persistentFogRef = useRef<THREE.Fog | null>(null);
 
   useFrame((state, delta) => {
     if (state.scene.environment !== envTex) {
       state.scene.environment = envTex;
+    }
+    if (!persistentFogRef.current) {
+      persistentFogRef.current = new THREE.Fog('#0e0b09', 9000, 12000);
+    }
+    const activeFog = persistentFogRef.current;
+    if (state.scene.fog !== activeFog) {
+      state.scene.fog = activeFog;
     }
     if (prevShadowsEnabledRef.current !== shadowsEnabled) {
       prevShadowsEnabledRef.current = shadowsEnabled;
@@ -173,9 +185,27 @@ export const SceneThemeController = React.memo(function SceneThemeController({
       state.gl.shadowMap.needsUpdate = true;
     }
 
-    SCRATCH_COLOR.lerpColors(DARK_BG, LIGHT_BG, themeProgressRef.current);
+    const tp = themeProgressRef.current;
+    const pal = envPaletteRef?.current;
+    SCRATCH_COLOR.lerpColors(pal ? pal.darkFog : DARK_BG, pal ? pal.lightFog : LIGHT_BG, tp);
     state.gl.setClearColor(SCRATCH_COLOR);
-    state.scene.environmentIntensity = THREE.MathUtils.lerp(0.76, 0.78, themeProgressRef.current);
+
+    activeFog.color.copy(SCRATCH_COLOR);
+    const activeHaze = THREE.MathUtils.lerp(
+      pal ? pal.darkFogHaze : 0,
+      pal ? pal.lightFogHaze : 0,
+      tp
+    );
+    if (activeHaze > 0.005) {
+      const camDist = Math.max(8, state.camera.position.length());
+      activeFog.near = camDist * THREE.MathUtils.lerp(1.25, 0.36, activeHaze);
+      activeFog.far = camDist * THREE.MathUtils.lerp(3.55, 1.38, activeHaze);
+    } else {
+      activeFog.near = 9000;
+      activeFog.far = 12000;
+    }
+
+    state.scene.environmentIntensity = THREE.MathUtils.lerp(0.76, 0.78, tp);
   });
 
   return null;
@@ -876,13 +906,15 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   fastDismiss = false,
   softDim = false,
   quality,
-  themeProgressRef
+  themeProgressRef,
+  envPaletteRef
 }: {
   active: boolean;
   fastDismiss?: boolean;
   softDim?: boolean;
   quality?: QualityProfile;
   themeProgressRef: React.MutableRefObject<number>;
+  envPaletteRef?: React.MutableRefObject<LiveEnvironmentPalette>;
 }) {
   const meshRef = useRef<THREE.Mesh>(null!);
   const bokehTexture = useMemo(() => getSharedBokehTexture(), []);
@@ -939,6 +971,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   const opacityRef = useRef(0);
   const lastCapturedCamPos = useRef(new THREE.Vector3(999, 999, 999));
   const lastCapturedTheme = useRef(-1);
+  const lastCapturedPaletteVer = useRef(-1);
   const needsSettledCaptureRef = useRef(false);
   const cachedBlurHiddenTargetsRef = useRef<THREE.Object3D[]>([]);
   const cachedSpotlightBgTargetsRef = useRef<THREE.Object3D[]>([]);
@@ -1004,7 +1037,12 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
 
     if (!softDim) {
       const mat = meshRef.current.material as THREE.MeshBasicMaterial;
-      CURTAIN_TINT_SCRATCH.lerpColors(DARK_CURTAIN, LIGHT_CURTAIN, tp);
+      const pal = envPaletteRef?.current;
+      CURTAIN_TINT_SCRATCH.lerpColors(
+        pal ? pal.darkCurtain : DARK_CURTAIN,
+        pal ? pal.lightCurtain : LIGHT_CURTAIN,
+        tp
+      );
       mat.color.copy(CURTAIN_TINT_SCRATCH);
       const targetOpacity = active ? 0.94 : 0.0;
       const fadeAlpha = 1 - Math.exp(-6.5 * dt);
@@ -1029,9 +1067,13 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     const pyramid = bokehPyramidRef.current;
 
     // Phase-locked 1:1 capture while the camera glides into/out of Spotlight, freezing to 0.00ms/frame once settled!
+    const pal = envPaletteRef?.current;
+    const palVer = pal ? pal.version : 0;
     const camMoved =
       state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.000015;
-    const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.003;
+    const themeMoved =
+      Math.abs(tp - lastCapturedTheme.current) > 0.003 ||
+      palVer !== lastCapturedPaletteVer.current;
     if (camMoved) {
       needsSettledCaptureRef.current = true;
     }
@@ -1074,6 +1116,7 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
 
       lastCapturedCamPos.current.copy(state.camera.position);
       lastCapturedTheme.current = tp;
+      lastCapturedPaletteVer.current = palVer;
     }
 
     // Once the curtain reaches full opacity, cull the hidden 3D bookcase, garlands & unselected books
@@ -1093,7 +1136,11 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     shaderMat.uniforms.uBokehTex.value = pyramid.outputTexture;
     shaderMat.uniforms.uBokehTexelSize.value.copy(pyramid.outputTexelSize);
     shaderMat.uniforms.uDrawingSize.value.copy(CURTAIN_DRAW_SIZE);
-    CURTAIN_TINT_SCRATCH.lerpColors(DARK_CURTAIN, LIGHT_CURTAIN, tp);
+    CURTAIN_TINT_SCRATCH.lerpColors(
+      pal ? pal.darkCurtain : DARK_CURTAIN,
+      pal ? pal.lightCurtain : LIGHT_CURTAIN,
+      tp
+    );
     shaderMat.uniforms.uTintColor.value.copy(CURTAIN_TINT_SCRATCH);
     shaderMat.uniforms.uDimStrength.value = THREE.MathUtils.lerp(0.18, 0.08, tp);
     shaderMat.uniforms.uOpacity.value = opacityRef.current;
@@ -2521,13 +2568,15 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
   shelfTitle = 'Main Shelf',
   onboardingStage = null,
   quality,
-  themeProgressRef
+  themeProgressRef,
+  envPaletteRef
 }: {
   shelfCount: number;
   shelfTitle?: string;
   onboardingStage?: OnboardingCameraStage;
   quality?: QualityProfile;
   themeProgressRef: React.MutableRefObject<number>;
+  envPaletteRef?: React.MutableRefObject<LiveEnvironmentPalette>;
 }) {
   const assets = useMemo(() => getSharedWoodAssets(), []);
   const floorAssets = useMemo(() => getSharedFloorAssets(), []);
@@ -2664,19 +2713,41 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
   const plinthShadowMatRef = useRef(plinthShadowMaterial);
 
   const lastAppliedThemeRef = useRef(-1);
+  const lastAppliedPaletteVerRef = useRef(-1);
 
-  const syncWoodThemeColors = (p: number) => {
-    lastAppliedThemeRef.current = p;
-    woodMatRef.current.color.lerpColors(DARK_WOOD_TINT, LIGHT_WOOD_TINT, p);
-    woodMatRef.current.roughness = THREE.MathUtils.lerp(0.39, 0.46, p);
-    sideWoodMatRef.current.color.lerpColors(DARK_WOOD_TINT, LIGHT_WOOD_TINT, p);
-    sideWoodMatRef.current.roughness = THREE.MathUtils.lerp(0.41, 0.48, p);
-    backMatRef.current.color.lerpColors(DARK_BACK_TINT, LIGHT_BACK_TINT, p);
-    trimMatRef.current.color.lerpColors(DARK_TRIM_ACCENT, LIGHT_TRIM_ACCENT, p);
-    bayAoMatRef.current.opacity = THREE.MathUtils.lerp(0.74, 0.44, p);
-    floorMatRef.current.color.lerpColors(DARK_FLOOR_TINT, LIGHT_FLOOR_TINT, p);
-    plinthShadowMatRef.current.opacity = THREE.MathUtils.lerp(0.68, 0.34, p);
-  };
+  const syncWoodThemeColors = useCallback(
+    (p: number) => {
+      const pal = envPaletteRef?.current;
+      lastAppliedThemeRef.current = p;
+      lastAppliedPaletteVerRef.current = pal ? pal.version : 0;
+      woodMatRef.current.color.lerpColors(
+        pal ? pal.darkWood : DARK_WOOD_TINT,
+        pal ? pal.lightWood : LIGHT_WOOD_TINT,
+        p
+      );
+      woodMatRef.current.roughness = THREE.MathUtils.lerp(0.39, 0.46, p);
+      sideWoodMatRef.current.color.lerpColors(
+        pal ? pal.darkWood : DARK_WOOD_TINT,
+        pal ? pal.lightWood : LIGHT_WOOD_TINT,
+        p
+      );
+      sideWoodMatRef.current.roughness = THREE.MathUtils.lerp(0.41, 0.48, p);
+      backMatRef.current.color.lerpColors(
+        pal ? pal.darkBack : DARK_BACK_TINT,
+        pal ? pal.lightBack : LIGHT_BACK_TINT,
+        p
+      );
+      trimMatRef.current.color.lerpColors(
+        pal ? pal.darkTrim : DARK_TRIM_ACCENT,
+        pal ? pal.lightTrim : LIGHT_TRIM_ACCENT,
+        p
+      );
+      bayAoMatRef.current.opacity = THREE.MathUtils.lerp(0.74, 0.44, p);
+      floorMatRef.current.color.lerpColors(DARK_FLOOR_TINT, LIGHT_FLOOR_TINT, p);
+      plinthShadowMatRef.current.opacity = THREE.MathUtils.lerp(0.68, 0.34, p);
+    },
+    [envPaletteRef]
+  );
 
   useLayoutEffect(() => {
     woodMatRef.current = woodMaterial;
@@ -2705,12 +2776,19 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
     bayAoMaterial,
     floorMaterial,
     plinthShadowMaterial,
-    themeProgressRef
+    themeProgressRef,
+    syncWoodThemeColors
   ]);
 
   useFrame(() => {
     const p = themeProgressRef.current;
-    if (Math.abs(p - lastAppliedThemeRef.current) < 0.0005) return;
+    const palVer = envPaletteRef?.current.version ?? 0;
+    if (
+      Math.abs(p - lastAppliedThemeRef.current) < 0.0005 &&
+      palVer === lastAppliedPaletteVerRef.current
+    ) {
+      return;
+    }
     syncWoodThemeColors(p);
   });
 
