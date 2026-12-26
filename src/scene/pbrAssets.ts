@@ -669,23 +669,23 @@ export function getSharedFloorAssets() {
   const floorMap = new THREE.CanvasTexture(colorCv);
   floorMap.wrapS = THREE.RepeatWrapping;
   floorMap.wrapT = THREE.RepeatWrapping;
-  floorMap.repeat.set(3.2, 1.75);
+  floorMap.repeat.set(5.1, 4.2);
   floorMap.colorSpace = THREE.SRGBColorSpace;
   floorMap.anisotropy = 8;
 
   const floorBump = new THREE.CanvasTexture(bumpCv);
   floorBump.wrapS = THREE.RepeatWrapping;
   floorBump.wrapT = THREE.RepeatWrapping;
-  floorBump.repeat.set(3.2, 1.75);
+  floorBump.repeat.set(5.1, 4.2);
 
   const floorRoughness = new THREE.CanvasTexture(roughCv);
   floorRoughness.wrapS = THREE.RepeatWrapping;
   floorRoughness.wrapT = THREE.RepeatWrapping;
-  floorRoughness.repeat.set(3.2, 1.75);
+  floorRoughness.repeat.set(5.1, 4.2);
 
-  // Analytical world-space rounded-stadium SDF alpha mask (matching 29.0 x 15.6 plane at z = 1.05)
-  // Creates a visible, warm wide-plank floor apron extending ~3.8-4.5 units around the bookcase
-  // before feathering smoothly to exact 0.0 alpha well inside all 4 geometry edges!
+  // Smooth radial elliptical floor pool (matching 46.0 x 42.0 plane centered at z = 2.4)
+  // Gives a generous, natural circular/elliptical floor stage (~20.5 x 18.5 radius) around the bookcase
+  // in both Light & Dark Mode while fading cleanly to exact 0.0 alpha inside all 4 geometry edges!
   const maskSize = 512;
   const maskCv = document.createElement('canvas');
   maskCv.width = maskSize;
@@ -693,26 +693,25 @@ export function getSharedFloorAssets() {
   const mCtx = maskCv.getContext('2d')!;
   const maskImg = mCtx.createImageData(maskSize, maskSize);
   const mData = maskImg.data;
-  const planeW = 29.0;
-  const planeD = 15.6;
-  const coreInnerX = 6.1; // 8.45 solid half-width minus 2.35 corner radius
-  const coreInnerZ = 0.4; // 2.75 solid half-depth minus 2.35 corner radius
-  const cornerR = 2.35;
-  const featherWorld = 3.75;
+  const planeW = 46.0;
+  const planeD = 42.0;
+  const radiusX = 20.6;
+  const radiusZ = 18.6;
+  const innerSolidFrac = 0.44; // solid warm floorboards out to ~9.1 x 8.2 world units, then wide feathered falloff
   for (let py = 0; py < maskSize; py++) {
     const v = (py + 0.5) / maskSize;
-    const wz = (0.5 - v) * planeD + 0.35; // center solid stadium at z_world = +0.70 (generous front apron)
-    const qz = Math.max(0, Math.abs(wz) - coreInnerZ);
+    const wz = (0.5 - v) * planeD;
+    const nz = wz / radiusZ;
     for (let px = 0; px < maskSize; px++) {
       const u = (px + 0.5) / maskSize;
       const wx = (u - 0.5) * planeW;
-      const qx = Math.max(0, Math.abs(wx) - coreInnerX);
-      const dist = Math.hypot(qx, qz) - cornerR;
+      const nx = wx / radiusX;
+      const r = Math.hypot(nx, nz);
       let alpha = 1.0;
-      if (dist > 0) {
-        const t = Math.min(1.0, dist / featherWorld);
+      if (r > innerSolidFrac) {
+        const t = Math.min(1.0, (r - innerSolidFrac) / (1.0 - innerSolidFrac));
         const smooth = t * t * (3.0 - 2.0 * t);
-        alpha = Math.pow(Math.max(0, 1.0 - smooth), 1.12);
+        alpha = Math.pow(Math.max(0, 1.0 - smooth), 1.18);
       }
       const val = Math.round(alpha * 255);
       const idx = (py * maskSize + px) * 4;

@@ -2325,11 +2325,11 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={1.0}
-        shadow-camera-far={44}
-        shadow-camera-left={-11.5}
-        shadow-camera-right={11.5}
-        shadow-camera-top={10.5}
-        shadow-camera-bottom={-11.0}
+        shadow-camera-far={48}
+        shadow-camera-left={-12.5}
+        shadow-camera-right={17.5}
+        shadow-camera-top={12.0}
+        shadow-camera-bottom={-12.5}
         shadow-bias={-0.00025}
         shadow-normalBias={0.015}
       />
@@ -2750,16 +2750,16 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 
   return (
     <group userData={{ isSpotlightBg: true }}>
-      {/* Feathered Wide-Plank Hardwood Floor Apron surrounding the bookcase base */}
+      {/* Feathered Radial Wide-Plank Hardwood Floor Stage surrounding the bookcase */}
       <mesh
         userData={{ isLibraryFloor: true }}
-        position={[0, floorY, 1.05]}
+        position={[0, floorY, 2.4]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={floorMaterial}
         receiveShadow={shadowsEnabled}
         raycast={NOOP_CURTAIN_RAYCAST}
       >
-        <planeGeometry args={[29.0, 15.6]} />
+        <planeGeometry args={[46.0, 42.0]} />
       </mesh>
 
       {/* Soft Ambient-Occlusion Contact Shadow anchoring the bookcase base plinth onto the floor */}
