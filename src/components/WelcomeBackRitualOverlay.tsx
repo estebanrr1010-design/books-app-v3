@@ -29,8 +29,8 @@ export const WelcomeBackRitualOverlay = React.memo(function WelcomeBackRitualOve
         left: 0,
         right: 0,
         bottom: isMobile
-          ? 'calc(env(safe-area-inset-bottom, 16px) + 54px)'
-          : '66px',
+          ? 'calc(env(safe-area-inset-bottom, 16px) + 132px)'
+          : '142px',
         zIndex: 145,
         pointerEvents: 'none',
         display: 'flex',
@@ -71,19 +71,19 @@ export const WelcomeBackRitualOverlay = React.memo(function WelcomeBackRitualOve
             : 'opacity 0.55s ease, transform 0.55s ease'
         }}
       >
-        {/* Soft, completely borderless radial glow mist behind the white letters */}
+        {/* Whisper-subtle, completely borderless radial glow mist behind the white letters */}
         <div
           aria-hidden="true"
           style={{
             position: 'absolute',
             left: '50%',
             top: '52%',
-            width: '138%',
-            height: '215%',
+            width: '134%',
+            height: '205%',
             transform: 'translate(-50%, -50%)',
             background:
-              'radial-gradient(ellipse 52% 46% at 50% 50%, rgba(255, 235, 198, 0.2) 0%, rgba(255, 214, 154, 0.085) 45%, rgba(0, 0, 0, 0) 76%)',
-            filter: 'blur(10px)',
+              'radial-gradient(ellipse 50% 44% at 50% 50%, rgba(255, 238, 206, 0.075) 0%, rgba(255, 218, 164, 0.026) 46%, rgba(0, 0, 0, 0) 76%)',
+            filter: 'blur(12px)',
             pointerEvents: 'none'
           }}
         />
@@ -91,13 +91,13 @@ export const WelcomeBackRitualOverlay = React.memo(function WelcomeBackRitualOve
         <div
           style={{
             position: 'relative',
-            color: '#fffdfa',
-            fontSize: isMobile ? 20.5 : 24,
-            fontWeight: 600,
+            color: 'rgba(255, 253, 249, 0.96)',
+            fontSize: isMobile ? 19.5 : 23,
+            fontWeight: 500,
             letterSpacing: '-0.014em',
             lineHeight: 1.25,
             textShadow:
-              '0 0 16px rgba(255, 242, 216, 0.46), 0 0 34px rgba(255, 216, 158, 0.26), 0 2px 12px rgba(0, 0, 0, 0.58)',
+              '0 0 10px rgba(255, 244, 224, 0.16), 0 1px 6px rgba(0, 0, 0, 0.36)',
             animation: 'shelfWelcomeFloatIn 0.85s cubic-bezier(0.22, 1, 0.36, 1) both'
           }}
         >
@@ -107,16 +107,15 @@ export const WelcomeBackRitualOverlay = React.memo(function WelcomeBackRitualOve
         <div
           style={{
             position: 'relative',
-            color: 'rgba(255, 252, 246, 0.96)',
-            fontFamily:
-              "'Dancing Script', 'Snell Roundhand', 'Apple Chancery', 'Segoe Script', 'Palatino Linotype', Georgia, cursive",
-            fontSize: isMobile ? 22 : 25.5,
-            fontWeight: 500,
+            color: 'rgba(255, 251, 245, 0.88)',
+            fontFamily: 'inherit',
+            fontSize: isMobile ? 15.5 : 17.5,
+            fontWeight: 300,
             fontStyle: 'normal',
-            letterSpacing: '0.01em',
-            lineHeight: 1.36,
+            letterSpacing: '0.006em',
+            lineHeight: 1.45,
             textShadow:
-              '0 0 15px rgba(255, 244, 222, 0.5), 0 0 32px rgba(255, 218, 162, 0.28), 0 2px 11px rgba(0, 0, 0, 0.56)',
+              '0 0 8px rgba(255, 244, 224, 0.14), 0 1px 6px rgba(0, 0, 0, 0.34)',
             animation: 'shelfWelcomeFloatIn 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both'
           }}
         >
