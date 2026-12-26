@@ -120,14 +120,6 @@ import {
   ONBOARDING_STORAGE_KEY
 } from './components/LibraryOnboardingFlow';
 import { WelcomeBackRitualOverlay } from './components/WelcomeBackRitualOverlay';
-import { EnvironmentLabPanel } from './components/EnvironmentLabPanel';
-import {
-  createLiveEnvironmentPalette,
-  loadEnvironmentLabConfig,
-  syncLiveEnvironmentPalette,
-  type EnvironmentLabConfig,
-  type LiveEnvironmentPalette
-} from './scene/environmentLabStore';
 import {
   LAMP_FULL_PULL_PX,
   LAMP_MAX_PULL_WORLD,
@@ -196,7 +188,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.3.2';
+const APP_BUILD_VERSION = 'v3.3.3';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -1869,21 +1861,6 @@ function MainShelfApp() {
   const [isForceUpdating, setIsForceUpdating] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const graphicsSectionRef = useRef<HTMLDivElement>(null);
-  const [envLabConfig, setEnvLabConfig] = useState<EnvironmentLabConfig>(() =>
-    loadEnvironmentLabConfig()
-  );
-  const [envPaletteObj] = useState<LiveEnvironmentPalette>(() =>
-    createLiveEnvironmentPalette(loadEnvironmentLabConfig())
-  );
-  const envPaletteRef = useRef<LiveEnvironmentPalette>(envPaletteObj);
-  const [isEnvLabOpen, setIsEnvLabOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('lab') === '1';
-  });
-
-  useEffect(() => {
-    syncLiveEnvironmentPalette(envPaletteRef.current, envLabConfig);
-  }, [envLabConfig]);
 
   const cloudAuth = useSyncExternalStore(
     cloudSyncManager.subscribe,
@@ -2679,28 +2656,7 @@ function MainShelfApp() {
     };
   }, []);
 
-  const activeShellFogHex =
-    effectiveSceneTheme === 'light'
-      ? envLabConfig.light.fogHex
-      : envLabConfig.dark.fogHex;
-
-  const handleLiveEnvBackgroundHex = useCallback(
-    (liveFogHex: string) => {
-      if (typeof document === 'undefined') return;
-      if (shellRef.current) {
-        shellRef.current.style.background = liveFogHex;
-      }
-      document.documentElement.style.backgroundColor = liveFogHex;
-      document.body.style.backgroundColor = liveFogHex;
-      const rootEl = document.getElementById('root');
-      if (rootEl) rootEl.style.backgroundColor = liveFogHex;
-      if (!isLoading) {
-        const metaEl = document.getElementById('theme-color-meta');
-        if (metaEl) metaEl.setAttribute('content', liveFogHex);
-      }
-    },
-    [isLoading]
-  );
+  const activeShellFogHex = effectiveSceneTheme === 'light' ? '#ffffff' : '#0e0b09';
 
   useEffect(() => {
     try {
@@ -8315,101 +8271,6 @@ function MainShelfApp() {
                 )}
               </div>
 
-              {/* Live 3D Environment Lab (Fog Color, Fog Haze & Shelf Wood Stain) */}
-              <button
-                type="button"
-                className="hig-press"
-                onClick={() => {
-                  audioManager.playButtonHum();
-                  setIsSettingsOpen(false);
-                  setIsGraphicsExpanded(false);
-                  setActiveTab('shelf');
-                  setIsEnvLabOpen(true);
-                }}
-                style={{
-                  flexShrink: 0,
-                  width: '100%',
-                  background: isEnvLabOpen
-                    ? 'rgba(132, 169, 140, 0.16)'
-                    : 'rgba(var(--lg-ink), 0.04)',
-                  border: isEnvLabOpen
-                    ? '1px solid rgba(132, 169, 140, 0.42)'
-                    : '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  minHeight: 48,
-                  padding: '0 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  color: 'var(--lg-label)',
-                  cursor: 'pointer',
-                  touchAction: 'manipulation',
-                  textAlign: 'left'
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    fontSize: 14,
-                    fontWeight: 600
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      width: 18
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: '50%',
-                        background:
-                          theme === 'light'
-                            ? envLabConfig.light.fogHex
-                            : envLabConfig.dark.fogHex,
-                        border: '1px solid rgba(var(--lg-ink), 0.35)'
-                      }}
-                    />
-                    <span
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: '50%',
-                        background:
-                          theme === 'light'
-                            ? envLabConfig.light.woodHex
-                            : envLabConfig.dark.woodHex,
-                        border: '1px solid rgba(var(--lg-ink), 0.35)',
-                        marginLeft: -4
-                      }}
-                    />
-                  </span>
-                  Environment Lab
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 600,
-                      padding: '1px 7px',
-                      borderRadius: 999,
-                      background: 'rgba(var(--lg-ink), 0.08)',
-                      border: '1px solid rgba(var(--lg-ink), 0.12)',
-                      color: 'var(--lg-label-2)'
-                    }}
-                  >
-                    Fog &amp; Wood
-                  </span>
-                  <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
-                </div>
-              </button>
-
               <div
                 style={{
                   background: 'rgba(var(--lg-ink), 0.04)',
@@ -8761,7 +8622,6 @@ function MainShelfApp() {
           <SceneThemeController
             theme={effectiveSceneTheme}
             themeProgressRef={themeProgressRef}
-            envPaletteRef={envPaletteRef}
             shadowsEnabled={qualityProfile.shadowsEnabled}
             cinemaDawnTransition={isCinemaDawnTransition}
             shadowActivityKey={`${books.length}:${totalShelves}:${isHoldingPlacingBook ? `${hoveredPlacement?.row ?? 0}-${hoveredPlacement?.slot ?? 0}` : '0'}:${bookTiltEnabled ? 't' : 'f'}:${isFestiveSkin ? 'xmas' : 'std'}`}
@@ -8806,7 +8666,6 @@ function MainShelfApp() {
             softDim={true}
             quality={qualityProfile}
             themeProgressRef={themeProgressRef}
-            envPaletteRef={envPaletteRef}
           />
           <group userData={{ isMainShelfGroup: true }}>
           <ArchitecturalBookcase
@@ -8819,7 +8678,6 @@ function MainShelfApp() {
             onboardingStage={activeCameraStage}
             quality={qualityProfile}
             themeProgressRef={themeProgressRef}
-            envPaletteRef={envPaletteRef}
           />
 
           {isFestiveSkin && (
@@ -8986,34 +8844,6 @@ function MainShelfApp() {
         </Canvas>
         )}
       </div>
-
-      {/* LIVE 3D ENVIRONMENT LAB (FOG COLOR, FOG HAZE & SHELF WOOD COLOR) */}
-      <EnvironmentLabPanel
-        isOpen={isEnvLabOpen && activeTab === 'shelf' && !isOnboardingOpen && !isWelcomeRitualActive}
-        theme={theme}
-        isMobile={isMobile}
-        isIsometricView={isHoldingFarIsometric}
-        uiPillBorder={uiPillBorder}
-        initialConfig={envLabConfig}
-        paletteRef={envPaletteRef}
-        onLiveBackgroundHexChange={handleLiveEnvBackgroundHex}
-        onCommitConfig={setEnvLabConfig}
-        onSelectTheme={(nextTheme) => {
-          audioManager.playButtonHum();
-          setTheme(nextTheme);
-          audioManager.setTheme(nextTheme);
-        }}
-        onSelectCameraFraming={(view) => {
-          audioManager.playButtonHum();
-          setSelectedId(null);
-          setIsBrowseMode(false);
-          setSameDayIsoPhase(view === 'iso' ? 'holding-far' : 'gliding-in');
-        }}
-        onClose={() => {
-          audioManager.playButtonHum();
-          setIsEnvLabOpen(false);
-        }}
-      />
 
       {/* ADD OR EDIT BOOK MODAL */}
       <AddBookModal

@@ -669,23 +669,23 @@ export function getSharedFloorAssets() {
   const floorMap = new THREE.CanvasTexture(colorCv);
   floorMap.wrapS = THREE.RepeatWrapping;
   floorMap.wrapT = THREE.RepeatWrapping;
-  floorMap.repeat.set(2.15, 1.0);
+  floorMap.repeat.set(3.2, 1.75);
   floorMap.colorSpace = THREE.SRGBColorSpace;
   floorMap.anisotropy = 8;
 
   const floorBump = new THREE.CanvasTexture(bumpCv);
   floorBump.wrapS = THREE.RepeatWrapping;
   floorBump.wrapT = THREE.RepeatWrapping;
-  floorBump.repeat.set(2.15, 1.0);
+  floorBump.repeat.set(3.2, 1.75);
 
   const floorRoughness = new THREE.CanvasTexture(roughCv);
   floorRoughness.wrapS = THREE.RepeatWrapping;
   floorRoughness.wrapT = THREE.RepeatWrapping;
-  floorRoughness.repeat.set(2.15, 1.0);
+  floorRoughness.repeat.set(3.2, 1.75);
 
-  // Analytical world-space rounded-stadium SDF alpha mask (matching 21.6 x 8.8 plane at z = 0.36)
-  // Guarantees an ultra-tight, silky-feathered floor halo around the bookcase plinth with exact 0.0 alpha
-  // well inside all 4 geometry edges (zero straight clipping seam on any GPU/browser)!
+  // Analytical world-space rounded-stadium SDF alpha mask (matching 29.0 x 15.6 plane at z = 1.05)
+  // Creates a visible, warm wide-plank floor apron extending ~3.8-4.5 units around the bookcase
+  // before feathering smoothly to exact 0.0 alpha well inside all 4 geometry edges!
   const maskSize = 512;
   const maskCv = document.createElement('canvas');
   maskCv.width = maskSize;
@@ -693,15 +693,15 @@ export function getSharedFloorAssets() {
   const mCtx = maskCv.getContext('2d')!;
   const maskImg = mCtx.createImageData(maskSize, maskSize);
   const mData = maskImg.data;
-  const planeW = 21.6;
-  const planeD = 8.8;
-  const coreInnerX = 5.9; // 6.72 half-width minus 0.82 corner radius
-  const coreInnerZ = 0.26; // 1.08 half-depth minus 0.82 corner radius
-  const cornerR = 0.82;
-  const featherWorld = 2.05; // tight ~2-unit feathered floor halo around plinth!
+  const planeW = 29.0;
+  const planeD = 15.6;
+  const coreInnerX = 6.1; // 8.45 solid half-width minus 2.35 corner radius
+  const coreInnerZ = 0.4; // 2.75 solid half-depth minus 2.35 corner radius
+  const cornerR = 2.35;
+  const featherWorld = 3.75;
   for (let py = 0; py < maskSize; py++) {
     const v = (py + 0.5) / maskSize;
-    const wz = (0.5 - v) * planeD + 0.28; // slight center bias toward front plinth
+    const wz = (0.5 - v) * planeD + 0.35; // center solid stadium at z_world = +0.70 (generous front apron)
     const qz = Math.max(0, Math.abs(wz) - coreInnerZ);
     for (let px = 0; px < maskSize; px++) {
       const u = (px + 0.5) / maskSize;
@@ -712,7 +712,7 @@ export function getSharedFloorAssets() {
       if (dist > 0) {
         const t = Math.min(1.0, dist / featherWorld);
         const smooth = t * t * (3.0 - 2.0 * t);
-        alpha = Math.pow(Math.max(0, 1.0 - smooth), 1.55);
+        alpha = Math.pow(Math.max(0, 1.0 - smooth), 1.12);
       }
       const val = Math.round(alpha * 255);
       const idx = (py * maskSize + px) * 4;
