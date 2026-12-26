@@ -523,6 +523,7 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
   session: ReadingTableSessionSpec | null;
   stage: ReadingTableStage;
   prewarmScene?: boolean;
+  deferPrewarm?: boolean;
   totalShelves: number;
   neutralCamZ?: number;
   isFestive?: boolean;
@@ -540,23 +541,32 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
   );
 
   useEffect(() => {
-    schedulePrewarmTablePageTextures();
-    schedulePrewarmStudyTableAssets();
-    schedulePrewarmCozyParlorAssets();
+    if (props.deferPrewarm || hasActivatedScene) return;
 
-    // Quietly pre-mount ReadingTableActiveScene in early idle time (never during Spotlight zoom!)
-    // so geometries, VRAM textures & shaders are 100% warm before the user ever taps Timer!
-    const timer = window.setTimeout(() => {
+    // Stagger procedural PBR texture generation & parlor shader warmup AFTER any welcome/onboarding
+    // brass-cord sequence finishes so pulling the cord and lighting the shelf stay 100% freeze-free!
+    const runIdle = (fn: () => void) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const ric = (window as any).requestIdleCallback;
       if (typeof ric === 'function') {
-        ric(() => setHasActivatedScene(true), { timeout: 1800 });
+        ric(fn, { timeout: 2200 });
       } else {
-        setHasActivatedScene(true);
+        fn();
       }
-    }, 2350);
-    return () => window.clearTimeout(timer);
-  }, []);
+    };
+
+    const t1 = window.setTimeout(() => runIdle(() => schedulePrewarmTablePageTextures()), 1800);
+    const t2 = window.setTimeout(() => runIdle(() => schedulePrewarmStudyTableAssets()), 3100);
+    const t3 = window.setTimeout(() => runIdle(() => schedulePrewarmCozyParlorAssets()), 4500);
+    const t4 = window.setTimeout(() => runIdle(() => setHasActivatedScene(true)), 6200);
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t4);
+    };
+  }, [props.deferPrewarm, hasActivatedScene]);
 
   useEffect(() => {
     if (

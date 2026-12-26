@@ -309,8 +309,16 @@ export const AdaptivePerformanceGovernor = React.memo(function AdaptivePerforman
     // Ignore tab-switch / OS notification pauses
     if (rawDelta > 0.20 || rawDelta <= 0) return;
 
-    // Give 1.8s after startup so initial texture uploads never trigger a false downgrade on fast phones!
-    if (warmupSecRef.current < 1.8) {
+    // Never accumulate downgrade debt or reallocate WebGL buffers/shaders during splash, cord-pull rituals, or flights!
+    if (isHeavyTransition) {
+      slowWindowSecRef.current = 0;
+      fastWindowSecRef.current = 0;
+      downgradeBudgetSecRef.current = 0;
+      return;
+    }
+
+    // Give 3.2s after interactive shelf settle so initial texture uploads never trigger a false downgrade!
+    if (warmupSecRef.current < 3.2) {
       warmupSecRef.current += rawDelta;
       return;
     }

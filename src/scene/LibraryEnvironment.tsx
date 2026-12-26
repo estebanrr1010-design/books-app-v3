@@ -25,6 +25,13 @@ import {
   OPTICAL_BOKEH_SAMPLE_GLSL,
   createOpticalBokehPyramid
 } from './opticalBokeh';
+import {
+  LAMP_BASE_CORD_LEN,
+  LAMP_FULL_PULL_PX,
+  LAMP_MAX_PULL_WORLD,
+  LAMP_RELEASE_LATCH_MIN_PX,
+  type DirectLampChainInput
+} from '../components/welcomeRitualUtils';
 
 export type LampMood = 'warm' | 'bright' | 'candle';
 export type LampPullPhase = 'idle' | 'pulling' | 'armed';
@@ -156,13 +163,8 @@ export const SceneThemeController = React.memo(function SceneThemeController({
 
     const target = theme === 'light' ? 1.0 : 0.0;
     const dt = Math.min(delta, 0.05);
-    const prevThemeP = themeProgressRef.current;
     const dampSpeed = cinemaDawnTransition ? 1.32 : 4.5;
     themeProgressRef.current = THREE.MathUtils.damp(themeProgressRef.current, target, dampSpeed, dt);
-
-    if (shadowsEnabled && Math.abs(themeProgressRef.current - prevThemeP) > 0.004) {
-      shadowWarmFramesRef.current = Math.max(shadowWarmFramesRef.current, 2);
-    }
 
     if (shadowsEnabled && shadowWarmFramesRef.current > 0) {
       shadowWarmFramesRef.current -= 1;
@@ -990,10 +992,6 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
   );
 });
 
-const LAMP_BASE_CORD_LEN = 0.56;
-const LAMP_MAX_PULL_WORLD = 0.6;
-const LAMP_FULL_PULL_PX = 132;
-const LAMP_RELEASE_LATCH_MIN_PX = 104;
 const LAMP_CHAIN_BEAD_FRACTIONS = [0.11, 0.21, 0.31, 0.41, 0.51, 0.61, 0.71, 0.81, 0.9] as const;
 
 // Interactive Brass Bookcase Lamp with Centered Long-Stroke Pull-Chain, Hold Tension Physics & Release Latch
@@ -1004,6 +1002,8 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   highlightPullChain = false,
   disableInteraction = false,
   pullSignal = 0,
+  directChainInputRef,
+  liveAcornOffsetYRef,
   onPullPhaseChange,
   onToggleLamp
 }: {
@@ -1013,6 +1013,8 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   highlightPullChain?: boolean;
   disableInteraction?: boolean;
   pullSignal?: number;
+  directChainInputRef?: React.MutableRefObject<DirectLampChainInput>;
+  liveAcornOffsetYRef?: React.MutableRefObject<number>;
   onPullPhaseChange?: (phase: LampPullPhase) => void;
   onToggleLamp: () => void;
 }) {
@@ -1022,7 +1024,6 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   const beadMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
   const acornGroupRef = useRef<THREE.Group>(null!);
   const acornMatRef = useRef<THREE.MeshStandardMaterial>(null!);
-  const acornPointLightRef = useRef<THREE.PointLight>(null!);
   const haloMeshRef = useRef<THREE.Mesh>(null!);
   const outerHaloMeshRef = useRef<THREE.Mesh>(null!);
   const pullHintMeshRef = useRef<THREE.Mesh>(null!);
@@ -1037,6 +1038,8 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   const isDraggingChainRef = useRef(false);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const lastSignalRef = useRef(pullSignal);
+  const lastRecoilNonceRef = useRef(0);
+  const lastIgniteNonceRef = useRef(0);
   const reportedPhaseRef = useRef<LampPullPhase>('idle');
 
   const reportPhase = (nextPhase: LampPullPhase) => {
@@ -1113,7 +1116,27 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     if (!pullRef.current) return;
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
-    const isHeld = isDraggingChainRef.current;
+
+    const extInput = directChainInputRef?.current;
+    if (extInput) {
+      if (extInput.recoilNonce !== lastRecoilNonceRef.current) {
+        lastRecoilNonceRef.current = extInput.recoilNonce;
+        pullDispRef.current = Math.max(0.04, extInput.releaseStretchWorld);
+        pullVelRef.current = -1.65;
+      }
+      if (extInput.igniteNonce !== lastIgniteNonceRef.current) {
+        lastIgniteNonceRef.current = extInput.igniteNonce;
+        pullDispRef.current = Math.max(0.32, extInput.releaseStretchWorld);
+        pullVelRef.current = -2.05;
+      }
+    }
+
+    const isDirectHeld = Boolean(extInput?.isHeld);
+    const isHeld = isDirectHeld || isDraggingChainRef.current;
+    const activeDragDisp = isDirectHeld ? extInput!.pullDispWorld : dragDispRef.current;
+    const activeSideX = isDirectHeld ? extInput!.sideNorm : dragSideXRef.current;
+    const activeProg = isDirectHeld ? extInput!.progress : dragProgressRef.current;
+    const activeArmed = isDirectHeld ? extInput!.armed : dragArmedRef.current;
 
     let totalDisp: number;
     let targetRotZ: number;
@@ -1122,8 +1145,8 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     if (isHeld) {
       holdElapsedRef.current += dt;
       const ht = holdElapsedRef.current;
-      const prog = dragProgressRef.current;
-      const armedBoost = dragArmedRef.current ? 1.25 : 1.0;
+      const prog = activeProg;
+      const armedBoost = activeArmed ? 1.25 : 1.0;
 
       pullDispRef.current = THREE.MathUtils.lerp(pullDispRef.current, 0, dt * 14);
       pullVelRef.current = 0;
@@ -1135,12 +1158,12 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         (0.55 + 0.65 * prog) *
         armedBoost;
       totalDisp = THREE.MathUtils.clamp(
-        dragDispRef.current + holdVerticalPulse,
+        activeDragDisp + holdVerticalPulse,
         -0.015,
         LAMP_MAX_PULL_WORLD + 0.04
       );
 
-      const fingerSwayZ = THREE.MathUtils.clamp(dragSideXRef.current * 0.42, -0.34, 0.34);
+      const fingerSwayZ = THREE.MathUtils.clamp(activeSideX * 0.42, -0.34, 0.34);
       const liveHoldSwayZ =
         (Math.sin(ht * 4.5) * 0.032 + Math.cos(ht * 8.1) * 0.011) *
         (0.65 + 0.55 * prog) *
@@ -1171,6 +1194,9 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
 
     // Extend the beaded brass chain smoothly out of the top shade socket without detaching
     const cordLen = Math.max(0.38, LAMP_BASE_CORD_LEN + totalDisp);
+    if (liveAcornOffsetYRef) {
+      liveAcornOffsetYRef.current = cordLen;
+    }
     if (cordMeshRef.current) {
       cordMeshRef.current.scale.y = cordLen / LAMP_BASE_CORD_LEN;
       cordMeshRef.current.position.y = -cordLen * 0.5;
@@ -1227,9 +1253,9 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     if (acornMatRef.current) {
       const targetEmissive = highlightPullChain
         ? isHeld
-          ? dragArmedRef.current
+          ? activeArmed
             ? 2.15 + Math.sin(holdElapsedRef.current * 9.0) * 0.28
-            : 1.48 + dragProgressRef.current * 0.46
+            : 1.48 + activeProg * 0.46
           : 1.28 + Math.sin(t * 2.6) * 0.22
         : 0;
       acornMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
@@ -1239,37 +1265,21 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       );
     }
 
-    if (acornPointLightRef.current) {
-      const targetAcornLight = highlightPullChain
-        ? isHeld
-          ? dragArmedRef.current
-            ? 1.25 + Math.sin(holdElapsedRef.current * 9.0) * 0.16
-            : 0.85 + dragProgressRef.current * 0.32
-          : 0.68 + Math.sin(t * 2.6) * 0.14
-        : 0;
-      acornPointLightRef.current.intensity = THREE.MathUtils.lerp(
-        acornPointLightRef.current.intensity,
-        targetAcornLight,
-        dt * 9
-      );
-      acornPointLightRef.current.visible = acornPointLightRef.current.intensity > 0.015;
-    }
-
     if (haloMeshRef.current) {
       const targetOpacity = highlightPullChain
         ? isHeld
-          ? dragArmedRef.current
+          ? activeArmed
             ? 0.98
-            : 0.84 + dragProgressRef.current * 0.14
+            : 0.84 + activeProg * 0.14
           : 0.78 + Math.sin(t * 2.6) * 0.16
         : 0;
       const mat = haloMeshRef.current.material as THREE.MeshBasicMaterial;
       mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * 8);
       haloMeshRef.current.visible = mat.opacity > 0.01;
       const pulseScale = isHeld
-        ? dragArmedRef.current
+        ? activeArmed
           ? 1.42 + Math.sin(holdElapsedRef.current * 9.0) * 0.09
-          : 1.2 + dragProgressRef.current * 0.18
+          : 1.2 + activeProg * 0.18
         : 1.08 + Math.sin(t * 2.6) * 0.15;
       haloMeshRef.current.scale.set(pulseScale, pulseScale, 1);
     }
@@ -1277,18 +1287,18 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     if (outerHaloMeshRef.current) {
       const targetOuterOpacity = highlightPullChain
         ? isHeld
-          ? dragArmedRef.current
+          ? activeArmed
             ? 0.64 + Math.sin(holdElapsedRef.current * 9.0) * 0.08
-            : 0.48 + dragProgressRef.current * 0.14
+            : 0.48 + activeProg * 0.14
           : 0.42 + Math.sin(t * 2.6) * 0.1
         : 0;
       const outerMat = outerHaloMeshRef.current.material as THREE.MeshBasicMaterial;
       outerMat.opacity = THREE.MathUtils.lerp(outerMat.opacity, targetOuterOpacity, dt * 8);
       outerHaloMeshRef.current.visible = outerMat.opacity > 0.008;
       const outerScale = isHeld
-        ? dragArmedRef.current
+        ? activeArmed
           ? 1.32 + Math.sin(holdElapsedRef.current * 9.0) * 0.07
-          : 1.12 + dragProgressRef.current * 0.16
+          : 1.12 + activeProg * 0.16
         : 1 + Math.sin(t * 2.6) * 0.12;
       outerHaloMeshRef.current.scale.set(outerScale, outerScale, 1);
     }
@@ -1452,20 +1462,20 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
         <boxGeometry args={[1.75, 2.05, 1.55]} />
         <meshBasicMaterial />
       </mesh>
-      <mesh position={[0, 0, -0.45]} material={brassMaterial}>
+      <mesh position={[0, 0, -0.45]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
         <boxGeometry args={[0.2, 0.26, 0.12]} />
       </mesh>
       <group ref={fixtureFlexGroupRef}>
-        <mesh position={[0, 0.18, -0.2]} material={brassMaterial}>
+        <mesh position={[0, 0.18, -0.2]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
           <cylinderGeometry args={[0.022, 0.022, 0.6, 12]} />
         </mesh>
-        <mesh position={[0, 0.35, 0.16]} rotation={[Math.PI / 3.4, 0, 0]} material={brassMaterial}>
+        <mesh position={[0, 0.35, 0.16]} rotation={[Math.PI / 3.4, 0, 0]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
           <cylinderGeometry args={[0.022, 0.022, 0.5, 12]} />
         </mesh>
-        <mesh position={[0, 0.44, 0.45]} rotation={[0, 0, Math.PI / 2]} material={brassMaterial}>
+        <mesh position={[0, 0.44, 0.45]} rotation={[0, 0, Math.PI / 2]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
           <cylinderGeometry args={[0.105, 0.105, 0.95, 16, 1, false, 0, Math.PI]} />
         </mesh>
-        <mesh position={[0, 0.422, 0.45]} rotation={[0, 0, Math.PI / 2]} material={bulbMaterial}>
+        <mesh position={[0, 0.422, 0.45]} rotation={[0, 0, Math.PI / 2]} material={bulbMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
           <cylinderGeometry args={[0.022, 0.022, 0.78, 12]} />
         </mesh>
         {/* Tactile Beaded Brass Pull-Chain Acorn cantilevered cleanly in front of the crown & seasonal garland */}
@@ -1474,6 +1484,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
             ref={cordMeshRef}
             position={[0, -LAMP_BASE_CORD_LEN * 0.5, 0]}
             material={brassMaterial}
+            raycast={NOOP_CURTAIN_RAYCAST}
           >
             <cylinderGeometry args={[0.0058, 0.0058, LAMP_BASE_CORD_LEN, 8]} />
           </mesh>
@@ -1494,7 +1505,7 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
             <mesh position={[0, 0.036, 0]} material={brassMaterial} raycast={NOOP_CURTAIN_RAYCAST}>
               <cylinderGeometry args={[0.016, 0.024, 0.022, 12]} />
             </mesh>
-            <mesh>
+            <mesh raycast={NOOP_CURTAIN_RAYCAST}>
               <sphereGeometry args={[0.045, 18, 18]} />
               <meshStandardMaterial
                 ref={acornMatRef}
@@ -1512,15 +1523,6 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
             >
               <sphereGeometry args={[0.012, 10, 10]} />
             </mesh>
-            <pointLight
-              ref={acornPointLightRef}
-              position={[0, 0, 0.06]}
-              color="#ffd282"
-              intensity={0}
-              distance={2.2}
-              decay={1.65}
-              visible={false}
-            />
             <mesh
               ref={haloMeshRef}
               position={[0, 0, 0.032]}
@@ -1573,13 +1575,13 @@ const UnderShelfPuckVisual = React.memo(function UnderShelfPuckVisual({
 }) {
   return (
     <group position={[x, y, z]}>
-      <mesh rotation={[Math.PI / 2, 0, 0]} material={ringMat}>
+      <mesh rotation={[Math.PI / 2, 0, 0]} material={ringMat} raycast={NOOP_CURTAIN_RAYCAST}>
         <ringGeometry args={[0.05, 0.082, 20]} />
       </mesh>
-      <mesh position={[0, -0.002, 0]} rotation={[Math.PI / 2, 0, 0]} material={lensMat}>
+      <mesh position={[0, -0.002, 0]} rotation={[Math.PI / 2, 0, 0]} material={lensMat} raycast={NOOP_CURTAIN_RAYCAST}>
         <circleGeometry args={[0.05, 20]} />
       </mesh>
-      <mesh position={[0, -0.012, 0.08]} rotation={[Math.PI / 2, 0, 0]} material={glowMat}>
+      <mesh position={[0, -0.012, 0.08]} rotation={[Math.PI / 2, 0, 0]} material={glowMat} raycast={NOOP_CURTAIN_RAYCAST}>
         <planeGeometry args={[2.5, 1.9]} />
       </mesh>
     </group>
@@ -1712,6 +1714,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   lampMood,
   studyDimmed = false,
   lampPullSignal = 0,
+  directChainInputRef,
   quality,
   onLampPullPhaseChange,
   onToggleLampMood,
@@ -1724,6 +1727,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   lampMood: LampMood;
   studyDimmed?: boolean;
   lampPullSignal?: number;
+  directChainInputRef?: React.MutableRefObject<DirectLampChainInput>;
   quality?: QualityProfile;
   onLampPullPhaseChange?: (phase: LampPullPhase) => void;
   onToggleLampMood: () => void;
@@ -1740,6 +1744,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   const bounceRimRef = useRef<THREE.DirectionalLight>(null!);
   const centerLampPointRef = useRef<THREE.PointLight>(null!);
   const centerShadeHaloRef = useRef<THREE.Mesh>(null!);
+  const liveAcornOffsetYRef = useRef<number>(LAMP_BASE_CORD_LEN);
 
   const brassMaterial = useMemo(
     () =>
@@ -1929,16 +1934,52 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     }
 
     if (centerLampPointRef.current) {
-      const closeUpPointBoost =
-        !studyDimmed && ct < 3.4 ? (1 - smoothStepWindow(ct, 1.35, 2.05)) * 2.15 : 0;
-      const targetPointInt =
-        ((isSelected ? 0.12 : 0.52) + closeUpPointBoost) * wCenter * closeUpFlareAllowance;
-      centerLampPointRef.current.intensity = THREE.MathUtils.lerp(
-        centerLampPointRef.current.intensity,
-        targetPointInt,
-        dt * 7.5
-      );
-      centerLampPointRef.current.visible = centerLampPointRef.current.intensity > 0.015;
+      // IMPORTANT: Keep centerLampPointRef.visible ALWAYS true (intensity=0 when off) so Three.js
+      // NEVER changes NUM_POINT_LIGHTS or recompiles PBR shaders on the main thread during pull/release!
+      if (studyDimmed) {
+        const isHeld = Boolean(directChainInputRef?.current.isHeld);
+        const isArmed = Boolean(directChainInputRef?.current.armed);
+        const prog = directChainInputRef?.current.progress ?? 0;
+        const acornY = topCrownY + 0.59 - liveAcornOffsetYRef.current;
+        centerLampPointRef.current.position.set(0.24, acornY, 2.33);
+        centerLampPointRef.current.distance = 2.4;
+        const targetAcornInt = isHeld ? (isArmed ? 1.25 : 0.85 + prog * 0.32) : 0.72;
+        centerLampPointRef.current.intensity = THREE.MathUtils.lerp(
+          centerLampPointRef.current.intensity,
+          targetAcornInt,
+          dt * 10
+        );
+      } else {
+        centerLampPointRef.current.position.x = THREE.MathUtils.lerp(
+          centerLampPointRef.current.position.x,
+          0,
+          dt * 8
+        );
+        centerLampPointRef.current.position.y = THREE.MathUtils.lerp(
+          centerLampPointRef.current.position.y,
+          topCrownY + 0.4,
+          dt * 8
+        );
+        centerLampPointRef.current.position.z = THREE.MathUtils.lerp(
+          centerLampPointRef.current.position.z,
+          2.26,
+          dt * 8
+        );
+        centerLampPointRef.current.distance = THREE.MathUtils.lerp(
+          centerLampPointRef.current.distance,
+          8.2,
+          dt * 8
+        );
+        const closeUpPointBoost =
+          ct < 3.4 ? (1 - smoothStepWindow(ct, 1.35, 2.05)) * 2.15 : 0;
+        const targetPointInt =
+          ((isSelected ? 0.12 : 0.52) + closeUpPointBoost) * wCenter * closeUpFlareAllowance;
+        centerLampPointRef.current.intensity = THREE.MathUtils.lerp(
+          centerLampPointRef.current.intensity,
+          targetPointInt,
+          dt * 7.5
+        );
+      }
     }
 
     // Wave 3 (1.18s -> 3.25s): Under-shelf puck lights cascade downward row-by-row from top bay to bottom bay
@@ -2054,7 +2095,9 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         targetInt,
         dt * 8.0
       );
-      inspectionSpotRef.current.visible = inspectionSpotRef.current.intensity > 0.03;
+      if (inspectionSpotRef.current.intensity < 0.002 && !isSelected) {
+        inspectionSpotRef.current.intensity = 0;
+      }
     }
   });
 
@@ -2069,7 +2112,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[-4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
         bulbMaterial={flankLampBulbMaterial}
-        disableInteraction={isPickingPosition}
+        disableInteraction={isPickingPosition || studyDimmed}
         onToggleLamp={onToggleLampMood}
       />
       <BookcaseLamp
@@ -2077,8 +2120,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         brassMaterial={brassMaterial}
         bulbMaterial={centerLampBulbMaterial}
         highlightPullChain={studyDimmed}
-        disableInteraction={isPickingPosition}
+        disableInteraction={isPickingPosition || studyDimmed}
         pullSignal={lampPullSignal}
+        directChainInputRef={directChainInputRef}
+        liveAcornOffsetYRef={liveAcornOffsetYRef}
         onPullPhaseChange={onLampPullPhaseChange}
         onToggleLamp={onToggleLampMood}
       />
@@ -2086,24 +2131,22 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
         bulbMaterial={flankLampBulbMaterial}
-        disableInteraction={isPickingPosition}
+        disableInteraction={isPickingPosition || studyDimmed}
         onToggleLamp={onToggleLampMood}
       />
 
-      {/* Hero Center Lamp Warm Tungsten Point Light & Soft Volumetric Shade Bloom */}
+      {/* Single Permanently-Visible Hero Lamp / Acorn Warm Point Light (zero NUM_POINT_LIGHTS shader recompiles!) */}
       <pointLight
         ref={centerLampPointRef}
-        position={[0, topCrownY + 0.4, 2.26]}
-        color="#ffbe6b"
+        position={[0.24, topCrownY + 0.03, 2.33]}
+        color="#ffc878"
         intensity={0}
         distance={8.2}
         decay={1.55}
-        visible={false}
       />
       <mesh
         ref={centerShadeHaloRef}
         position={[0, topCrownY + 0.48, 2.25]}
-        visible={false}
         raycast={NOOP_CURTAIN_RAYCAST}
         material={centerShadeHaloMaterial}
       >
@@ -2166,7 +2209,6 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         ref={inspectionSpotRef}
         target={inspectionTarget}
         intensity={0}
-        visible={false}
         angle={Math.PI / 2.4}
         penumbra={0.9}
         distance={20}
@@ -2543,6 +2585,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         rotation={[-Math.PI / 2, 0, 0]}
         material={floorMaterial}
         receiveShadow={shadowsEnabled}
+        raycast={NOOP_CURTAIN_RAYCAST}
       >
         <planeGeometry args={[64, 58]} />
       </mesh>
@@ -2552,6 +2595,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         position={[0, floorY + 0.005, 0.12]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={plinthShadowMaterial}
+        raycast={NOOP_CURTAIN_RAYCAST}
       >
         <planeGeometry args={[SHELF_WIDTH + 2.2, SHELF_DEPTH + 1.6]} />
       </mesh>
@@ -2569,7 +2613,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         return (
           <React.Fragment key={i}>
             <group position={[0, y, 0]}>
-              <mesh material={woodMaterial} receiveShadow castShadow>
+              <mesh material={woodMaterial} receiveShadow castShadow raycast={NOOP_CURTAIN_RAYCAST}>
                 <boxGeometry args={[SHELF_WIDTH, SHELF_THICKNESS, SHELF_DEPTH]} />
               </mesh>
               <mesh
@@ -2578,6 +2622,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
                 material={trimMaterial}
                 castShadow
                 receiveShadow
+                raycast={NOOP_CURTAIN_RAYCAST}
               >
                 <cylinderGeometry args={[SHELF_THICKNESS / 2, SHELF_THICKNESS / 2, SHELF_WIDTH, 24]} />
               </mesh>
@@ -2586,6 +2631,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
                 material={trimMaterial}
                 castShadow
                 receiveShadow
+                raycast={NOOP_CURTAIN_RAYCAST}
               >
                 <boxGeometry args={[SHELF_WIDTH, 0.07, 0.10]} />
               </mesh>
@@ -2595,6 +2641,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
             <mesh
               position={[0, bayMidY, -SHELF_DEPTH / 2 + 0.145]}
               material={bayAoMaterial}
+              raycast={NOOP_CURTAIN_RAYCAST}
             >
               <planeGeometry args={[SHELF_WIDTH, bayH]} />
             </mesh>
@@ -2603,22 +2650,22 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
       })}
 
       <group position={[0, topY, 0]}>
-        <mesh position={[0, 0, 0]} material={woodMaterial} castShadow receiveShadow>
+        <mesh position={[0, 0, 0]} material={woodMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
           <boxGeometry args={[SHELF_WIDTH + 0.38, SHELF_THICKNESS + 0.08, SHELF_DEPTH + 0.14]} />
         </mesh>
-        <mesh position={[0, 0.15, 0.04]} material={woodMaterial} castShadow receiveShadow>
+        <mesh position={[0, 0.15, 0.04]} material={woodMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
           <boxGeometry args={[SHELF_WIDTH + 0.52, 0.12, SHELF_DEPTH + 0.22]} />
         </mesh>
-        <mesh position={[0, 0.24, 0.07]} material={woodMaterial} castShadow receiveShadow>
+        <mesh position={[0, 0.24, 0.07]} material={woodMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
           <boxGeometry args={[SHELF_WIDTH + 0.62, 0.08, SHELF_DEPTH + 0.28]} />
         </mesh>
       </group>
 
       <group position={[0, bottomY, 0]}>
-        <mesh position={[0, 0, 0]} material={woodMaterial} receiveShadow castShadow>
+        <mesh position={[0, 0, 0]} material={woodMaterial} receiveShadow castShadow raycast={NOOP_CURTAIN_RAYCAST}>
           <boxGeometry args={[SHELF_WIDTH + 0.36, 0.28, SHELF_DEPTH + 0.12]} />
         </mesh>
-        <mesh position={[0, -0.16, 0.04]} material={woodMaterial} receiveShadow castShadow>
+        <mesh position={[0, -0.16, 0.04]} material={woodMaterial} receiveShadow castShadow raycast={NOOP_CURTAIN_RAYCAST}>
           <boxGeometry args={[SHELF_WIDTH + 0.48, 0.12, SHELF_DEPTH + 0.2]} />
         </mesh>
       </group>
@@ -2628,10 +2675,10 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         const xPos = side * (SHELF_WIDTH / 2 + SHELF_THICKNESS / 2);
         return (
           <group key={side} position={[xPos, midCaseY, 0]}>
-            <mesh material={sideWoodMaterial} castShadow receiveShadow>
+            <mesh material={sideWoodMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
               <boxGeometry args={[SHELF_THICKNESS, exactCaseSpan + 0.14, SHELF_DEPTH]} />
             </mesh>
-            <mesh position={[0, 0, SHELF_DEPTH / 2 + 0.03]} material={trimMaterial} castShadow receiveShadow>
+            <mesh position={[0, 0, SHELF_DEPTH / 2 + 0.03]} material={trimMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
               <boxGeometry args={[SHELF_THICKNESS + 0.08, exactCaseSpan + 0.16, 0.06]} />
             </mesh>
           </group>
@@ -2639,7 +2686,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
       })}
 
       {/* Interior backpanel covering ONLY the backside of the bookshelf (shaded smoothly via bayAoMaterial) */}
-      <mesh position={[0, midCaseY, -SHELF_DEPTH / 2 + 0.07]} material={backMaterial} castShadow>
+      <mesh position={[0, midCaseY, -SHELF_DEPTH / 2 + 0.07]} material={backMaterial} castShadow raycast={NOOP_CURTAIN_RAYCAST}>
         <boxGeometry args={[SHELF_WIDTH + 0.16, exactCaseSpan, 0.14]} />
       </mesh>
 

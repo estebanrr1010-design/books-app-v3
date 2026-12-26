@@ -4,6 +4,35 @@ export type WelcomeRitualPhase =
   | 'igniting-closeup'
   | 'craning-lit';
 
+export interface DirectLampChainInput {
+  isHeld: boolean;
+  pullDispWorld: number;
+  sideNorm: number;
+  progress: number;
+  armed: boolean;
+  releaseStretchWorld: number;
+  recoilNonce: number;
+  igniteNonce: number;
+}
+
+export const LAMP_BASE_CORD_LEN = 0.56;
+export const LAMP_MAX_PULL_WORLD = 0.6;
+export const LAMP_FULL_PULL_PX = 132;
+export const LAMP_RELEASE_LATCH_MIN_PX = 104;
+
+export function createInitialDirectLampChainInput(): DirectLampChainInput {
+  return {
+    isHeld: false,
+    pullDispWorld: 0,
+    sideNorm: 0,
+    progress: 0,
+    armed: false,
+    releaseStretchWorld: 0,
+    recoilNonce: 0,
+    igniteNonce: 0
+  };
+}
+
 // Re-trigger the Welcome Back acorn pull sequence when returning after >= 15 minutes away
 export const WELCOME_AWAY_THRESHOLD_MS = 15 * 60 * 1000;
 export const WELCOME_LAST_HIDDEN_KEY = 'books_v3_last_hidden_ts_v1';

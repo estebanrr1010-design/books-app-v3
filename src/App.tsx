@@ -121,10 +121,15 @@ import {
 } from './components/LibraryOnboardingFlow';
 import { WelcomeBackRitualOverlay } from './components/WelcomeBackRitualOverlay';
 import {
+  LAMP_FULL_PULL_PX,
+  LAMP_MAX_PULL_WORLD,
+  LAMP_RELEASE_LATCH_MIN_PX,
   WELCOME_AWAY_THRESHOLD_MS,
   WELCOME_LAST_HIDDEN_KEY,
+  createInitialDirectLampChainInput,
   pickNextWelcomeBookPhrase,
   resolveWelcomeReaderName,
+  type DirectLampChainInput,
   type WelcomeRitualPhase
 } from './components/welcomeRitualUtils';
 import { cloudSyncManager } from './sync/cloudSyncManager';
@@ -177,7 +182,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.6';
+const APP_BUILD_VERSION = 'v3.2.7';
 
 function shouldBootIntoDarkLampRitual(): boolean {
   if (typeof window === 'undefined') return false;
@@ -199,9 +204,19 @@ function getRemainingSplashMotionMs(): number {
 
 function SceneFirstFramesNotifier({ onPainted }: { onPainted: () => void }) {
   const firedRef = useRef(false);
+  const compiledRef = useRef(false);
   const framesRef = useRef(0);
-  useFrame(() => {
+  useFrame((state) => {
     if (firedRef.current) return;
+    if (!compiledRef.current) {
+      compiledRef.current = true;
+      // Pre-compile 100% of scene shaders (including off-frustum books & lower shelves!) behind the opaque splash screen
+      try {
+        state.gl.compile(state.scene, state.camera);
+      } catch {
+        // ignore
+      }
+    }
     framesRef.current += 1;
     if (framesRef.current >= 2) {
       firedRef.current = true;
@@ -211,6 +226,222 @@ function SceneFirstFramesNotifier({ onPainted }: { onPainted: () => void }) {
     }
   });
   return null;
+}
+
+function DirectLampChainTouchZone({
+  inputRef,
+  onPullPhaseChange,
+  onIgniteLamp
+}: {
+  inputRef: React.MutableRefObject<DirectLampChainInput>;
+  onPullPhaseChange?: (phase: LampPullPhase) => void;
+  onIgniteLamp: () => void;
+}) {
+  const zoneRef = useRef<HTMLDivElement>(null);
+  const onPhaseRef = useRef(onPullPhaseChange);
+  const onIgniteRef = useRef(onIgniteLamp);
+
+  useEffect(() => {
+    onPhaseRef.current = onPullPhaseChange;
+    onIgniteRef.current = onIgniteLamp;
+  }, [onPullPhaseChange, onIgniteLamp]);
+
+  useEffect(() => {
+    const el = zoneRef.current;
+    const state = inputRef.current;
+    if (!el) return;
+
+    let activeSource: 'touch' | 'pointer' | null = null;
+    let activePointerId = -1;
+    let startX = 0;
+    let startY = 0;
+    let currentDy = 0;
+    let hasTickedThird = false;
+    let hasTickedTwoThirds = false;
+    let hasLatchedFull = false;
+    let reportedPhase: LampPullPhase = 'idle';
+
+    const reportPhase = (next: LampPullPhase) => {
+      if (reportedPhase !== next) {
+        reportedPhase = next;
+        onPhaseRef.current?.(next);
+      }
+    };
+
+    const beginPull = (x: number, y: number) => {
+      startX = x;
+      startY = y;
+      currentDy = 0;
+      hasTickedThird = false;
+      hasTickedTwoThirds = false;
+      hasLatchedFull = false;
+
+      state.isHeld = true;
+      state.pullDispWorld = 0.026;
+      state.sideNorm = 0;
+      state.progress = 0.05;
+      state.armed = false;
+
+      reportPhase('pulling');
+      audioManager.playSpineTick();
+    };
+
+    const movePull = (x: number, y: number) => {
+      const dx = x - startX;
+      const dy = y - startY;
+      currentDy = dy;
+
+      state.sideNorm = THREE.MathUtils.clamp(dx / 150, -0.75, 0.75);
+      const rawRatio = dy / LAMP_FULL_PULL_PX;
+      const normProg = THREE.MathUtils.clamp(rawRatio, 0, 1);
+      const overPull = rawRatio > 1 ? Math.tanh((rawRatio - 1) * 1.15) * 0.11 : 0;
+      state.progress = normProg;
+      state.pullDispWorld = THREE.MathUtils.clamp(
+        0.026 + normProg * (LAMP_MAX_PULL_WORLD - 0.09) + overPull,
+        -0.015,
+        LAMP_MAX_PULL_WORLD + 0.03
+      );
+
+      if (normProg >= 0.34 && !hasTickedThird) {
+        hasTickedThird = true;
+        audioManager.playSpineTick();
+      }
+      if (normProg >= 0.68 && !hasTickedTwoThirds) {
+        hasTickedTwoThirds = true;
+        audioManager.playSpineTick();
+      }
+
+      if (dy >= LAMP_FULL_PULL_PX) {
+        if (!hasLatchedFull) {
+          hasLatchedFull = true;
+          audioManager.playSpineTick();
+        }
+        state.armed = true;
+        reportPhase('armed');
+      } else if (hasLatchedFull && dy < LAMP_RELEASE_LATCH_MIN_PX) {
+        state.armed = false;
+        reportPhase('pulling');
+      } else if (!state.armed) {
+        reportPhase('pulling');
+      }
+    };
+
+    const endPull = () => {
+      if (!state.isHeld) return;
+      const stretched = state.pullDispWorld;
+      const wasArmedOnRelease =
+        hasLatchedFull && state.armed && currentDy >= LAMP_RELEASE_LATCH_MIN_PX;
+
+      activeSource = null;
+      activePointerId = -1;
+      state.isHeld = false;
+      state.pullDispWorld = 0;
+      state.sideNorm = 0;
+      state.progress = 0;
+      state.armed = false;
+      reportPhase('idle');
+
+      if (wasArmedOnRelease) {
+        state.releaseStretchWorld = Math.max(0.32, stretched);
+        state.igniteNonce += 1;
+        audioManager.playLampSwitch();
+        onIgniteRef.current();
+      } else {
+        state.releaseStretchWorld = Math.max(0.04, stretched);
+        state.recoilNonce += 1;
+        audioManager.playSpineTick();
+      }
+    };
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (ev.touches.length === 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeSource = 'touch';
+      const t = ev.touches[0];
+      beginPull(t.clientX, t.clientY);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (activeSource !== 'touch' || ev.touches.length === 0) return;
+      ev.preventDefault();
+      const t = ev.touches[0];
+      movePull(t.clientX, t.clientY);
+    };
+
+    const onTouchEnd = () => {
+      if (activeSource !== 'touch') return;
+      endPull();
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      if (activeSource === 'touch' || ev.pointerType === 'touch') return;
+      ev.stopPropagation();
+      activeSource = 'pointer';
+      activePointerId = ev.pointerId;
+      try {
+        el.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore
+      }
+      beginPull(ev.clientX, ev.clientY);
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (activeSource !== 'pointer' || ev.pointerId !== activePointerId) return;
+      movePull(ev.clientX, ev.clientY);
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (activeSource !== 'pointer' || ev.pointerId !== activePointerId) return;
+      endPull();
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      state.isHeld = false;
+      state.pullDispWorld = 0;
+      state.sideNorm = 0;
+      state.progress = 0;
+      state.armed = false;
+    };
+  }, [inputRef]);
+
+  return (
+    <div
+      ref={zoneRef}
+      aria-label="Pull down brass lamp chain"
+      style={{
+        position: 'fixed',
+        top: '8%',
+        left: '50%',
+        transform: 'translateX(-50%)',
+        width: 'min(360px, 94vw)',
+        height: '62vh',
+        zIndex: 155,
+        touchAction: 'none',
+        cursor: 'grab',
+        background: 'transparent',
+        WebkitTapHighlightColor: 'transparent'
+      }}
+    />
+  );
 }
 
 function detectIsIOSDevice(): boolean {
@@ -661,15 +892,14 @@ function MainShelfApp() {
     return () => window.clearTimeout(timer);
   }, [loadingFadeOut]);
 
-  // 5. Defer background cover caching & ISBN dimension backfilling until after splash dismissal
+  // Pre-allocate AudioContext & procedural buffers during post-splash idle time so the first touch on the brass cord is <0.1ms!
   useEffect(() => {
-    if (isLoading || allBooks.length === 0) return;
+    if (isLoading) return;
     const timer = window.setTimeout(() => {
-      prewarmBookCovers(allBooks);
-      backfillMissingBookDimensions(allBooks);
-    }, 180);
+      audioManager.init();
+    }, 60);
     return () => window.clearTimeout(timer);
-  }, [allBooks, isLoading]);
+  }, [isLoading]);
 
   useEffect(() => {
     const onVis = () => setIsDocHidden(document.hidden);
@@ -1380,6 +1610,9 @@ function MainShelfApp() {
   );
   const [lampPullSignal, setLampPullSignal] = useState(0);
   const [lampPullPhase, setLampPullPhase] = useState<LampPullPhase>('idle');
+  const directChainInputRef = useRef<DirectLampChainInput>(
+    createInitialDirectLampChainInput()
+  );
 
   // Returning-Reader "Welcome Back" Acorn Pull Ritual (triggers on refresh/reopen & after >= 15m away)
   const [welcomePhase, setWelcomePhase] = useState<WelcomeRitualPhase>(() =>
@@ -1426,6 +1659,16 @@ function MainShelfApp() {
     () => resolveWelcomeReaderName(cloudAuth.user),
     [cloudAuth.user]
   );
+
+  // Defer background cover caching & ISBN dimension backfilling until AFTER splash & any active lamp-pull ritual!
+  useEffect(() => {
+    if (isLoading || isWelcomeRitualActive || isOnboardingOpen || allBooks.length === 0) return;
+    const timer = window.setTimeout(() => {
+      prewarmBookCovers(allBooks);
+      backfillMissingBookDimensions(allBooks);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [allBooks, isLoading, isWelcomeRitualActive, isOnboardingOpen]);
 
   // Clear stale last-hidden timestamp on fresh load since fresh load itself runs the Welcome Back sequence
   useEffect(() => {
@@ -1785,7 +2028,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v20');
+          const shellCache = await window.caches.open('books-app-v3-shell-v21');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2400,18 +2643,37 @@ function MainShelfApp() {
   const isBrowseRef = useRef(isBrowseMode);
   const isPlacingRef = useRef(isHoldingPlacingBook);
   const isDeletingRef = useRef(isDeletingBook || isTableActive);
+  const isRitualLockedRef = useRef(isOnboardingOpen || isWelcomeRitualActive);
   const selectedIdLiveRef = useRef<number | null>(selectedId);
   const sceneInteractionRef = useRef<SceneBookInteractionState>({
     hasSelection: selectedId !== null,
-    isBlocked: isEditingOrAdding || isDeletingBook || isTableActive
+    isBlocked:
+      isEditingOrAdding ||
+      isDeletingBook ||
+      isTableActive ||
+      isOnboardingOpen ||
+      isWelcomeRitualActive
   });
   // Sync live selection/block state synchronously in useLayoutEffect so all 60 BookMeshes read it in useFrame
   // WITHOUT invalidating React.memo(BookMesh) across the entire library when selecting a book or starting Timer!
   useLayoutEffect(() => {
     selectedIdLiveRef.current = selectedId;
+    isRitualLockedRef.current = isOnboardingOpen || isWelcomeRitualActive;
     sceneInteractionRef.current.hasSelection = selectedId !== null;
-    sceneInteractionRef.current.isBlocked = isEditingOrAdding || isDeletingBook || isTableActive;
-  }, [selectedId, isEditingOrAdding, isDeletingBook, isTableActive]);
+    sceneInteractionRef.current.isBlocked =
+      isEditingOrAdding ||
+      isDeletingBook ||
+      isTableActive ||
+      isOnboardingOpen ||
+      isWelcomeRitualActive;
+  }, [
+    selectedId,
+    isEditingOrAdding,
+    isDeletingBook,
+    isTableActive,
+    isOnboardingOpen,
+    isWelcomeRitualActive
+  ]);
 
   const lastHoverTickRef = useRef(0);
   useEffect(() => {
@@ -2425,6 +2687,7 @@ function MainShelfApp() {
       !isBrowseRef.current &&
       !isPlacingRef.current &&
       !isDeletingRef.current &&
+      !isRitualLockedRef.current &&
       selectedIdLiveRef.current === null
     ) {
       setHoveredBookId((prev) => {
@@ -2442,14 +2705,19 @@ function MainShelfApp() {
   }, []);
 
   const handleBookUnhover = useCallback((id: number) => {
-    if (!isBrowseRef.current && !isPlacingRef.current && !isDeletingRef.current) {
+    if (
+      !isBrowseRef.current &&
+      !isPlacingRef.current &&
+      !isDeletingRef.current &&
+      !isRitualLockedRef.current
+    ) {
       setHoveredBookId((curr) => (curr === id ? null : curr));
       document.body.style.cursor = 'default';
     }
   }, []);
 
   const handleBookSelect = useCallback((id: number) => {
-    if (isPlacingRef.current || isDeletingRef.current) return;
+    if (isPlacingRef.current || isDeletingRef.current || isRitualLockedRef.current) return;
     if (selectedIdLiveRef.current === id) return;
     audioManager.playDeepSoftWhoosh();
     setHoveredBookId(null);
@@ -7830,7 +8098,8 @@ function MainShelfApp() {
           width: '100%',
           zIndex: 1,
           visibility: activeTab === 'shelf' ? 'visible' : 'hidden',
-          pointerEvents: activeTab === 'shelf' ? 'auto' : 'none'
+          pointerEvents:
+            activeTab === 'shelf' && !isStudyDimmedForLampPull ? 'auto' : 'none'
         }}
       >
         {isSceneMounted && (
@@ -7883,11 +8152,14 @@ function MainShelfApp() {
             profile={qualityProfile}
             isMobile={isMobile}
             isHeavyTransition={
+              isLoading ||
               isSelected ||
               isDeletingBook ||
               isTableActive ||
               isBrowseMode ||
-              isHoldingPlacingBook
+              isHoldingPlacingBook ||
+              isOnboardingOpen ||
+              isWelcomeRitualActive
             }
             onAutoDowngradeTier={handleAutoDowngradeTier}
           />
@@ -7897,7 +8169,7 @@ function MainShelfApp() {
             themeProgressRef={themeProgressRef}
             shadowsEnabled={qualityProfile.shadowsEnabled}
             cinemaDawnTransition={isCinemaDawnTransition}
-            shadowActivityKey={`${books.length}:${totalShelves}:${isHoldingPlacingBook ? `${hoveredPlacement?.row ?? 0}-${hoveredPlacement?.slot ?? 0}` : '0'}:${bookTiltEnabled ? 't' : 'f'}:${isFestiveSkin ? 'xmas' : 'std'}:${lampMood}:${effectiveSceneTheme}`}
+            shadowActivityKey={`${books.length}:${totalShelves}:${isHoldingPlacingBook ? `${hoveredPlacement?.row ?? 0}-${hoveredPlacement?.slot ?? 0}` : '0'}:${bookTiltEnabled ? 't' : 'f'}:${isFestiveSkin ? 'xmas' : 'std'}`}
           />
 
           <CameraController
@@ -7925,8 +8197,9 @@ function MainShelfApp() {
             lampMood={lampMood}
             studyDimmed={isStudyDimmedForLampPull}
             lampPullSignal={lampPullSignal}
+            directChainInputRef={directChainInputRef}
             quality={qualityProfile}
-            onLampPullPhaseChange={setLampPullPhase}
+            onLampPullPhaseChange={isOnboardingOpen ? setLampPullPhase : undefined}
             onToggleLampMood={handleToggleLampMood}
             themeProgressRef={themeProgressRef}
           />
@@ -8067,6 +8340,13 @@ function MainShelfApp() {
           <ReadingTableDirector
             session={tableSession}
             stage={isTableMinimized ? 'idle' : tableStage}
+            deferPrewarm={
+              isLoading ||
+              isWelcomeRitualActive ||
+              isOnboardingOpen ||
+              isHoldingPlacingBook ||
+              isDeletingBook
+            }
             totalShelves={totalShelves}
             neutralCamZ={adaptiveNeutralShelfCamZ}
             isFestive={isFestiveSkin}
@@ -8146,6 +8426,18 @@ function MainShelfApp() {
         onDelete={handleDeleteBookReminder}
         onTestPush={handleTestBookReminderPush}
       />
+
+      {/* ZERO-RAYCAST DIRECT DOM TOUCH ZONE FOR BRASS CORD PULL (0.00ms Three.js raycasting at 120Hz!) */}
+      {activeTab === 'shelf' &&
+        isStudyDimmedForLampPull &&
+        !isLoading &&
+        (!isOnboardingOpen || onboardingCameraStage === 'lamp-unlit') && (
+          <DirectLampChainTouchZone
+            inputRef={directChainInputRef}
+            onPullPhaseChange={isOnboardingOpen ? setLampPullPhase : undefined}
+            onIgniteLamp={handleToggleLampMood}
+          />
+        )}
 
       {/* RETURNING-READER "WELCOME BACK" FLOATING WHITE CURSIVE QUOTE & ACORN PULL SEQUENCE */}
       <WelcomeBackRitualOverlay
