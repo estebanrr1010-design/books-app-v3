@@ -127,12 +127,18 @@ import {
   WELCOME_AWAY_THRESHOLD_MS,
   WELCOME_LAST_HIDDEN_KEY,
   createInitialDirectLampChainInput,
+  hasPulledCordToday,
+  markCordPulledToday,
   pickNextWelcomeBookPhrase,
   resolveWelcomeReaderName,
   type DirectLampChainInput,
+  type SameDayIsoIntroPhase,
   type WelcomeRitualPhase
 } from './components/welcomeRitualUtils';
-import { cloudSyncManager } from './sync/cloudSyncManager';
+import {
+  cloudSyncManager,
+  generateEntitySyncId
+} from './sync/cloudSyncManager';
 import {
   clearPersistedReadingSession,
   liveReadingActivity,
@@ -182,13 +188,285 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.7';
+const APP_BUILD_VERSION = 'v3.2.8';
 
-function shouldBootIntoDarkLampRitual(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (new URLSearchParams(window.location.search).has('focusBookId')) return false;
-  if (loadPersistedReadingSession() !== null) return false;
-  return true;
+type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
+
+function resolveBootOpeningMode(): BootOpeningMode {
+  if (typeof window === 'undefined') return 'direct-deep-link';
+  if (new URLSearchParams(window.location.search).has('focusBookId')) return 'direct-deep-link';
+  if (loadPersistedReadingSession() !== null) return 'direct-deep-link';
+  if (hasPulledCordToday()) return 'isometric-far-intro';
+  return 'daily-cord-ritual';
+}
+
+async function readBackupFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    try {
+      const directText = await file.text();
+      if (typeof directText === 'string' && directText.length > 0) {
+        return directText.replace(/^\uFEFF/, '').trim();
+      }
+    } catch {
+      // Fall back to FileReader for iOS WebKit / Files security-scoped handles
+    }
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === 'string' ? reader.result : '';
+      resolve(res.replace(/^\uFEFF/, '').trim());
+    };
+    reader.onerror = () => reject(reader.error || new Error('Could not read backup file'));
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+interface NormalizedShelfBackup {
+  shelves: ShelfCollection[];
+  books: SavedBook[];
+  entries: BookPageEntry[];
+  sessions: BookReadingSession[];
+  prefs: Record<string, unknown> | null;
+  targetShelfId: number;
+}
+
+function normalizeShelfBackupPayload(
+  rawParsed: unknown,
+  restoreTs: number
+): NormalizedShelfBackup | null {
+  let rootObj: Record<string, unknown> | null = null;
+  let rawBooksList: unknown[] | null = null;
+
+  if (Array.isArray(rawParsed)) {
+    rawBooksList = rawParsed;
+  } else if (rawParsed && typeof rawParsed === 'object') {
+    const candidate = rawParsed as Record<string, unknown>;
+    if (Array.isArray(candidate.books)) {
+      rootObj = candidate;
+      rawBooksList = candidate.books;
+    } else if (
+      candidate.data &&
+      typeof candidate.data === 'object' &&
+      Array.isArray((candidate.data as Record<string, unknown>).books)
+    ) {
+      rootObj = candidate.data as Record<string, unknown>;
+      rawBooksList = rootObj.books as unknown[];
+    }
+  }
+
+  if (!rawBooksList) return null;
+
+  const rawShelvesList = Array.isArray(rootObj?.shelves) ? (rootObj!.shelves as unknown[]) : [];
+  const rawEntriesList = Array.isArray(rootObj?.entries) ? (rootObj!.entries as unknown[]) : [];
+  const rawSessionsList = Array.isArray(rootObj?.sessions)
+    ? (rootObj!.sessions as unknown[])
+    : [];
+  const prefsObj =
+    rootObj?.prefs && typeof rootObj.prefs === 'object'
+      ? (rootObj.prefs as Record<string, unknown>)
+      : null;
+
+  // 1. Normalize shelves (preserving v2/v3 numeric IDs and ensuring at least 1 valid shelf exists)
+  const usedShelfIds = new Set<number>();
+  const shelves: ShelfCollection[] = [];
+  let nextShelfAutoId = 1;
+
+  for (const item of rawShelvesList) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    let sid = Number(s.id);
+    if (!Number.isInteger(sid) || sid <= 0 || usedShelfIds.has(sid)) {
+      while (usedShelfIds.has(nextShelfAutoId)) nextShelfAutoId += 1;
+      sid = nextShelfAutoId;
+    }
+    usedShelfIds.add(sid);
+    nextShelfAutoId = Math.max(nextShelfAutoId, sid + 1);
+
+    const name = String(s.name || 'Main Shelf').trim() || 'Main Shelf';
+    const createdAt = Number(s.createdAt) > 0 ? Number(s.createdAt) : restoreTs;
+    const syncId =
+      typeof s.syncId === 'string' && s.syncId.trim().length > 0
+        ? s.syncId.trim()
+        : generateEntitySyncId();
+
+    shelves.push({
+      id: sid,
+      name,
+      createdAt,
+      syncId,
+      updatedAt: restoreTs
+    });
+  }
+
+  if (shelves.length === 0) {
+    shelves.push({
+      id: 1,
+      name: 'Main Shelf',
+      createdAt: restoreTs,
+      syncId: generateEntitySyncId(),
+      updatedAt: restoreTs
+    });
+    usedShelfIds.add(1);
+  }
+
+  const defaultRestoredShelfId = shelves[0].id ?? 1;
+
+  // 2. Normalize books (mapping missing or orphaned v2 shelfCollectionIds cleanly onto valid shelves)
+  const usedBookIds = new Set<number>();
+  const oldBookIdToNewId = new Map<number, number>();
+  const bookCountByShelf = new Map<number, number>();
+  const books: SavedBook[] = [];
+  let nextBookAutoId = 1;
+
+  for (const item of rawBooksList) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    const rawId = Number(b.id);
+    let bid = rawId;
+    if (!Number.isInteger(bid) || bid <= 0 || usedBookIds.has(bid)) {
+      while (usedBookIds.has(nextBookAutoId)) nextBookAutoId += 1;
+      bid = nextBookAutoId;
+    }
+    usedBookIds.add(bid);
+    nextBookAutoId = Math.max(nextBookAutoId, bid + 1);
+    if (Number.isInteger(rawId) && rawId > 0) {
+      oldBookIdToNewId.set(rawId, bid);
+    }
+
+    const rawShelfId = Number(b.shelfCollectionId);
+    const resolvedShelfId =
+      Number.isInteger(rawShelfId) && usedShelfIds.has(rawShelfId)
+        ? rawShelfId
+        : defaultRestoredShelfId;
+    bookCountByShelf.set(resolvedShelfId, (bookCountByShelf.get(resolvedShelfId) ?? 0) + 1);
+
+    const syncId =
+      typeof b.syncId === 'string' && b.syncId.trim().length > 0
+        ? b.syncId.trim()
+        : generateEntitySyncId();
+
+    const normalizedBook: SavedBook = {
+      ...(b as unknown as SavedBook),
+      id: bid,
+      shelfCollectionId: resolvedShelfId,
+      title: String(b.title ?? 'Untitled'),
+      author: String(b.author ?? 'Unknown Author'),
+      isbn: String(b.isbn ?? ''),
+      coverUrl: String(b.coverUrl ?? ''),
+      color: String(b.color || '#3d3028'),
+      rating: Number.isFinite(Number(b.rating)) ? Number(b.rating) : 0,
+      review: String(b.review ?? ''),
+      dateAdded: Number(b.dateAdded) > 0 ? Number(b.dateAdded) : restoreTs,
+      syncId,
+      updatedAt: restoreTs
+    };
+    books.push(normalizedBook);
+  }
+
+  // 3. Normalize saved page entries & reading sessions, preserving exact links to restored book IDs
+  const usedEntryIds = new Set<number>();
+  const entries: BookPageEntry[] = [];
+  let nextEntryAutoId = 1;
+
+  for (const item of rawEntriesList) {
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    const rawBookId = Number(e.bookId);
+    const mappedBookId = oldBookIdToNewId.get(rawBookId) ?? rawBookId;
+    if (!Number.isInteger(mappedBookId) || !usedBookIds.has(mappedBookId)) continue;
+
+    let eid = Number(e.id);
+    if (!Number.isInteger(eid) || eid <= 0 || usedEntryIds.has(eid)) {
+      while (usedEntryIds.has(nextEntryAutoId)) nextEntryAutoId += 1;
+      eid = nextEntryAutoId;
+    }
+    usedEntryIds.add(eid);
+    nextEntryAutoId = Math.max(nextEntryAutoId, eid + 1);
+
+    const syncId =
+      typeof e.syncId === 'string' && e.syncId.trim().length > 0
+        ? e.syncId.trim()
+        : generateEntitySyncId();
+
+    entries.push({
+      ...(e as unknown as BookPageEntry),
+      id: eid,
+      bookId: mappedBookId,
+      rawText: String(e.rawText ?? ''),
+      blocks: Array.isArray(e.blocks) ? (e.blocks as BookPageEntry['blocks']) : [],
+      createdAt: Number(e.createdAt) > 0 ? Number(e.createdAt) : restoreTs,
+      syncId,
+      updatedAt: restoreTs
+    });
+  }
+
+  const usedSessionIds = new Set<number>();
+  const sessions: BookReadingSession[] = [];
+  let nextSessionAutoId = 1;
+
+  for (const item of rawSessionsList) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const rawBookId = Number(s.bookId);
+    const mappedBookId = oldBookIdToNewId.get(rawBookId) ?? rawBookId;
+    if (!Number.isInteger(mappedBookId) || !usedBookIds.has(mappedBookId)) continue;
+
+    let sid = Number(s.id);
+    if (!Number.isInteger(sid) || sid <= 0 || usedSessionIds.has(sid)) {
+      while (usedSessionIds.has(nextSessionAutoId)) nextSessionAutoId += 1;
+      sid = nextSessionAutoId;
+    }
+    usedSessionIds.add(sid);
+    nextSessionAutoId = Math.max(nextSessionAutoId, sid + 1);
+
+    const createdAt = Number(s.createdAt) > 0 ? Number(s.createdAt) : restoreTs;
+    const syncId =
+      typeof s.syncId === 'string' && s.syncId.trim().length > 0
+        ? s.syncId.trim()
+        : generateEntitySyncId();
+    const rawMode = s.mode;
+    const mode: BookReadingSession['mode'] =
+      rawMode === 'timer' || rawMode === 'stopwatch' || rawMode === 'manual'
+        ? rawMode
+        : 'timer';
+
+    sessions.push({
+      id: sid,
+      bookId: mappedBookId,
+      durationSeconds: Math.max(0, Number(s.durationSeconds) || 0),
+      dateKey:
+        typeof s.dateKey === 'string' && s.dateKey.trim().length > 0
+          ? s.dateKey.trim()
+          : toLocalDateKey(createdAt),
+      mode,
+      createdAt,
+      syncId,
+      updatedAt: restoreTs
+    });
+  }
+
+  // 4. Select active shelf so restored books are immediately visible on screen
+  const prefActiveId = Number(prefsObj?.activeShelfId);
+  const firstPopulatedShelfId =
+    shelves.find((s) => s.id !== undefined && (bookCountByShelf.get(s.id) ?? 0) > 0)?.id ??
+    defaultRestoredShelfId;
+
+  let targetShelfId = firstPopulatedShelfId;
+  if (Number.isInteger(prefActiveId) && usedShelfIds.has(prefActiveId)) {
+    if (books.length === 0 || (bookCountByShelf.get(prefActiveId) ?? 0) > 0) {
+      targetShelfId = prefActiveId;
+    }
+  }
+
+  return {
+    shelves,
+    books,
+    entries,
+    sessions,
+    prefs: prefsObj,
+    targetShelfId
+  };
 }
 
 function getRemainingSplashMotionMs(): number {
@@ -826,7 +1104,8 @@ function MainShelfApp() {
     readInitialFestiveSkinEnabled()
   );
   const [relaxedRows, setRelaxedRows] = useState<Record<number, boolean>>({});
-  const [bootStartsInLampRitual] = useState<boolean>(() => shouldBootIntoDarkLampRitual());
+  const [bootOpeningMode] = useState<BootOpeningMode>(() => resolveBootOpeningMode());
+  const bootStartsInLampRitual = bootOpeningMode === 'daily-cord-ritual';
   const themeProgressRef = useRef<number>(
     !bootStartsInLampRitual && theme === 'light' ? 1 : 0
   );
@@ -1614,9 +1893,12 @@ function MainShelfApp() {
     createInitialDirectLampChainInput()
   );
 
-  // Returning-Reader "Welcome Back" Acorn Pull Ritual (triggers on refresh/reopen & after >= 15m away)
+  // Returning-Reader "Welcome Back" Acorn Pull Ritual (once per calendar day; same-day refreshes open in faraway isometric view!)
   const [welcomePhase, setWelcomePhase] = useState<WelcomeRitualPhase>(() =>
     bootStartsInLampRitual ? 'awaiting-pull' : 'inactive'
+  );
+  const [sameDayIsoPhase, setSameDayIsoPhase] = useState<SameDayIsoIntroPhase>(() =>
+    bootOpeningMode === 'isometric-far-intro' ? 'holding-far' : 'inactive'
   );
   const [welcomeBookPhrase, setWelcomeBookPhrase] = useState<string>(() =>
     pickNextWelcomeBookPhrase()
@@ -1635,6 +1917,18 @@ function MainShelfApp() {
 
   const isWelcomeRitualActive =
     isSceneMounted && !isOnboardingOpen && welcomePhase !== 'inactive';
+  const isSameDayIsoActive =
+    isSceneMounted &&
+    !isOnboardingOpen &&
+    !isWelcomeRitualActive &&
+    sameDayIsoPhase !== 'inactive' &&
+    selectedId === null &&
+    activeTab === 'shelf' &&
+    !isModalOpen &&
+    editingBook === null &&
+    !isBrowseMode &&
+    tableStage === 'idle' &&
+    activeDeleteRun === null;
   const isStudyDimmedForLampPull =
     (isOnboardingOpen && !isOnboardingStudyLit) ||
     (isWelcomeRitualActive && welcomePhase === 'awaiting-pull');
@@ -1654,21 +1948,33 @@ function MainShelfApp() {
       : welcomePhase === 'igniting-closeup'
       ? 'lamp-igniting'
       : 'welcome-lit'
+    : isSameDayIsoActive
+    ? sameDayIsoPhase === 'holding-far'
+      ? 'isometric-far-intro'
+      : 'isometric-glide-in'
     : null;
   const welcomeReaderName = useMemo(
     () => resolveWelcomeReaderName(cloudAuth.user),
     [cloudAuth.user]
   );
 
-  // Defer background cover caching & ISBN dimension backfilling until AFTER splash & any active lamp-pull ritual!
+  // Defer background cover caching & ISBN dimension backfilling until AFTER splash, daily lamp pull, or isometric opening!
   useEffect(() => {
-    if (isLoading || isWelcomeRitualActive || isOnboardingOpen || allBooks.length === 0) return;
+    if (
+      isLoading ||
+      isWelcomeRitualActive ||
+      isSameDayIsoActive ||
+      isOnboardingOpen ||
+      allBooks.length === 0
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       prewarmBookCovers(allBooks);
       backfillMissingBookDimensions(allBooks);
     }, 320);
     return () => window.clearTimeout(timer);
-  }, [allBooks, isLoading, isWelcomeRitualActive, isOnboardingOpen]);
+  }, [allBooks, isLoading, isWelcomeRitualActive, isSameDayIsoActive, isOnboardingOpen]);
 
   // Clear stale last-hidden timestamp on fresh load since fresh load itself runs the Welcome Back sequence
   useEffect(() => {
@@ -1698,7 +2004,26 @@ function MainShelfApp() {
     }
   }, [isOnboardingOpen, welcomePhase]);
 
-  // Re-activate the Welcome Back acorn pull sequence when returning after being away for a while (>= 15 minutes)
+  // Pace the Same-Day Refresh Faraway Isometric Opening View (adapting to active Night/Day scene):
+  // Hold the elevated 3/4 isometric diorama view for 1.35s after splash begins dissolving, then glide smoothly into the shelf!
+  useEffect(() => {
+    if (!isSameDayIsoActive) return;
+    if (sameDayIsoPhase === 'holding-far') {
+      if (!loadingFadeOut) return;
+      const timer = window.setTimeout(() => {
+        setSameDayIsoPhase('gliding-in');
+      }, 1350);
+      return () => window.clearTimeout(timer);
+    }
+    if (sameDayIsoPhase === 'gliding-in') {
+      const timer = window.setTimeout(() => {
+        setSameDayIsoPhase('inactive');
+      }, 3050);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isSameDayIsoActive, sameDayIsoPhase, loadingFadeOut]);
+
+  // Re-activate the Welcome Back acorn pull sequence ONLY when returning on a NEW calendar day after >= 15 minutes away
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
@@ -1729,6 +2054,8 @@ function MainShelfApp() {
       }
       lastHiddenWallTsRef.current = 0;
 
+      // Enforce once-per-calendar-day cord pull rule!
+      if (hasPulledCordToday()) return;
       if (!storedTs || Date.now() - storedTs < WELCOME_AWAY_THRESHOLD_MS) return;
       if (
         isOnboardingOpen ||
@@ -1742,6 +2069,7 @@ function MainShelfApp() {
         return;
       }
 
+      setSameDayIsoPhase('inactive');
       setSelectedId(null);
       setIsFlipped(false);
       setIsBookOpen(false);
@@ -1810,8 +2138,10 @@ function MainShelfApp() {
 
   const handleCompleteOnboarding = useCallback(() => {
     onboardingDraftBookIdRef.current = null;
+    markCordPulledToday();
     setOnboardingLitNonce(onboardingNonce);
     setWelcomePhase('inactive');
+    setSameDayIsoPhase('inactive');
     setLampPullPhase('idle');
     setOnboardingCameraStage(null);
     setOnboardingLivePlaqueTitle(null);
@@ -1840,6 +2170,7 @@ function MainShelfApp() {
     setIsActionMenuOpen(false);
     setActiveTab('shelf');
     setWelcomePhase('inactive');
+    setSameDayIsoPhase('inactive');
     setLampPullPhase('idle');
     setIsOnboardingReplay(true);
     setIsOnboardingSessionActive(true);
@@ -1916,82 +2247,126 @@ function MainShelfApp() {
     }
   }, [theme, bookTiltEnabled, activeShelfId, notifPrefs.bookReminders]);
 
-  const handleImportShelfBackup = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    audioManager.playButtonHum();
-    setDataSyncStatus('Restoring backup…');
-    try {
-      const rawText = await file.text();
-      const parsed = JSON.parse(rawText);
-      if (!parsed || !Array.isArray(parsed.books)) {
-        setDataSyncStatus('Invalid backup file');
+  const handleImportShelfBackup = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const inputEl = e.target;
+      const file = inputEl.files?.[0];
+      if (!file) {
+        inputEl.value = '';
         return;
       }
 
-      const nextShelves: ShelfCollection[] =
-        Array.isArray(parsed.shelves) && parsed.shelves.length > 0
-          ? parsed.shelves
-          : [{ id: 1, name: 'Main Shelf', createdAt: Date.now() }];
-      const nextBooks: SavedBook[] = parsed.books;
-      const nextEntries: BookPageEntry[] = Array.isArray(parsed.entries) ? parsed.entries : [];
-      const nextSessions: BookReadingSession[] = Array.isArray(parsed.sessions)
-        ? parsed.sessions
-        : [];
-
-      await db.transaction('rw', db.shelves, db.books, db.entries, db.sessions, async () => {
-        await Promise.all([
-          db.shelves.clear(),
-          db.books.clear(),
-          db.entries.clear(),
-          db.sessions.clear()
-        ]);
-        if (nextShelves.length > 0) await db.shelves.bulkPut(nextShelves);
-        if (nextBooks.length > 0) await db.books.bulkPut(nextBooks);
-        if (nextEntries.length > 0) await db.entries.bulkPut(nextEntries);
-        if (nextSessions.length > 0) await db.sessions.bulkPut(nextSessions);
-      });
-
-      const targetShelfId =
-        typeof parsed.prefs?.activeShelfId === 'number'
-          ? parsed.prefs.activeShelfId
-          : (nextShelves[0]?.id ?? 1);
-      setStoredShelfId(targetShelfId);
+      audioManager.playButtonHum();
+      setDataSyncStatus('Restoring backup…');
       try {
-        localStorage.setItem('books_v3_active_shelf_id', String(targetShelfId));
-      } catch {
-        // ignore
-      }
+        // Read file BEFORE clearing inputEl.value so iOS Safari / Home Screen PWA security-scoped File handles stay valid!
+        const rawText = await readBackupFileText(file);
+        if (!rawText) {
+          setDataSyncStatus('Backup file is empty');
+          return;
+        }
 
-      if (typeof parsed.prefs?.bookTiltEnabled === 'boolean') {
-        setBookTiltEnabled(parsed.prefs.bookTiltEnabled);
+        const parsed: unknown = JSON.parse(rawText);
+        const restoreTs = Date.now();
+        const normalized = normalizeShelfBackupPayload(parsed, restoreTs);
+        if (!normalized) {
+          setDataSyncStatus('Invalid backup file');
+          return;
+        }
+
+        const {
+          shelves: nextShelves,
+          books: nextBooks,
+          entries: nextEntries,
+          sessions: nextSessions,
+          prefs: restoredPrefs,
+          targetShelfId
+        } = normalized;
+
+        await cloudSyncManager.replaceLocalLibraryFromBackup({
+          shelves: nextShelves,
+          books: nextBooks,
+          entries: nextEntries,
+          sessions: nextSessions,
+          restoreTs
+        });
+
+        setPendingDeletedIds([]);
+        setStoredShelfId(targetShelfId);
         try {
-          localStorage.setItem('books_v3_tilt_enabled', parsed.prefs.bookTiltEnabled ? '1' : '0');
+          localStorage.setItem('books_v3_active_shelf_id', String(targetShelfId));
+          localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+        } catch {
+          // ignore
+        }
+        markCordPulledToday(restoreTs);
+        setOnboardingDismissed(true);
+        setIsOnboardingSessionActive(false);
+        setIsOnboardingReplay(false);
+        setWelcomePhase('inactive');
+        setSameDayIsoPhase('inactive');
+
+        if (typeof restoredPrefs?.bookTiltEnabled === 'boolean') {
+          setBookTiltEnabled(restoredPrefs.bookTiltEnabled);
+          try {
+            localStorage.setItem(
+              'books_v3_tilt_enabled',
+              restoredPrefs.bookTiltEnabled ? '1' : '0'
+            );
+          } catch {
+            // ignore
+          }
+        }
+        if (restoredPrefs?.theme === 'light' || restoredPrefs?.theme === 'dark') {
+          setTheme(restoredPrefs.theme);
+          audioManager.setTheme(restoredPrefs.theme);
+        }
+        if (Array.isArray(restoredPrefs?.bookReminders)) {
+          const restoredRules = sanitizeBookReminderRules(restoredPrefs.bookReminders);
+          setNotifPrefs((prev) => {
+            const next = { ...prev, bookReminders: restoredRules };
+            saveNotificationPrefs(next);
+            return next;
+          });
+        }
+
+        setSelectedId(null);
+        setEditingBook(null);
+        setHoveredPlacement(null);
+        setIsBrowseMode(false);
+        setActiveTab('shelf');
+
+        const countLabel = `${nextBooks.length} book${nextBooks.length === 1 ? '' : 's'}`;
+        const shelfSuffix =
+          nextShelves.length > 1 ? ` across ${nextShelves.length} shelves` : '';
+        setDataSyncStatus(`✓ Restored ${countLabel}${shelfSuffix}`);
+
+        showFloatingAlert(
+          {
+            title: 'Library Restored',
+            subtitle: `Loaded ${countLabel}${shelfSuffix}`,
+            tone: 'milestone'
+          },
+          5600
+        );
+
+        // Smoothly dismiss the modal so <Canvas frameloop="always"> immediately renders the restored 3D shelf!
+        window.setTimeout(() => {
+          setSettingsPopup((curr) => (curr === 'data-update' ? null : curr));
+        }, 380);
+      } catch (err) {
+        console.error('Shelf backup restore failed:', err);
+        setDataSyncStatus('Restore failed — invalid JSON file');
+      } finally {
+        try {
+          inputEl.value = '';
         } catch {
           // ignore
         }
       }
-      if (parsed.prefs?.theme === 'light' || parsed.prefs?.theme === 'dark') {
-        setTheme(parsed.prefs.theme);
-      }
-      if (Array.isArray(parsed.prefs?.bookReminders)) {
-        const restoredRules = sanitizeBookReminderRules(parsed.prefs.bookReminders);
-        setNotifPrefs((prev) => {
-          const next = { ...prev, bookReminders: restoredRules };
-          saveNotificationPrefs(next);
-          return next;
-        });
-      }
-
-      setSelectedId(null);
-      setEditingBook(null);
-      setDataSyncStatus(`✓ Restored ${nextBooks.length} book${nextBooks.length === 1 ? '' : 's'}`);
-    } catch {
-      setDataSyncStatus('Restore failed — invalid JSON');
-    }
-  }, []);
+    },
+    [showFloatingAlert]
+  );
 
   const handleForceAppUpdate = useCallback(async () => {
     audioManager.playButtonHum();
@@ -2720,6 +3095,7 @@ function MainShelfApp() {
     if (isPlacingRef.current || isDeletingRef.current || isRitualLockedRef.current) return;
     if (selectedIdLiveRef.current === id) return;
     audioManager.playDeepSoftWhoosh();
+    setSameDayIsoPhase('inactive');
     setHoveredBookId(null);
     setIsFlipped(false);
     setIsBookOpen(false);
@@ -2794,12 +3170,14 @@ function MainShelfApp() {
   const handleToggleLampMood = useCallback(() => {
     if (isOnboardingOpen && onboardingLitNonce !== onboardingNonce) {
       // First-time ignition of the unlit onboarding study: reveal in warm golden tungsten candlelight!
+      markCordPulledToday();
       setOnboardingLitNonce(onboardingNonce);
       setLampMood('warm');
       return;
     }
     if (!isOnboardingOpen && welcomePhase === 'awaiting-pull') {
-      // Returning-reader Welcome Back ignition: illuminate dark shelf OR transition smoothly to Light Mode!
+      // Returning-reader daily Welcome Back ignition: stamp today's date & illuminate Night or Day shelf!
+      markCordPulledToday();
       setLampMood('warm');
       setWelcomePhase('igniting-closeup');
       audioManager.setTheme(theme);
@@ -4141,7 +4519,7 @@ function MainShelfApp() {
       <input
         ref={backupFileInputRef}
         type="file"
-        accept=".json,application/json"
+        accept=".json,application/json,text/plain"
         onChange={handleImportShelfBackup}
         style={{ display: 'none' }}
       />
@@ -8131,6 +8509,9 @@ function MainShelfApp() {
             document.body.style.cursor = 'default';
           }}
           onPointerDown={(e) => {
+            if (sameDayIsoPhase === 'holding-far') {
+              setSameDayIsoPhase('gliding-in');
+            }
             if (isActionMenuOpen) {
               setIsActionMenuOpen(false);
               return;
@@ -8159,7 +8540,8 @@ function MainShelfApp() {
               isBrowseMode ||
               isHoldingPlacingBook ||
               isOnboardingOpen ||
-              isWelcomeRitualActive
+              isWelcomeRitualActive ||
+              isSameDayIsoActive
             }
             onAutoDowngradeTier={handleAutoDowngradeTier}
           />
@@ -8343,6 +8725,7 @@ function MainShelfApp() {
             deferPrewarm={
               isLoading ||
               isWelcomeRitualActive ||
+              isSameDayIsoActive ||
               isOnboardingOpen ||
               isHoldingPlacingBook ||
               isDeletingBook
@@ -8370,7 +8753,8 @@ function MainShelfApp() {
                 !isHoldingPlacingBook &&
                 !isIdle &&
                 !isOnboardingOpen &&
-                !isWelcomeRitualActive
+                !isWelcomeRitualActive &&
+                !isSameDayIsoActive
               }
               maxPolarAngle={Math.PI / 2 - 0.03}
               minDistance={3.5}
@@ -8475,6 +8859,7 @@ function MainShelfApp() {
         onRequestPlacementMode={setPlacementMode}
         onSetBrowseMode={handleOnboardingSetBrowseMode}
         onPullLampChainWithTheme={(chosenTheme) => {
+          markCordPulledToday();
           setIsOnboardingSessionActive(true);
           setLampPullSignal((s) => s + 1);
           audioManager.playLampSwitch();

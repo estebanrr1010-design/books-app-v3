@@ -631,10 +631,20 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
   const shelfSnowPatches = useMemo(() => {
     const patches: Array<{ pos: [number, number, number]; geom: THREE.BufferGeometry }> = [];
 
-    // 1. Thick wintry snow blanket across the Top Crown Ledge
+    // 1. Organic wintry snowdrifts nestled along the Top Crown front cornice & corners
+    // (exposing the rich walnut/honey-oak crown roof cleanly in elevated isometric views!)
+    const crownFrontZ = SHELF_DEPTH / 2 - 0.14;
     patches.push({
-      pos: [0, topCrownY + 0.28, 0.14],
-      geom: createSnowdriftStripGeometry(SHELF_WIDTH + 0.44, SHELF_DEPTH + 0.08, 0.135, 1.1)
+      pos: [-SHELF_WIDTH / 2 + 1.85, topCrownY + 0.265, crownFrontZ - 0.04],
+      geom: createSnowdriftStripGeometry(3.35, 0.62, 0.115, 1.1)
+    });
+    patches.push({
+      pos: [-0.25, topCrownY + 0.262, crownFrontZ + 0.02],
+      geom: createSnowdriftStripGeometry(4.15, 0.54, 0.102, 2.7)
+    });
+    patches.push({
+      pos: [SHELF_WIDTH / 2 - 1.85, topCrownY + 0.265, crownFrontZ - 0.04],
+      geom: createSnowdriftStripGeometry(3.35, 0.62, 0.115, 4.3)
     });
 
     // 2. Organic snowdrifts nestled along the front bullnose lip & outer corners of each shelf

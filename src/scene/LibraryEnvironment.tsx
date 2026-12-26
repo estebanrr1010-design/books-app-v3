@@ -42,6 +42,8 @@ export type OnboardingCameraStage =
   | 'lamp-igniting'
   | 'lamp-lit'
   | 'welcome-lit'
+  | 'isometric-far-intro'
+  | 'isometric-glide-in'
   | 'shelf-name'
   | 'first-book'
   | 'second-book'
@@ -180,6 +182,59 @@ export const SceneThemeController = React.memo(function SceneThemeController({
 });
 
 const DEFINITIVE_SCROLLER_SCALE = 1.08;
+
+function computeIsometricFarCameraPose(
+  totalShelves: number,
+  viewportAspect: number,
+  isMobile: boolean
+): {
+  camX: number;
+  camY: number;
+  camZ: number;
+  lookX: number;
+  lookY: number;
+  lookZ: number;
+  fov: number;
+} {
+  const topY = ((totalShelves - 1) / 2) * SHELF_HEIGHT_GAP + 1.65;
+  const bottomY = -((totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 1.45;
+  const midY = (topY + bottomY) * 0.5;
+  const fullHeight = topY + 0.72 - (bottomY - 0.26);
+  const halfW = (SHELF_WIDTH + 0.68) * 0.5;
+  const halfD = (SHELF_DEPTH + 0.45) * 0.5;
+
+  // Classic architectural isometric-perspective viewing angles (34° diagonal azimuth + 24.5° elevation)
+  const yawRad = THREE.MathUtils.degToRad(-34);
+  const pitchRad = THREE.MathUtils.degToRad(24.5);
+  const cosYaw = Math.cos(Math.abs(yawRad));
+  const sinYaw = Math.sin(Math.abs(yawRad));
+  const cosPitch = Math.cos(pitchRad);
+  const sinPitch = Math.sin(pitchRad);
+
+  // Compressed telephoto FOV minimizes perspective convergence so parallel wood tiers read truly isometric!
+  const fov = isMobile ? 33 : 27;
+  const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
+  const safeAspect = Math.max(0.36, viewportAspect);
+  const tanHalfH = tanHalfV * safeAspect;
+
+  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 1.55 : 2.85);
+  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 2.15 : 2.65);
+
+  const distForW = projHalfW / Math.max(0.08, tanHalfH);
+  const distForH = projHalfH / Math.max(0.08, tanHalfV);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.06 : 1.14);
+
+  const lookX = 0;
+  const lookY = midY - (isMobile ? 0.12 : 0.18);
+  const lookZ = 0;
+
+  const horizDist = dist * cosPitch;
+  const camX = lookX + horizDist * Math.sin(yawRad);
+  const camY = lookY + dist * sinPitch;
+  const camZ = lookZ + horizDist * Math.cos(yawRad);
+
+  return { camX, camY, camZ, lookX, lookY, lookZ, fov };
+}
 
 export const CameraController = React.memo(function CameraController({
   isSelected,
@@ -373,8 +428,26 @@ export const CameraController = React.memo(function CameraController({
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     const perspCam = camera as THREE.PerspectiveCamera;
-    if (Math.abs(perspCam.fov - 45) > 0.04) {
-      perspCam.fov = 45;
+    const isIsoFarStage = onboardingStage === 'isometric-far-intro';
+    const isoPose =
+      isIsoFarStage || onboardingStage === 'isometric-glide-in'
+        ? computeIsometricFarCameraPose(totalShelves, viewportAspect, isMobile)
+        : null;
+    const desiredFov = isIsoFarStage && isoPose ? isoPose.fov : 45;
+    if (isIsoFarStage && !wasOnboardingRef.current) {
+      perspCam.fov = desiredFov;
+      perspCam.updateProjectionMatrix();
+    } else if (Math.abs(perspCam.fov - desiredFov) > 0.015) {
+      const fovSpeed =
+        onboardingStage === 'isometric-glide-in'
+          ? 1.55
+          : isIsoFarStage
+          ? 3.6
+          : 5.2;
+      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, desiredFov, fovSpeed, dt);
+      if (Math.abs(perspCam.fov - desiredFov) <= 0.015) {
+        perspCam.fov = desiredFov;
+      }
       perspCam.updateProjectionMatrix();
     }
 
@@ -504,6 +577,16 @@ export const CameraController = React.memo(function CameraController({
           camera.position.set(0.2, initCamY - 0.24, initCamZ + 0.36);
           onboardingLookTargetRef.current.set(0.21, initLookY - 0.14, 2.27);
           camera.lookAt(onboardingLookTargetRef.current);
+        } else if (onboardingStage === 'isometric-far-intro' && isoPose) {
+          // Poise the camera on Frame 0 in a faraway elevated 3/4 isometric perspective of the bookcase
+          // so subsequent same-day refreshes reveal the entire Night/Day study diorama as the splash dissolves!
+          onboardingElapsedRef.current = 0;
+          camera.position.set(isoPose.camX - 0.35, isoPose.camY + 0.28, isoPose.camZ + 0.42);
+          onboardingLookTargetRef.current.set(isoPose.lookX, isoPose.lookY, isoPose.lookZ);
+          camera.lookAt(onboardingLookTargetRef.current);
+          if (controlsRef.current) {
+            controlsRef.current.target.copy(onboardingLookTargetRef.current);
+          }
         } else if (controlsRef.current) {
           onboardingLookTargetRef.current.copy(controlsRef.current.target);
         } else {
@@ -565,6 +648,24 @@ export const CameraController = React.memo(function CameraController({
         lookY = adaptiveNeutral.lookY;
         lookZ = 0;
         omega = 0.88;
+      } else if (onboardingStage === 'isometric-far-intro' && isoPose) {
+        // Calm architectural isometric diorama establishing shot with subtle floating parallax
+        camX = isoPose.camX + Math.sin(t * 0.42) * 0.28;
+        camY = isoPose.camY + Math.cos(t * 0.34) * 0.1;
+        camZ = isoPose.camZ;
+        lookX = isoPose.lookX;
+        lookY = isoPose.lookY;
+        lookZ = isoPose.lookZ;
+        omega = 1.65;
+      } else if (onboardingStage === 'isometric-glide-in') {
+        // Smooth critically-damped glide from the faraway isometric corner into the active shelf framing
+        camX = targetNeutralX;
+        camY = targetNeutralY;
+        camZ = targetNeutralZ;
+        lookX = adaptiveNeutral.lookX;
+        lookY = adaptiveNeutral.lookY;
+        lookZ = 0;
+        omega = 0.96;
       } else if (onboardingStage === 'shelf-name') {
         // Unhurried macro glide framing the 3D engraved brushed-brass plaque on the walnut bullnose
         camX = Math.sin(t * 0.3) * 0.035;
@@ -1861,6 +1962,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   const wasStudyDimmedRef = useRef(studyDimmed);
   // 99 => steady-state normal study; 0..5 => 4-wave theatrical shelf illumination sequence!
   const cinemaElapsedRef = useRef(studyDimmed ? 0 : 99);
+  const hasSnappedSteadyRigRef = useRef(false);
 
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -1880,7 +1982,13 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 
     const ct = cinemaElapsedRef.current;
     const inCinema = studyDimmed || ct < 4.6;
-    const lightLerpSpeed = studyDimmed ? 3.8 : inCinema ? 6.5 : 5.6;
+    const snapFirstSteadyFrame = !inCinema && !hasSnappedSteadyRigRef.current;
+    if (snapFirstSteadyFrame) {
+      hasSnappedSteadyRigRef.current = true;
+    }
+    const lightLerpAlpha = snapFirstSteadyFrame
+      ? 1
+      : Math.min(1, dt * (studyDimmed ? 3.8 : inCinema ? 6.5 : 5.6));
 
     brassMatRef.current.color.lerpColors(DARK_BRASS, LIGHT_BRASS, p);
 
@@ -1925,11 +2033,9 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         !studyDimmed && ct < 2.5 ? Math.sin(Math.min(1, ct / 2.5) * Math.PI) * 0.34 : 0;
       const targetHaloOp =
         ((isSelected ? 0.06 : 0.28) + ignitionBloomBoost) * wCenter * closeUpFlareAllowance;
-      centerShadeHaloMatRef.current.opacity = THREE.MathUtils.lerp(
-        centerShadeHaloMatRef.current.opacity,
-        targetHaloOp,
-        dt * 7.5
-      );
+      centerShadeHaloMatRef.current.opacity = snapFirstSteadyFrame
+        ? targetHaloOp
+        : THREE.MathUtils.lerp(centerShadeHaloMatRef.current.opacity, targetHaloOp, dt * 7.5);
       centerShadeHaloRef.current.visible = centerShadeHaloMatRef.current.opacity > 0.006;
     }
 
@@ -1974,11 +2080,9 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
           ct < 3.4 ? (1 - smoothStepWindow(ct, 1.35, 2.05)) * 2.15 : 0;
         const targetPointInt =
           ((isSelected ? 0.12 : 0.52) + closeUpPointBoost) * wCenter * closeUpFlareAllowance;
-        centerLampPointRef.current.intensity = THREE.MathUtils.lerp(
-          centerLampPointRef.current.intensity,
-          targetPointInt,
-          dt * 7.5
-        );
+        centerLampPointRef.current.intensity = snapFirstSteadyFrame
+          ? targetPointInt
+          : THREE.MathUtils.lerp(centerLampPointRef.current.intensity, targetPointInt, dt * 7.5);
       }
     }
 
@@ -1998,9 +2102,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       bundle.lensMat.color.copy(SCRATCH_COLOR);
 
       const targetRowOp = baseMaxGlow * rowFactor;
-      bundle.glowMat.opacity = inCinema
-        ? targetRowOp
-        : THREE.MathUtils.lerp(bundle.glowMat.opacity, targetRowOp, dt * lightLerpSpeed);
+      bundle.glowMat.opacity =
+        inCinema || snapFirstSteadyFrame
+          ? targetRowOp
+          : THREE.MathUtils.lerp(bundle.glowMat.opacity, targetRowOp, lightLerpAlpha);
       bundle.glowMat.visible = bundle.glowMat.opacity > 0.004;
     }
 
@@ -2015,7 +2120,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       ambientRef.current.intensity = THREE.MathUtils.lerp(
         ambientRef.current.intensity,
         targetAmb,
-        dt * lightLerpSpeed
+        lightLerpAlpha
       );
     }
 
@@ -2029,7 +2134,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       hemiRef.current.intensity = THREE.MathUtils.lerp(
         hemiRef.current.intensity,
         targetHemi,
-        dt * lightLerpSpeed
+        lightLerpAlpha
       );
     }
 
@@ -2055,7 +2160,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       dirLightRef.current.intensity = THREE.MathUtils.lerp(
         dirLightRef.current.intensity,
         targetDirInt,
-        dt * lightLerpSpeed
+        lightLerpAlpha
       );
     }
 
@@ -2065,7 +2170,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       warmFillRef.current.intensity = THREE.MathUtils.lerp(
         warmFillRef.current.intensity,
         targetFill,
-        dt * lightLerpSpeed
+        lightLerpAlpha
       );
     }
 
@@ -2073,7 +2178,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       bounceRimRef.current.intensity = THREE.MathUtils.lerp(
         bounceRimRef.current.intensity,
         0.34 * dimMult,
-        dt * lightLerpSpeed
+        lightLerpAlpha
       );
     }
 

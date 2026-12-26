@@ -4,6 +4,8 @@ export type WelcomeRitualPhase =
   | 'igniting-closeup'
   | 'craning-lit';
 
+export type SameDayIsoIntroPhase = 'inactive' | 'holding-far' | 'gliding-in';
+
 export interface DirectLampChainInput {
   isHeld: boolean;
   pullDispWorld: number;
@@ -33,10 +35,38 @@ export function createInitialDirectLampChainInput(): DirectLampChainInput {
   };
 }
 
-// Re-trigger the Welcome Back acorn pull sequence when returning after >= 15 minutes away
+// Run the Welcome Back brass-cord pull strictly once per local calendar day (YYYY-MM-DD);
+// all subsequent same-day refreshes open from a faraway isometric-perspective view of the shelf!
+export const DAILY_CORD_PULL_DATE_KEY = 'books_v3_daily_cord_date_v1';
 export const WELCOME_AWAY_THRESHOLD_MS = 15 * 60 * 1000;
 export const WELCOME_LAST_HIDDEN_KEY = 'books_v3_last_hidden_ts_v1';
 const WELCOME_LAST_QUOTE_IDX_KEY = 'books_v3_last_welcome_quote_idx_v1';
+
+export function getLocalCalendarDateKey(ts = Date.now()): string {
+  const d = new Date(ts);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function hasPulledCordToday(nowMs = Date.now()): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(DAILY_CORD_PULL_DATE_KEY) === getLocalCalendarDateKey(nowMs);
+  } catch {
+    return false;
+  }
+}
+
+export function markCordPulledToday(nowMs = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(DAILY_CORD_PULL_DATE_KEY, getLocalCalendarDateKey(nowMs));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const CURATED_BOOK_PHRASES: readonly string[] = [
   '“A room without books is like a body without a soul.”',

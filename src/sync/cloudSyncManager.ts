@@ -3,8 +3,31 @@ import {
   type BookPageEntry,
   type BookReadingSession,
   type SavedBook,
-  type ShelfCollection
+  type ShelfCollection,
+  type SyncTombstoneRecord
 } from '../db';
+
+export function generateEntitySyncId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    try {
+      return crypto.randomUUID();
+    } catch {
+      // Fall through to getRandomValues / Math.random UUID v4 fallback
+    }
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 export const SHELF_CLOUD_SYNC_ENDPOINT =
   'https://shelf-cloud-sync.estebanrr1010-shelf.workers.dev';
@@ -437,7 +460,7 @@ class CloudSyncManager {
       (table as any).hook('creating', (_primKey: number, obj: T) => {
         if (this.isApplyingRemote) return;
         if (!obj.syncId) {
-          obj.syncId = crypto.randomUUID();
+          obj.syncId = generateEntitySyncId();
         }
         obj.updatedAt = Date.now();
         this.scheduleDebouncedSync();
@@ -449,7 +472,7 @@ class CloudSyncManager {
         this.scheduleDebouncedSync();
         return {
           ...modifications,
-          syncId: modifications.syncId || obj.syncId || crypto.randomUUID(),
+          syncId: modifications.syncId || obj.syncId || generateEntitySyncId(),
           updatedAt: Date.now()
         };
       });
@@ -802,6 +825,101 @@ class CloudSyncManager {
   }
 
   /**
+   * Atomically replaces the local IndexedDB library from a v2 or v3 JSON backup
+   * while suppressing per-row Dexie sync hooks (avoiding out-of-transaction tombstone errors)
+   * and cleanly pushing the restored snapshot to Cloudflare D1 if the user is signed in.
+   */
+  async replaceLocalLibraryFromBackup(payload: {
+    shelves: ShelfCollection[];
+    books: SavedBook[];
+    entries: BookPageEntry[];
+    sessions: BookReadingSession[];
+    restoreTs: number;
+  }): Promise<void> {
+    if (this.debounceTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+
+    const { shelves, books, entries, sessions, restoreTs } = payload;
+    const isSignedIn = Boolean(this.token && this.user);
+
+    this.isApplyingRemote = true;
+    try {
+      await db.transaction(
+        'rw',
+        [db.shelves, db.books, db.entries, db.sessions, db.syncTombstones],
+        async () => {
+          const tombstonesToAdd: SyncTombstoneRecord[] = [];
+          if (isSignedIn) {
+            const [oldShelves, oldBooks, oldEntries, oldSessions] = await Promise.all([
+              db.shelves.toArray(),
+              db.books.toArray(),
+              db.entries.toArray(),
+              db.sessions.toArray()
+            ]);
+            const nextShelfSyncIds = new Set(shelves.map((s) => s.syncId).filter(Boolean));
+            const nextBookSyncIds = new Set(books.map((b) => b.syncId).filter(Boolean));
+            const nextEntrySyncIds = new Set(entries.map((e) => e.syncId).filter(Boolean));
+            const nextSessionSyncIds = new Set(sessions.map((s) => s.syncId).filter(Boolean));
+            const deletedAt = Math.max(1, restoreTs - 1);
+
+            for (const s of oldShelves) {
+              if (s.syncId && !nextShelfSyncIds.has(s.syncId)) {
+                tombstonesToAdd.push({ entityType: 'shelf', syncId: s.syncId, deletedAt });
+              }
+            }
+            for (const b of oldBooks) {
+              if (b.syncId && !nextBookSyncIds.has(b.syncId)) {
+                tombstonesToAdd.push({ entityType: 'book', syncId: b.syncId, deletedAt });
+              }
+            }
+            for (const e of oldEntries) {
+              if (e.syncId && !nextEntrySyncIds.has(e.syncId)) {
+                tombstonesToAdd.push({ entityType: 'entry', syncId: e.syncId, deletedAt });
+              }
+            }
+            for (const sess of oldSessions) {
+              if (sess.syncId && !nextSessionSyncIds.has(sess.syncId)) {
+                tombstonesToAdd.push({ entityType: 'session', syncId: sess.syncId, deletedAt });
+              }
+            }
+          }
+
+          await Promise.all([
+            db.shelves.clear(),
+            db.books.clear(),
+            db.entries.clear(),
+            db.sessions.clear()
+          ]);
+
+          if (!isSignedIn) {
+            await db.syncTombstones.clear();
+          } else if (tombstonesToAdd.length > 0) {
+            await db.syncTombstones.bulkAdd(tombstonesToAdd);
+          }
+
+          if (shelves.length > 0) await db.shelves.bulkPut(shelves);
+          if (books.length > 0) await db.books.bulkPut(books);
+          if (entries.length > 0) await db.entries.bulkPut(entries);
+          if (sessions.length > 0) await db.sessions.bulkPut(sessions);
+        }
+      );
+    } finally {
+      this.isApplyingRemote = false;
+    }
+
+    if (isSignedIn && this.user && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`${LAST_PUSHED_KEY_PREFIX}${this.user.id}`, '0');
+      } catch {
+        // ignore storage errors
+      }
+      void this.syncNow(true);
+    }
+  }
+
+  /**
    * Ensures every existing local shelf, book, saved page entry, and reading session
    * has a stable UUID `syncId` and `updatedAt` timestamp before syncing.
    */
@@ -819,7 +937,7 @@ class CloudSyncManager {
       for (const s of shelves) {
         if (!s.syncId && s.id !== undefined) {
           await db.shelves.update(s.id, {
-            syncId: crypto.randomUUID(),
+            syncId: generateEntitySyncId(),
             updatedAt: s.updatedAt || s.createdAt || now
           });
         }
@@ -827,7 +945,7 @@ class CloudSyncManager {
       for (const b of books) {
         if (!b.syncId && b.id !== undefined) {
           await db.books.update(b.id, {
-            syncId: crypto.randomUUID(),
+            syncId: generateEntitySyncId(),
             updatedAt: b.updatedAt || b.dateAdded || now
           });
         }
@@ -835,7 +953,7 @@ class CloudSyncManager {
       for (const e of entries) {
         if (!e.syncId && e.id !== undefined) {
           await db.entries.update(e.id, {
-            syncId: crypto.randomUUID(),
+            syncId: generateEntitySyncId(),
             updatedAt: e.updatedAt || e.createdAt || now
           });
         }
@@ -843,7 +961,7 @@ class CloudSyncManager {
       for (const sess of sessions) {
         if (!sess.syncId && sess.id !== undefined) {
           await db.sessions.update(sess.id, {
-            syncId: crypto.randomUUID(),
+            syncId: generateEntitySyncId(),
             updatedAt: sess.updatedAt || sess.createdAt || now
           });
         }
