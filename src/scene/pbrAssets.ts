@@ -669,19 +669,19 @@ export function getSharedFloorAssets() {
   const floorMap = new THREE.CanvasTexture(colorCv);
   floorMap.wrapS = THREE.RepeatWrapping;
   floorMap.wrapT = THREE.RepeatWrapping;
-  floorMap.repeat.set(7, 5);
+  floorMap.repeat.set(10, 7);
   floorMap.colorSpace = THREE.SRGBColorSpace;
   floorMap.anisotropy = 8;
 
   const floorBump = new THREE.CanvasTexture(bumpCv);
   floorBump.wrapS = THREE.RepeatWrapping;
   floorBump.wrapT = THREE.RepeatWrapping;
-  floorBump.repeat.set(7, 5);
+  floorBump.repeat.set(10, 7);
 
   const floorRoughness = new THREE.CanvasTexture(roughCv);
   floorRoughness.wrapS = THREE.RepeatWrapping;
   floorRoughness.wrapT = THREE.RepeatWrapping;
-  floorRoughness.repeat.set(7, 5);
+  floorRoughness.repeat.set(10, 7);
 
   // Smooth radial perimeter fade mask so the floor blends seamlessly into the room horizon with zero harsh cutoff line
   const maskCv = document.createElement('canvas');

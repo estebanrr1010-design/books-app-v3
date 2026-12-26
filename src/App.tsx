@@ -188,7 +188,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.8';
+const APP_BUILD_VERSION = 'v3.2.9';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -1917,18 +1917,19 @@ function MainShelfApp() {
 
   const isWelcomeRitualActive =
     isSceneMounted && !isOnboardingOpen && welcomePhase !== 'inactive';
+  // Stay in the distant right-side isometric view across UI interactions (theme toggle, settings, tabs,
+  // book counter popover, modals) until the user touches the 3D screen itself or taps the Scroll control!
   const isSameDayIsoActive =
     isSceneMounted &&
     !isOnboardingOpen &&
     !isWelcomeRitualActive &&
     sameDayIsoPhase !== 'inactive' &&
     selectedId === null &&
-    activeTab === 'shelf' &&
-    !isModalOpen &&
     editingBook === null &&
     !isBrowseMode &&
     tableStage === 'idle' &&
     activeDeleteRun === null;
+  const isHoldingFarIsometric = isSameDayIsoActive && sameDayIsoPhase === 'holding-far';
   const isStudyDimmedForLampPull =
     (isOnboardingOpen && !isOnboardingStudyLit) ||
     (isWelcomeRitualActive && welcomePhase === 'awaiting-pull');
@@ -2004,24 +2005,16 @@ function MainShelfApp() {
     }
   }, [isOnboardingOpen, welcomePhase]);
 
-  // Pace the Same-Day Refresh Faraway Isometric Opening View (adapting to active Night/Day scene):
-  // Hold the elevated 3/4 isometric diorama view for 1.35s after splash begins dissolving, then glide smoothly into the shelf!
+  // Same-Day Refresh Distant Right-Side Isometric View:
+  // Never auto-exits on a timer — remains in 'holding-far' until the 3D screen or Scroll control is touched,
+  // then smoothly settles into the active shelf over 3.2s once 'gliding-in' begins!
   useEffect(() => {
-    if (!isSameDayIsoActive) return;
-    if (sameDayIsoPhase === 'holding-far') {
-      if (!loadingFadeOut) return;
-      const timer = window.setTimeout(() => {
-        setSameDayIsoPhase('gliding-in');
-      }, 1350);
-      return () => window.clearTimeout(timer);
-    }
-    if (sameDayIsoPhase === 'gliding-in') {
-      const timer = window.setTimeout(() => {
-        setSameDayIsoPhase('inactive');
-      }, 3050);
-      return () => window.clearTimeout(timer);
-    }
-  }, [isSameDayIsoActive, sameDayIsoPhase, loadingFadeOut]);
+    if (!isSameDayIsoActive || sameDayIsoPhase !== 'gliding-in') return;
+    const timer = window.setTimeout(() => {
+      setSameDayIsoPhase('inactive');
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, [isSameDayIsoActive, sameDayIsoPhase]);
 
   // Re-activate the Welcome Back acorn pull sequence ONLY when returning on a NEW calendar day after >= 15 minutes away
   useEffect(() => {
@@ -3018,7 +3011,9 @@ function MainShelfApp() {
   const isBrowseRef = useRef(isBrowseMode);
   const isPlacingRef = useRef(isHoldingPlacingBook);
   const isDeletingRef = useRef(isDeletingBook || isTableActive);
-  const isRitualLockedRef = useRef(isOnboardingOpen || isWelcomeRitualActive);
+  const isRitualLockedRef = useRef(
+    isOnboardingOpen || isWelcomeRitualActive || isHoldingFarIsometric
+  );
   const selectedIdLiveRef = useRef<number | null>(selectedId);
   const sceneInteractionRef = useRef<SceneBookInteractionState>({
     hasSelection: selectedId !== null,
@@ -3027,27 +3022,31 @@ function MainShelfApp() {
       isDeletingBook ||
       isTableActive ||
       isOnboardingOpen ||
-      isWelcomeRitualActive
+      isWelcomeRitualActive ||
+      isHoldingFarIsometric
   });
   // Sync live selection/block state synchronously in useLayoutEffect so all 60 BookMeshes read it in useFrame
   // WITHOUT invalidating React.memo(BookMesh) across the entire library when selecting a book or starting Timer!
   useLayoutEffect(() => {
     selectedIdLiveRef.current = selectedId;
-    isRitualLockedRef.current = isOnboardingOpen || isWelcomeRitualActive;
+    isRitualLockedRef.current =
+      isOnboardingOpen || isWelcomeRitualActive || isHoldingFarIsometric;
     sceneInteractionRef.current.hasSelection = selectedId !== null;
     sceneInteractionRef.current.isBlocked =
       isEditingOrAdding ||
       isDeletingBook ||
       isTableActive ||
       isOnboardingOpen ||
-      isWelcomeRitualActive;
+      isWelcomeRitualActive ||
+      isHoldingFarIsometric;
   }, [
     selectedId,
     isEditingOrAdding,
     isDeletingBook,
     isTableActive,
     isOnboardingOpen,
-    isWelcomeRitualActive
+    isWelcomeRitualActive,
+    isHoldingFarIsometric
   ]);
 
   const lastHoverTickRef = useRef(0);
@@ -4125,6 +4124,7 @@ function MainShelfApp() {
                       onLeave={() => setHighlightedBookId(null)}
                       onClick={() => {
                         audioManager.playDeepSoftWhoosh();
+                        setSameDayIsoPhase('inactive');
                         setActiveTab('shelf');
                         setSelectedId(b.id ?? null);
                         setIsFlipped(false);
@@ -5821,7 +5821,11 @@ function MainShelfApp() {
               <button
                 onClick={() => {
                   audioManager.playButtonHum();
-                  setIsBrowseMode(!isBrowseMode);
+                  const nextBrowse = !isBrowseMode;
+                  if (nextBrowse && sameDayIsoPhase !== 'inactive') {
+                    setSameDayIsoPhase('inactive');
+                  }
+                  setIsBrowseMode(nextBrowse);
                   if (isDropdownOpen) setIsDropdownOpen(false);
                 }}
                 title={isBrowseMode ? 'Exit Perspective Browse' : 'Enter Perspective Browse'}
@@ -8467,6 +8471,16 @@ function MainShelfApp() {
 
       {/* 3D SCENE (mounted right after splash motion settles so 0 shader/canvas spikes occur during tilt) */}
       <div
+        onPointerDownCapture={() => {
+          if (sameDayIsoPhase === 'holding-far') {
+            setSameDayIsoPhase('gliding-in');
+          }
+        }}
+        onWheel={() => {
+          if (sameDayIsoPhase === 'holding-far') {
+            setSameDayIsoPhase('gliding-in');
+          }
+        }}
         style={{
           position: 'absolute',
           top: 0,
@@ -8575,6 +8589,7 @@ function MainShelfApp() {
             totalShelves={totalShelves}
             isSelected={isSelected}
             isPickingPosition={isHoldingPlacingBook}
+            disableLampInteraction={isHoldingFarIsometric}
             isMobile={isMobile}
             lampMood={lampMood}
             studyDimmed={isStudyDimmedForLampPull}
@@ -8626,7 +8641,7 @@ function MainShelfApp() {
                 totalShelves={totalShelves}
                 isRelaxedLean={bookTiltEnabled && (relaxedRows[be.row] ?? true)}
                 isFestive={isFestiveSkin}
-                interactive={!isSelected && !isTableActive}
+                interactive={!isSelected && !isTableActive && !isHoldingFarIsometric}
                 quality={qualityProfile}
                 onToggleLean={handleToggleRowLean}
               />

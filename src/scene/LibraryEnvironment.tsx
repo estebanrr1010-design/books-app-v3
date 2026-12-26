@@ -203,29 +203,29 @@ function computeIsometricFarCameraPose(
   const halfW = (SHELF_WIDTH + 0.68) * 0.5;
   const halfD = (SHELF_DEPTH + 0.45) * 0.5;
 
-  // Classic architectural isometric-perspective viewing angles (34° diagonal azimuth + 24.5° elevation)
-  const yawRad = THREE.MathUtils.degToRad(-34);
-  const pitchRad = THREE.MathUtils.degToRad(24.5);
+  // Classic architectural isometric-perspective viewing angles from the RIGHT (+35° azimuth + 26° elevation)
+  const yawRad = THREE.MathUtils.degToRad(35);
+  const pitchRad = THREE.MathUtils.degToRad(26);
   const cosYaw = Math.cos(Math.abs(yawRad));
   const sinYaw = Math.sin(Math.abs(yawRad));
   const cosPitch = Math.cos(pitchRad);
   const sinPitch = Math.sin(pitchRad);
 
-  // Compressed telephoto FOV minimizes perspective convergence so parallel wood tiers read truly isometric!
-  const fov = isMobile ? 33 : 27;
+  // Tighter telephoto FOV + generous studio margin frames a true distant miniature isometric diorama!
+  const fov = isMobile ? 31 : 25;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 1.55 : 2.85);
-  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 2.15 : 2.65);
+  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 5.1 : 6.4);
+  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 4.8 : 5.8);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.06 : 1.14);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.12 : 1.2);
 
   const lookX = 0;
-  const lookY = midY - (isMobile ? 0.12 : 0.18);
+  const lookY = midY - (isMobile ? 0.1 : 0.15);
   const lookZ = 0;
 
   const horizDist = dist * cosPitch;
@@ -440,10 +440,10 @@ export const CameraController = React.memo(function CameraController({
     } else if (Math.abs(perspCam.fov - desiredFov) > 0.015) {
       const fovSpeed =
         onboardingStage === 'isometric-glide-in'
-          ? 1.55
+          ? 1.85
           : isIsoFarStage
           ? 3.6
-          : 5.2;
+          : 2.6;
       perspCam.fov = THREE.MathUtils.damp(perspCam.fov, desiredFov, fovSpeed, dt);
       if (Math.abs(perspCam.fov - desiredFov) <= 0.015) {
         perspCam.fov = desiredFov;
@@ -578,10 +578,10 @@ export const CameraController = React.memo(function CameraController({
           onboardingLookTargetRef.current.set(0.21, initLookY - 0.14, 2.27);
           camera.lookAt(onboardingLookTargetRef.current);
         } else if (onboardingStage === 'isometric-far-intro' && isoPose) {
-          // Poise the camera on Frame 0 in a faraway elevated 3/4 isometric perspective of the bookcase
+          // Poise the camera on Frame 0 in a distant elevated right-side isometric perspective of the bookcase
           // so subsequent same-day refreshes reveal the entire Night/Day study diorama as the splash dissolves!
           onboardingElapsedRef.current = 0;
-          camera.position.set(isoPose.camX - 0.35, isoPose.camY + 0.28, isoPose.camZ + 0.42);
+          camera.position.set(isoPose.camX + 0.45, isoPose.camY + 0.32, isoPose.camZ + 0.52);
           onboardingLookTargetRef.current.set(isoPose.lookX, isoPose.lookY, isoPose.lookZ);
           camera.lookAt(onboardingLookTargetRef.current);
           if (controlsRef.current) {
@@ -649,23 +649,23 @@ export const CameraController = React.memo(function CameraController({
         lookZ = 0;
         omega = 0.88;
       } else if (onboardingStage === 'isometric-far-intro' && isoPose) {
-        // Calm architectural isometric diorama establishing shot with subtle floating parallax
-        camX = isoPose.camX + Math.sin(t * 0.42) * 0.28;
-        camY = isoPose.camY + Math.cos(t * 0.34) * 0.1;
+        // Calm distant right-side architectural isometric diorama shot with subtle breathing parallax
+        camX = isoPose.camX + Math.sin(t * 0.36) * 0.32;
+        camY = isoPose.camY + Math.cos(t * 0.28) * 0.12;
         camZ = isoPose.camZ;
         lookX = isoPose.lookX;
         lookY = isoPose.lookY;
         lookZ = isoPose.lookZ;
         omega = 1.65;
       } else if (onboardingStage === 'isometric-glide-in') {
-        // Smooth critically-damped glide from the faraway isometric corner into the active shelf framing
+        // Smooth critically-damped glide from the distant right-side isometric corner into the active shelf framing
         camX = targetNeutralX;
         camY = targetNeutralY;
         camZ = targetNeutralZ;
         lookX = adaptiveNeutral.lookX;
         lookY = adaptiveNeutral.lookY;
         lookZ = 0;
-        omega = 0.96;
+        omega = 1.24;
       } else if (onboardingStage === 'shelf-name') {
         // Unhurried macro glide framing the 3D engraved brushed-brass plaque on the walnut bullnose
         camX = Math.sin(t * 0.3) * 0.035;
@@ -1811,6 +1811,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   totalShelves,
   isSelected,
   isPickingPosition = false,
+  disableLampInteraction = false,
   isMobile,
   lampMood,
   studyDimmed = false,
@@ -1824,6 +1825,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
   totalShelves: number;
   isSelected: boolean;
   isPickingPosition?: boolean;
+  disableLampInteraction?: boolean;
   isMobile: boolean;
   lampMood: LampMood;
   studyDimmed?: boolean;
@@ -2217,7 +2219,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[-4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
         bulbMaterial={flankLampBulbMaterial}
-        disableInteraction={isPickingPosition || studyDimmed}
+        disableInteraction={isPickingPosition || studyDimmed || disableLampInteraction}
         onToggleLamp={onToggleLampMood}
       />
       <BookcaseLamp
@@ -2225,7 +2227,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         brassMaterial={brassMaterial}
         bulbMaterial={centerLampBulbMaterial}
         highlightPullChain={studyDimmed}
-        disableInteraction={isPickingPosition || studyDimmed}
+        disableInteraction={isPickingPosition || studyDimmed || disableLampInteraction}
         pullSignal={lampPullSignal}
         directChainInputRef={directChainInputRef}
         liveAcornOffsetYRef={liveAcornOffsetYRef}
@@ -2236,7 +2238,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         position={[4.2, topCrownY + 0.18, 1.82]}
         brassMaterial={brassMaterial}
         bulbMaterial={flankLampBulbMaterial}
-        disableInteraction={isPickingPosition || studyDimmed}
+        disableInteraction={isPickingPosition || studyDimmed || disableLampInteraction}
         onToggleLamp={onToggleLampMood}
       />
 
@@ -2692,7 +2694,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         receiveShadow={shadowsEnabled}
         raycast={NOOP_CURTAIN_RAYCAST}
       >
-        <planeGeometry args={[64, 58]} />
+        <planeGeometry args={[91.4, 81.2]} />
       </mesh>
 
       {/* Soft Ambient-Occlusion Contact Shadow anchoring the bookcase base plinth onto the floor */}
