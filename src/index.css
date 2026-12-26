@@ -257,28 +257,28 @@ select.hig-select-light {
   --lg-gloss-pill:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.88) 0%,
-      rgba(255, 254, 251, 0.52) 44%,
-      rgba(240, 231, 218, 0.44) 56%,
-      rgba(255, 252, 247, 0.7) 100%
+      rgba(255, 255, 255, 0.94) 0%,
+      rgba(248, 244, 237, 0.72) 46%,
+      rgba(236, 228, 216, 0.66) 56%,
+      rgba(250, 246, 240, 0.84) 100%
     ),
-    rgba(255, 252, 247, 0.46);
+    rgba(247, 243, 236, 0.66);
   --lg-droplet-fill:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.96) 0%,
-      rgba(255, 253, 249, 0.78) 52%,
-      rgba(255, 255, 255, 0.9) 100%
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(250, 247, 242, 0.86) 52%,
+      rgba(255, 255, 255, 0.94) 100%
     );
-  --lg-glass-clear: rgba(255, 252, 246, 0.28);
-  --lg-glass-thick: rgba(253, 250, 245, 0.8);
-  --lg-glass-solid: rgba(252, 249, 244, 0.98);
+  --lg-glass-clear: rgba(250, 246, 240, 0.48);
+  --lg-glass-thick: rgba(250, 247, 242, 0.86);
+  --lg-glass-solid: rgba(250, 247, 242, 0.98);
   --lg-selected: rgba(40, 32, 24, 0.1);
-  --lg-selected-solid: rgba(255, 255, 255, 0.86);
+  --lg-selected-solid: rgba(244, 239, 232, 0.92);
   --lg-scrim: rgba(36, 28, 20, 0.22);
 
-  --lg-border: 1px solid rgba(255, 255, 255, 0.78);
-  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.92);
+  --lg-border: 1px solid rgba(40, 32, 24, 0.13);
+  --lg-border-selected: 1px solid rgba(40, 32, 24, 0.24);
 
   --lg-backdrop: blur(20px) saturate(190%) brightness(1.04);
   --lg-backdrop-clear: blur(8px) saturate(155%);

@@ -669,46 +669,89 @@ export function getSharedFloorAssets() {
   const floorMap = new THREE.CanvasTexture(colorCv);
   floorMap.wrapS = THREE.RepeatWrapping;
   floorMap.wrapT = THREE.RepeatWrapping;
-  floorMap.repeat.set(10, 7);
+  floorMap.repeat.set(2.15, 1.0);
   floorMap.colorSpace = THREE.SRGBColorSpace;
   floorMap.anisotropy = 8;
 
   const floorBump = new THREE.CanvasTexture(bumpCv);
   floorBump.wrapS = THREE.RepeatWrapping;
   floorBump.wrapT = THREE.RepeatWrapping;
-  floorBump.repeat.set(10, 7);
+  floorBump.repeat.set(2.15, 1.0);
 
   const floorRoughness = new THREE.CanvasTexture(roughCv);
   floorRoughness.wrapS = THREE.RepeatWrapping;
   floorRoughness.wrapT = THREE.RepeatWrapping;
-  floorRoughness.repeat.set(10, 7);
+  floorRoughness.repeat.set(2.15, 1.0);
 
-  // Smooth radial perimeter fade mask so the floor blends seamlessly into the room horizon with zero harsh cutoff line
+  // Analytical world-space rounded-stadium SDF alpha mask (matching 21.6 x 8.8 plane at z = 0.36)
+  // Guarantees an ultra-tight, silky-feathered floor halo around the bookcase plinth with exact 0.0 alpha
+  // well inside all 4 geometry edges (zero straight clipping seam on any GPU/browser)!
+  const maskSize = 512;
   const maskCv = document.createElement('canvas');
-  maskCv.width = 512;
-  maskCv.height = 512;
+  maskCv.width = maskSize;
+  maskCv.height = maskSize;
   const mCtx = maskCv.getContext('2d')!;
-  mCtx.fillStyle = '#000000';
-  mCtx.fillRect(0, 0, 512, 512);
-  const radGrad = mCtx.createRadialGradient(256, 268, 55, 256, 268, 252);
-  radGrad.addColorStop(0, '#ffffff');
-  radGrad.addColorStop(0.46, '#ffffff');
-  radGrad.addColorStop(0.76, '#9c9c9c');
-  radGrad.addColorStop(0.92, '#2e2e2e');
-  radGrad.addColorStop(1, '#000000');
-  mCtx.fillStyle = radGrad;
-  mCtx.fillRect(0, 0, 512, 512);
+  const maskImg = mCtx.createImageData(maskSize, maskSize);
+  const mData = maskImg.data;
+  const planeW = 21.6;
+  const planeD = 8.8;
+  const coreInnerX = 5.9; // 6.72 half-width minus 0.82 corner radius
+  const coreInnerZ = 0.26; // 1.08 half-depth minus 0.82 corner radius
+  const cornerR = 0.82;
+  const featherWorld = 2.05; // tight ~2-unit feathered floor halo around plinth!
+  for (let py = 0; py < maskSize; py++) {
+    const v = (py + 0.5) / maskSize;
+    const wz = (0.5 - v) * planeD + 0.28; // slight center bias toward front plinth
+    const qz = Math.max(0, Math.abs(wz) - coreInnerZ);
+    for (let px = 0; px < maskSize; px++) {
+      const u = (px + 0.5) / maskSize;
+      const wx = (u - 0.5) * planeW;
+      const qx = Math.max(0, Math.abs(wx) - coreInnerX);
+      const dist = Math.hypot(qx, qz) - cornerR;
+      let alpha = 1.0;
+      if (dist > 0) {
+        const t = Math.min(1.0, dist / featherWorld);
+        const smooth = t * t * (3.0 - 2.0 * t);
+        alpha = Math.pow(Math.max(0, 1.0 - smooth), 1.55);
+      }
+      const val = Math.round(alpha * 255);
+      const idx = (py * maskSize + px) * 4;
+      mData[idx] = val;
+      mData[idx + 1] = val;
+      mData[idx + 2] = val;
+      mData[idx + 3] = 255;
+    }
+  }
+  mCtx.putImageData(maskImg, 0, 0);
   const floorAlphaMask = new THREE.CanvasTexture(maskCv);
 
-  // Soft rectangular ambient-occlusion contact shadow underneath bookcase base
+  // Analytical rounded-box SDF contact shadow underneath bookcase base (exact 0 alpha before UV borders)
+  const rsW = 256;
+  const rsH = 128;
   const rectShadCv = document.createElement('canvas');
-  rectShadCv.width = 256;
-  rectShadCv.height = 128;
+  rectShadCv.width = rsW;
+  rectShadCv.height = rsH;
   const rsCtx = rectShadCv.getContext('2d')!;
-  rsCtx.clearRect(0, 0, 256, 128);
-  rsCtx.filter = 'blur(14px)';
-  rsCtx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-  rsCtx.fillRect(26, 28, 204, 72);
+  const rsImg = rsCtx.createImageData(rsW, rsH);
+  const rsData = rsImg.data;
+  for (let py = 0; py < rsH; py++) {
+    const ny = ((py + 0.5) / rsH - 0.5) * 2.0; // -1..1
+    const qy = Math.max(0, Math.abs(ny) - 0.34);
+    for (let px = 0; px < rsW; px++) {
+      const nx = ((px + 0.5) / rsW - 0.5) * 2.0; // -1..1
+      const qx = Math.max(0, Math.abs(nx) - 0.68);
+      const d = Math.hypot(qx / 0.28, qy / 0.58);
+      const t = Math.min(1.0, d);
+      const smooth = t * t * (3.0 - 2.0 * t);
+      const a = Math.round(Math.pow(Math.max(0, 1.0 - smooth), 1.35) * 0.85 * 255);
+      const idx = (py * rsW + px) * 4;
+      rsData[idx] = 0;
+      rsData[idx + 1] = 0;
+      rsData[idx + 2] = 0;
+      rsData[idx + 3] = a;
+    }
+  }
+  rsCtx.putImageData(rsImg, 0, 0);
   const rectContactShadow = new THREE.CanvasTexture(rectShadCv);
 
   // Soft circular contact shadow underneath cylindrical objects (like the silver wired trashcan!)

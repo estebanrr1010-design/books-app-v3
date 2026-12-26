@@ -11,18 +11,18 @@ export interface EnvironmentLabConfig {
   dark: EnvironmentModeColors;
 }
 
-export const ENV_LAB_STORAGE_KEY = 'books_v3_env_lab_v1';
+export const ENV_LAB_STORAGE_KEY = 'books_v3_env_lab_v2';
 
 export const DEFAULT_ENV_LAB_CONFIG: EnvironmentLabConfig = {
   light: {
-    fogHex: '#e3d8c7',
+    fogHex: '#ffffff',
     woodHex: '#c2a07d',
-    fogHaze: 0.18
+    fogHaze: 0
   },
   dark: {
     fogHex: '#0e0b09',
     woodHex: '#6e5039',
-    fogHaze: 0.14
+    fogHaze: 0
   }
 };
 
@@ -32,14 +32,14 @@ export interface EnvironmentColorPreset {
 }
 
 export const LIGHT_FOG_PRESETS: readonly EnvironmentColorPreset[] = [
-  { label: 'Oatmeal', hex: '#e3d8c7' },
-  { label: 'Warm Ivory', hex: '#efe8dc' },
+  { label: 'Pure White', hex: '#ffffff' },
   { label: 'Alabaster', hex: '#f6f2eb' },
+  { label: 'Warm Ivory', hex: '#efe8dc' },
   { label: 'Soft Linen', hex: '#e8e0d5' },
+  { label: 'Oatmeal', hex: '#e3d8c7' },
   { label: 'Morning Mist', hex: '#dfe4e6' },
   { label: 'Sage Fog', hex: '#dde3dc' },
-  { label: 'Warm Sand', hex: '#dccab4' },
-  { label: 'Blush Chalk', hex: '#ece1da' }
+  { label: 'Warm Sand', hex: '#dccab4' }
 ];
 
 export const DARK_FOG_PRESETS: readonly EnvironmentColorPreset[] = [

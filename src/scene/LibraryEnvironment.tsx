@@ -52,22 +52,22 @@ export type OnboardingCameraStage =
   | 'ready'
   | null;
 
-// Warm obsidian / espresso dark palette (zero blue hues!) & warm oatmeal/limestone light palette (less stark white!)
+// Warm obsidian / espresso dark palette (zero blue hues!) & crisp studio white light palette (#FFFFFF!)
 const DARK_BG = new THREE.Color('#0e0b09');
-const LIGHT_BG = new THREE.Color('#e3d8c7');
+const LIGHT_BG = new THREE.Color('#ffffff');
 const SCRATCH_COLOR = new THREE.Color();
 
 const DARK_CURTAIN = new THREE.Color('#0e0b09');
-const LIGHT_CURTAIN = new THREE.Color('#dcd0be');
+const LIGHT_CURTAIN = new THREE.Color('#f7f5f0');
 
 const DARK_BRASS = new THREE.Color('#a68b6b');
 const LIGHT_BRASS = new THREE.Color('#9e8260');
 
 const DARK_AMB = new THREE.Color('#b09c86');
-const LIGHT_AMB = new THREE.Color('#f7ebd9');
+const LIGHT_AMB = new THREE.Color('#fff4e4');
 
 const DARK_DIR = new THREE.Color('#fff8ed');
-const LIGHT_DIR = new THREE.Color('#fff1da');
+const LIGHT_DIR = new THREE.Color('#ffe8c2');
 
 const CANDLE_DIR = new THREE.Color('#ffcf8c');
 
@@ -241,18 +241,22 @@ function computeIsometricFarCameraPose(
   const cosPitch = Math.cos(pitchRad);
   const sinPitch = Math.sin(pitchRad);
 
-  // Balanced telephoto FOV + closer studio margin so wood grain & spines read crisply without losing the isometric diorama silhouette!
-  const fov = isMobile ? 32 : 26;
+  // Telephoto FOV + further-back studio framing so the full shelf & compact floor halo float crisply in isometric view!
+  const fov = isMobile ? 31.5 : 25.5;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 2.65 : 3.8);
-  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 2.9 : 3.55);
+  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 4.05 : 5.25);
+  const projHalfH =
+    fullHeight * 0.5 * cosPitch +
+    halfW * sinYaw * sinPitch +
+    halfD * cosYaw * sinPitch +
+    (isMobile ? 4.05 : 4.25);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.07 : 1.14);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.14 : 1.2);
 
   const lookX = 0;
   const lookY = midY - (isMobile ? 0.1 : 0.15);
@@ -487,7 +491,7 @@ export const CameraController = React.memo(function CameraController({
       isIsoFarStage && !wasOnboardingRef.current && isoPose
         ? Math.hypot(isoPose.camX, isoPose.camY, isoPose.camZ)
         : camera.position.length();
-    const desiredNear = THREE.MathUtils.clamp(approxDist * 0.22, 0.55, 16.0);
+    const desiredNear = THREE.MathUtils.clamp(approxDist * 0.22, 0.55, 23.5);
     const desiredFar = Math.max(160, approxDist + 120);
     if (
       Math.abs(perspCam.near - desiredNear) > 0.08 ||
@@ -2195,7 +2199,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     if (ambientRef.current) {
       ambientRef.current.color.lerpColors(DARK_AMB, LIGHT_AMB, p);
       const darkAmbInt = (isSelected ? 0.86 : 1.42) * moodAmbMult;
-      const lightAmbInt = isSelected ? 1.15 : 1.24;
+      const lightAmbInt = isSelected ? 1.18 : 1.38;
       const targetAmb = THREE.MathUtils.lerp(darkAmbInt, lightAmbInt, p) * dimMult;
       ambientRef.current.intensity = THREE.MathUtils.lerp(
         ambientRef.current.intensity,
@@ -2208,7 +2212,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
       const targetHemi =
         THREE.MathUtils.lerp(
           (isSelected ? 0.56 : 1.05) * moodAmbMult,
-          isSelected ? 0.58 : 0.78,
+          isSelected ? 0.66 : 0.96,
           p
         ) * dimMult;
       hemiRef.current.intensity = THREE.MathUtils.lerp(
@@ -2235,7 +2239,8 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         : lampMood === 'candle'
         ? 1.65
         : 2.35;
-      const lightDirInt = isSelected ? 1.35 : 1.72;
+      // Bright warm directional sunlight hitting the front-left of the bookcase in Light Mode!
+      const lightDirInt = isSelected ? 1.62 : 3.45;
       const targetDirInt = THREE.MathUtils.lerp(darkDirInt, lightDirInt, p) * dimMult;
       dirLightRef.current.intensity = THREE.MathUtils.lerp(
         dirLightRef.current.intensity,
@@ -2246,7 +2251,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 
     if (warmFillRef.current) {
       const fillMult = lampMood === 'candle' ? 1.45 : lampMood === 'bright' ? 1.15 : 1.0;
-      const targetFill = (isSelected ? 0.45 : 1.35 * fillMult) * wRoom * darkThemeFactor;
+      const darkFill = (isSelected ? 0.45 : 1.35 * fillMult) * wRoom;
+      // Warm sunlit daylight bounce from front-right so the right cabinet side wall & bookends glow cleanly in isometric view!
+      const lightFill = (isSelected ? 0.42 : 0.96) * dimMult;
+      const targetFill = THREE.MathUtils.lerp(darkFill, lightFill, p);
       warmFillRef.current.intensity = THREE.MathUtils.lerp(
         warmFillRef.current.intensity,
         targetFill,
@@ -2255,9 +2263,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     }
 
     if (bounceRimRef.current) {
+      const targetRim = THREE.MathUtils.lerp(0.34, 0.52, p) * dimMult;
       bounceRimRef.current.intensity = THREE.MathUtils.lerp(
         bounceRimRef.current.intensity,
-        0.34 * dimMult,
+        targetRim,
         lightLerpAlpha
       );
     }
@@ -2338,10 +2347,11 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         <planeGeometry args={[2.35, 1.35]} />
       </mesh>
 
+      {/* Primary Key / Bright Warm Directional Sunlight hitting the shelf from the front, slightly to the left! */}
       <directionalLight
         ref={dirLightRef}
-        position={[3.4, 6.8, 8.2]}
-        intensity={2.25}
+        position={[-3.8, 5.6, 11.4]}
+        intensity={2.35}
         color="#fff8ed"
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
@@ -2358,9 +2368,9 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
 
       <directionalLight
         ref={warmFillRef}
-        position={[-2.8, 4.6, 5.4]}
+        position={[5.4, 4.4, 7.6]}
         intensity={1.22}
-        color="#ffe3ba"
+        color="#ffebd0"
       />
 
       {/* Subtle architectural bounce rim from below-front so wood mouldings & spine edges separate crisply */}
@@ -2800,26 +2810,26 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 
   return (
     <group userData={{ isSpotlightBg: true }}>
-      {/* Single Grounded Wide-Plank Hardwood Floor spanning Bookcase, Reading Table, and Far Study Wall */}
+      {/* Compact Feathered Wide-Plank Hardwood Floor Halo cradling the bookcase base */}
       <mesh
         userData={{ isLibraryFloor: true }}
-        position={[0, floorY, 11.4]}
+        position={[0, floorY, 0.36]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={floorMaterial}
         receiveShadow={shadowsEnabled}
         raycast={NOOP_CURTAIN_RAYCAST}
       >
-        <planeGeometry args={[91.4, 81.2]} />
+        <planeGeometry args={[21.6, 8.8]} />
       </mesh>
 
       {/* Soft Ambient-Occlusion Contact Shadow anchoring the bookcase base plinth onto the floor */}
       <mesh
-        position={[0, floorY + 0.014, 0.12]}
+        position={[0, floorY + 0.014, 0.08]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={plinthShadowMaterial}
         raycast={NOOP_CURTAIN_RAYCAST}
       >
-        <planeGeometry args={[SHELF_WIDTH + 2.2, SHELF_DEPTH + 1.6]} />
+        <planeGeometry args={[SHELF_WIDTH + 1.6, SHELF_DEPTH + 1.3]} />
       </mesh>
 
       {Array.from({ length: shelfCount }).map((_, i) => {

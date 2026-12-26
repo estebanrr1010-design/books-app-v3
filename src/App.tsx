@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.3.1';
+const APP_BUILD_VERSION = 'v3.3.2';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -2714,7 +2714,7 @@ function MainShelfApp() {
     const shellHex = activeShellFogHex;
     const bgHex = isLoading
       ? theme === 'light'
-        ? '#fafaf8'
+        ? '#ffffff'
         : '#0e0b09'
       : shellHex;
     const metaEl = document.getElementById('theme-color-meta');
@@ -4001,7 +4001,7 @@ function MainShelfApp() {
             right: 0,
             ...(isIOSStandalone ? { height: `${windowHeight}px` } : { bottom: 0, height: '100%' }),
             width: '100%',
-            background: theme === 'light' ? '#fafaf8' : '#0e0b09',
+            background: theme === 'light' ? '#ffffff' : '#0e0b09',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
