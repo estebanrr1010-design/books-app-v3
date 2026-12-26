@@ -188,7 +188,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.9';
+const APP_BUILD_VERSION = 'v3.3.0';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -1860,6 +1860,7 @@ function MainShelfApp() {
   const [dataSyncStatus, setDataSyncStatus] = useState<string | null>(null);
   const [isForceUpdating, setIsForceUpdating] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
+  const graphicsSectionRef = useRef<HTMLDivElement>(null);
 
   const cloudAuth = useSyncExternalStore(
     cloudSyncManager.subscribe,
@@ -3826,7 +3827,6 @@ function MainShelfApp() {
         background: effectiveSceneTheme === 'light' ? '#e3d8c7' : '#0e0b09',
         overflow: 'hidden',
         overscrollBehavior: 'none',
-        touchAction: activeTab === 'shelf' ? 'none' : 'auto',
         transition: isCinemaDawnTransition
           ? 'background 2.4s cubic-bezier(0.22, 1, 0.36, 1)'
           : 'background 0.5s cubic-bezier(0.4, 0, 0.2, 1)'
@@ -3874,8 +3874,14 @@ function MainShelfApp() {
           min-height: var(--app-height, 100dvh);
         }
         .seamless-glass-scroll {
+          touch-action: pan-y;
+          -webkit-overflow-scrolling: touch;
+          overscroll-behavior: contain;
           scrollbar-width: thin;
           scrollbar-color: rgba(var(--lg-ink), 0.16) transparent;
+        }
+        .seamless-glass-scroll > * {
+          flex-shrink: 0;
         }
         .seamless-glass-scroll::-webkit-scrollbar {
           width: 4px;
@@ -3896,6 +3902,9 @@ function MainShelfApp() {
           border-radius: 999px;
           outline: none;
           touch-action: pan-x;
+        }
+        .seamless-glass-scroll input[type=range].browse-slider {
+          touch-action: pan-x pan-y;
         }
         input[type=range].browse-slider::-webkit-slider-thumb {
           -webkit-appearance: none;
@@ -7950,33 +7959,44 @@ function MainShelfApp() {
 
           {isSettingsOpen && (
             <div
-              className="seamless-glass-scroll lg-materialize"
+              className="lg-materialize"
               onPointerDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 transformOrigin: 'calc(100% - 26px) calc(100% + 50px)',
                 bottom: isMobile ? mobileBottomInset(76) : 94,
+                left: isMobile ? 16 : 'auto',
                 right: isMobile ? 16 : 32,
-                width: isMobile ? 'calc(100% - 32px)' : 296,
-                maxWidth: 304,
-                maxHeight: isMobile ? 'calc(var(--app-height, 100dvh) - 160px)' : '78vh',
-                overflowY: 'auto',
+                width: isMobile ? 'auto' : 296,
+                maxWidth: isMobile ? 344 : 304,
+                margin: isMobile ? '0 auto' : 0,
+                maxHeight: isMobile
+                  ? 'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--vv-bottom-offset, 0px) - 148px)'
+                  : '78vh',
+                overflow: 'hidden',
                 background: 'var(--lg-glass-thick)',
                 backdropFilter: 'var(--lg-backdrop-strong)',
                 WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                 border: uiPillBorder,
                 borderRadius: 28,
-                padding: '14px 12px',
                 boxShadow: 'var(--lg-shadow-float)',
-                zIndex: 65,
+                zIndex: 75,
                 color: 'var(--lg-label)',
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 10
+                flexDirection: 'column'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div
+                style={{
+                  flexShrink: 0,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '13px 14px 10px',
+                  borderBottom: '1px solid rgba(var(--lg-ink), 0.08)'
+                }}
+              >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                   <AppLogoBadge size={26} />
                   <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em' }}>
@@ -8008,6 +8028,24 @@ function MainShelfApp() {
                   }}
                 />
               </div>
+
+              <div
+                data-settings-scroll="1"
+                className="seamless-glass-scroll"
+                style={{
+                  flex: '1 1 auto',
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  overflowX: 'hidden',
+                  WebkitOverflowScrolling: 'touch',
+                  touchAction: 'pan-y',
+                  overscrollBehavior: 'contain',
+                  padding: '10px 12px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}
+              >
 
               <div
                 style={{
@@ -8086,7 +8124,9 @@ function MainShelfApp() {
 
               {/* Expandable Adaptive Device Graphics Button */}
               <div
+                ref={graphicsSectionRef}
                 style={{
+                  flexShrink: 0,
                   background: 'rgba(var(--lg-ink), 0.04)',
                   border: '1px solid rgba(var(--lg-ink), 0.10)',
                   borderRadius: 12,
@@ -8094,9 +8134,21 @@ function MainShelfApp() {
                 }}
               >
                 <button
+                  type="button"
                   onClick={() => {
                     audioManager.playButtonHum();
-                    setIsGraphicsExpanded((prev) => !prev);
+                    setIsGraphicsExpanded((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        window.setTimeout(() => {
+                          graphicsSectionRef.current?.scrollIntoView({
+                            block: 'nearest',
+                            behavior: 'smooth'
+                          });
+                        }, 30);
+                      }
+                      return next;
+                    });
                   }}
                   style={{
                     width: '100%',
@@ -8109,6 +8161,7 @@ function MainShelfApp() {
                     alignItems: 'center',
                     color: 'var(--lg-label)',
                     cursor: 'pointer',
+                    touchAction: 'manipulation',
                     textAlign: 'left'
                   }}
                 >
@@ -8180,6 +8233,7 @@ function MainShelfApp() {
                       return (
                         <button
                           key={opt.id}
+                          type="button"
                           onClick={() => {
                             audioManager.playButtonHum();
                             setGraphicsPref(opt.id);
@@ -8193,7 +8247,7 @@ function MainShelfApp() {
                             }
                           }}
                           style={{
-                            minHeight: 36,
+                            minHeight: 40,
                             padding: 0,
                             borderRadius: 9,
                             border: active
@@ -8201,8 +8255,9 @@ function MainShelfApp() {
                               : '1px solid rgba(var(--lg-ink), 0.14)',
                             background: active ? 'rgba(132, 169, 140, 0.25)' : 'transparent',
                             color: active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                            fontSize: 10.5,
+                            fontSize: 11.5,
                             fontWeight: 600,
+                            touchAction: 'manipulation',
                             cursor: 'pointer'
                           }}
                         >
@@ -8427,6 +8482,7 @@ function MainShelfApp() {
                 </span>
                 <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
               </button>
+              </div>
             </div>
           )}
 
@@ -8489,6 +8545,7 @@ function MainShelfApp() {
           ...(isIOSStandalone ? { height: `${windowHeight}px` } : { bottom: 0, height: '100%' }),
           width: '100%',
           zIndex: 1,
+          touchAction: 'none',
           visibility: activeTab === 'shelf' ? 'visible' : 'hidden',
           pointerEvents:
             activeTab === 'shelf' && !isStudyDimmedForLampPull ? 'auto' : 'none'

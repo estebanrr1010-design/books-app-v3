@@ -203,26 +203,26 @@ function computeIsometricFarCameraPose(
   const halfW = (SHELF_WIDTH + 0.68) * 0.5;
   const halfD = (SHELF_DEPTH + 0.45) * 0.5;
 
-  // Classic architectural isometric-perspective viewing angles from the RIGHT (+35° azimuth + 26° elevation)
+  // Classic architectural isometric-perspective viewing angles from the RIGHT (+35° azimuth + 25.5° elevation)
   const yawRad = THREE.MathUtils.degToRad(35);
-  const pitchRad = THREE.MathUtils.degToRad(26);
+  const pitchRad = THREE.MathUtils.degToRad(25.5);
   const cosYaw = Math.cos(Math.abs(yawRad));
   const sinYaw = Math.sin(Math.abs(yawRad));
   const cosPitch = Math.cos(pitchRad);
   const sinPitch = Math.sin(pitchRad);
 
-  // Tighter telephoto FOV + generous studio margin frames a true distant miniature isometric diorama!
-  const fov = isMobile ? 31 : 25;
+  // Balanced telephoto FOV + closer studio margin so wood grain & spines read crisply without losing the isometric diorama silhouette!
+  const fov = isMobile ? 32 : 26;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 5.1 : 6.4);
-  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 4.8 : 5.8);
+  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 2.65 : 3.8);
+  const projHalfH = fullHeight * 0.5 * cosPitch + halfD * sinPitch + (isMobile ? 2.9 : 3.55);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.12 : 1.2);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.07 : 1.14);
 
   const lookX = 0;
   const lookY = midY - (isMobile ? 0.1 : 0.15);
@@ -434,9 +434,10 @@ export const CameraController = React.memo(function CameraController({
         ? computeIsometricFarCameraPose(totalShelves, viewportAspect, isMobile)
         : null;
     const desiredFov = isIsoFarStage && isoPose ? isoPose.fov : 45;
+    let projNeedsUpdate = false;
     if (isIsoFarStage && !wasOnboardingRef.current) {
       perspCam.fov = desiredFov;
-      perspCam.updateProjectionMatrix();
+      projNeedsUpdate = true;
     } else if (Math.abs(perspCam.fov - desiredFov) > 0.015) {
       const fovSpeed =
         onboardingStage === 'isometric-glide-in'
@@ -448,6 +449,25 @@ export const CameraController = React.memo(function CameraController({
       if (Math.abs(perspCam.fov - desiredFov) <= 0.015) {
         perspCam.fov = desiredFov;
       }
+      projNeedsUpdate = true;
+    }
+
+    // Dynamically tighten near/far clipping planes proportional to camera distance (~250x higher mobile depth-buffer precision -> 0 skin Z-fighting!)
+    const approxDist =
+      isIsoFarStage && !wasOnboardingRef.current && isoPose
+        ? Math.hypot(isoPose.camX, isoPose.camY, isoPose.camZ)
+        : camera.position.length();
+    const desiredNear = THREE.MathUtils.clamp(approxDist * 0.22, 0.55, 16.0);
+    const desiredFar = Math.max(160, approxDist + 120);
+    if (
+      Math.abs(perspCam.near - desiredNear) > 0.08 ||
+      Math.abs(perspCam.far - desiredFar) > 4.0
+    ) {
+      perspCam.near = desiredNear;
+      perspCam.far = desiredFar;
+      projNeedsUpdate = true;
+    }
+    if (projNeedsUpdate) {
       perspCam.updateProjectionMatrix();
     }
 
@@ -649,14 +669,14 @@ export const CameraController = React.memo(function CameraController({
         lookZ = 0;
         omega = 0.88;
       } else if (onboardingStage === 'isometric-far-intro' && isoPose) {
-        // Calm distant right-side architectural isometric diorama shot with subtle breathing parallax
-        camX = isoPose.camX + Math.sin(t * 0.36) * 0.32;
-        camY = isoPose.camY + Math.cos(t * 0.28) * 0.12;
+        // Settle cleanly to a rock-steady architectural isometric pose (zero continuous sub-pixel shimmer or skin flicker!)
+        camX = isoPose.camX;
+        camY = isoPose.camY;
         camZ = isoPose.camZ;
         lookX = isoPose.lookX;
         lookY = isoPose.lookY;
         lookZ = isoPose.lookZ;
-        omega = 1.65;
+        omega = 1.9;
       } else if (onboardingStage === 'isometric-glide-in') {
         // Smooth critically-damped glide from the distant right-side isometric corner into the active shelf framing
         camX = targetNeutralX;
@@ -1865,7 +1885,10 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
         color: '#18130e',
         roughness: 0.45,
         metalness: 0.88,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
       }),
     []
   );
@@ -1875,14 +1898,22 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
     const count = Math.max(1, totalShelves);
     const poolTex = getSharedLightPoolTexture();
     return Array.from({ length: count }, () => ({
-      lensMat: new THREE.MeshBasicMaterial({ color: '#fff7df' }),
+      lensMat: new THREE.MeshBasicMaterial({
+        color: '#fff7df',
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
+      }),
       glowMat: new THREE.MeshBasicMaterial({
         map: poolTex,
         transparent: true,
         opacity: 0.34,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4
       })
     }));
   }, [totalShelves]);
@@ -2298,7 +2329,7 @@ export const NeutralLibraryLightingRig = React.memo(function NeutralLibraryLight
           i === totalShelves - 1
             ? topCrownY
             : (i + 1 - (totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 1.25;
-        const lampY = sourceShelfY - SHELF_THICKNESS / 2;
+        const lampY = sourceShelfY - SHELF_THICKNESS / 2 - 0.008;
         const lampZ = 0.05;
         const rowBundle = rowPuckBundles[Math.min(i, rowPuckBundles.length - 1)];
 
@@ -2592,7 +2623,10 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
       map: assets.bayAoShadowMap,
       transparent: true,
       opacity: 0.68,
-      depthWrite: false
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
   }, [assets]);
 
@@ -2614,7 +2648,10 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
       map: floorAssets.rectContactShadow,
       transparent: true,
       opacity: 0.58,
-      depthWrite: false
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
   }, [floorAssets]);
 
@@ -2699,7 +2736,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 
       {/* Soft Ambient-Occlusion Contact Shadow anchoring the bookcase base plinth onto the floor */}
       <mesh
-        position={[0, floorY + 0.005, 0.12]}
+        position={[0, floorY + 0.014, 0.12]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={plinthShadowMaterial}
         raycast={NOOP_CURTAIN_RAYCAST}
@@ -2720,8 +2757,14 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         return (
           <React.Fragment key={i}>
             <group position={[0, y, 0]}>
-              <mesh material={woodMaterial} receiveShadow castShadow raycast={NOOP_CURTAIN_RAYCAST}>
-                <boxGeometry args={[SHELF_WIDTH, SHELF_THICKNESS, SHELF_DEPTH]} />
+              <mesh
+                position={[0, 0, 0.0725]}
+                material={woodMaterial}
+                receiveShadow
+                castShadow
+                raycast={NOOP_CURTAIN_RAYCAST}
+              >
+                <boxGeometry args={[SHELF_WIDTH - 0.01, SHELF_THICKNESS, SHELF_DEPTH - 0.145]} />
               </mesh>
               <mesh
                 position={[0, 0, SHELF_DEPTH / 2]}
@@ -2731,7 +2774,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
                 receiveShadow
                 raycast={NOOP_CURTAIN_RAYCAST}
               >
-                <cylinderGeometry args={[SHELF_THICKNESS / 2, SHELF_THICKNESS / 2, SHELF_WIDTH, 24]} />
+                <cylinderGeometry args={[SHELF_THICKNESS / 2, SHELF_THICKNESS / 2, SHELF_WIDTH - 0.01, 24]} />
               </mesh>
               <mesh
                 position={[0, -SHELF_THICKNESS / 2 - 0.035, SHELF_DEPTH / 2 - 0.06]}
@@ -2740,17 +2783,17 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
                 receiveShadow
                 raycast={NOOP_CURTAIN_RAYCAST}
               >
-                <boxGeometry args={[SHELF_WIDTH, 0.07, 0.10]} />
+                <boxGeometry args={[SHELF_WIDTH - 0.01, 0.07, 0.10]} />
               </mesh>
             </group>
 
             {/* Soft Recessed Ambient Occlusion inside each bookcase bay for natural cabinet depth */}
             <mesh
-              position={[0, bayMidY, -SHELF_DEPTH / 2 + 0.145]}
+              position={[0, bayMidY, -SHELF_DEPTH / 2 + 0.162]}
               material={bayAoMaterial}
               raycast={NOOP_CURTAIN_RAYCAST}
             >
-              <planeGeometry args={[SHELF_WIDTH, bayH]} />
+              <planeGeometry args={[SHELF_WIDTH - 0.02, bayH - 0.01]} />
             </mesh>
           </React.Fragment>
         );
@@ -2783,10 +2826,10 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
         return (
           <group key={side} position={[xPos, midCaseY, 0]}>
             <mesh material={sideWoodMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
-              <boxGeometry args={[SHELF_THICKNESS, exactCaseSpan + 0.14, SHELF_DEPTH]} />
+              <boxGeometry args={[SHELF_THICKNESS, exactCaseSpan - 0.28, SHELF_DEPTH]} />
             </mesh>
             <mesh position={[0, 0, SHELF_DEPTH / 2 + 0.03]} material={trimMaterial} castShadow receiveShadow raycast={NOOP_CURTAIN_RAYCAST}>
-              <boxGeometry args={[SHELF_THICKNESS + 0.08, exactCaseSpan + 0.16, 0.06]} />
+              <boxGeometry args={[SHELF_THICKNESS + 0.08, exactCaseSpan - 0.26, 0.06]} />
             </mesh>
           </group>
         );
@@ -2794,7 +2837,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 
       {/* Interior backpanel covering ONLY the backside of the bookshelf (shaded smoothly via bayAoMaterial) */}
       <mesh position={[0, midCaseY, -SHELF_DEPTH / 2 + 0.07]} material={backMaterial} castShadow raycast={NOOP_CURTAIN_RAYCAST}>
-        <boxGeometry args={[SHELF_WIDTH + 0.16, exactCaseSpan, 0.14]} />
+        <boxGeometry args={[SHELF_WIDTH - 0.01, exactCaseSpan - 0.28, 0.14]} />
       </mesh>
 
       {/* Sculpted Brushed-Brass Engraved Shelf Nameplate on the Center Wooden Shelf Bullnose */}
@@ -2806,7 +2849,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
           <>
             <ShelfBrassNameplate
               y={centerShelfY}
-              z={SHELF_DEPTH / 2 + SHELF_THICKNESS / 2 + 0.005}
+              z={SHELF_DEPTH / 2 + SHELF_THICKNESS / 2 + 0.012}
               title={shelfTitle}
               highlighted={onboardingStage === 'shelf-name'}
             />
