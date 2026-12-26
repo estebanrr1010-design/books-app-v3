@@ -119,6 +119,14 @@ import {
   LibraryOnboardingFlow,
   ONBOARDING_STORAGE_KEY
 } from './components/LibraryOnboardingFlow';
+import { WelcomeBackRitualOverlay } from './components/WelcomeBackRitualOverlay';
+import {
+  WELCOME_AWAY_THRESHOLD_MS,
+  WELCOME_LAST_HIDDEN_KEY,
+  pickNextWelcomeBookPhrase,
+  resolveWelcomeReaderName,
+  type WelcomeRitualPhase
+} from './components/welcomeRitualUtils';
 import { cloudSyncManager } from './sync/cloudSyncManager';
 import {
   clearPersistedReadingSession,
@@ -169,7 +177,14 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.2.4';
+const APP_BUILD_VERSION = 'v3.2.5';
+
+function shouldBootIntoDarkLampRitual(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (new URLSearchParams(window.location.search).has('focusBookId')) return false;
+  if (loadPersistedReadingSession() !== null) return false;
+  return true;
+}
 
 function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
@@ -580,7 +595,10 @@ function MainShelfApp() {
     readInitialFestiveSkinEnabled()
   );
   const [relaxedRows, setRelaxedRows] = useState<Record<number, boolean>>({});
-  const themeProgressRef = useRef<number>(theme === 'light' ? 1 : 0);
+  const [bootStartsInLampRitual] = useState<boolean>(() => shouldBootIntoDarkLampRitual());
+  const themeProgressRef = useRef<number>(
+    !bootStartsInLampRitual && theme === 'light' ? 1 : 0
+  );
   const [isDocHidden, setIsDocHidden] = useState(false);
 
   // 1. Let the GPU-composited splash tilt finish & settle before probing WebGL or mounting <Canvas>
@@ -1363,6 +1381,15 @@ function MainShelfApp() {
   const [lampPullSignal, setLampPullSignal] = useState(0);
   const [lampPullPhase, setLampPullPhase] = useState<LampPullPhase>('idle');
 
+  // Returning-Reader "Welcome Back" Acorn Pull Ritual (triggers on refresh/reopen & after >= 15m away)
+  const [welcomePhase, setWelcomePhase] = useState<WelcomeRitualPhase>(() =>
+    bootStartsInLampRitual ? 'awaiting-pull' : 'inactive'
+  );
+  const [welcomeBookPhrase, setWelcomeBookPhrase] = useState<string>(() =>
+    pickNextWelcomeBookPhrase()
+  );
+  const lastHiddenWallTsRef = useRef<number>(0);
+
   const isAutoFirstTimeOnboarding =
     !isLoading &&
     rawBooks !== undefined &&
@@ -1372,6 +1399,146 @@ function MainShelfApp() {
 
   const isOnboardingOpen = isOnboardingReplay || isAutoFirstTimeOnboarding;
   const isOnboardingStudyLit = !isOnboardingOpen || onboardingLitNonce === onboardingNonce;
+
+  const isWelcomeRitualActive =
+    isSceneMounted && !isOnboardingOpen && welcomePhase !== 'inactive';
+  const isStudyDimmedForLampPull =
+    (isOnboardingOpen && !isOnboardingStudyLit) ||
+    (isWelcomeRitualActive && welcomePhase === 'awaiting-pull');
+  const isSceneForcedDarkForRitual =
+    (isOnboardingOpen && !isOnboardingStudyLit) ||
+    (isWelcomeRitualActive &&
+      (welcomePhase === 'awaiting-pull' || welcomePhase === 'igniting-closeup'));
+  const effectiveSceneTheme: 'dark' | 'light' = isSceneForcedDarkForRitual ? 'dark' : theme;
+  const isCinemaDawnTransition =
+    (isWelcomeRitualActive && welcomePhase === 'craning-lit') ||
+    (isOnboardingOpen && isOnboardingStudyLit);
+  const activeCameraStage: OnboardingCameraStage = isOnboardingOpen
+    ? onboardingCameraStage
+    : isWelcomeRitualActive
+    ? welcomePhase === 'awaiting-pull'
+      ? 'welcome-unlit'
+      : welcomePhase === 'igniting-closeup'
+      ? 'lamp-igniting'
+      : 'welcome-lit'
+    : null;
+  const welcomeReaderName = useMemo(
+    () => resolveWelcomeReaderName(cloudAuth.user),
+    [cloudAuth.user]
+  );
+
+  // Clear stale last-hidden timestamp on fresh load since fresh load itself runs the Welcome Back sequence
+  useEffect(() => {
+    try {
+      localStorage.removeItem(WELCOME_LAST_HIDDEN_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Pace the two-stage Welcome Back illumination after the user pulls completely & releases the brass chain:
+  // 0.00s..1.15s: close-up amber filament warm-up in dark twilight while white greeting & cursive quote dissolve
+  // 1.15s..4.30s: sweeping crane pullback to books (lighting dark shelf OR smoothly dawning into Light Mode!)
+  useEffect(() => {
+    if (isOnboardingOpen) return;
+    if (welcomePhase === 'igniting-closeup') {
+      const timer = window.setTimeout(() => {
+        setWelcomePhase('craning-lit');
+      }, 1150);
+      return () => window.clearTimeout(timer);
+    }
+    if (welcomePhase === 'craning-lit') {
+      const timer = window.setTimeout(() => {
+        setWelcomePhase('inactive');
+      }, 3150);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOnboardingOpen, welcomePhase]);
+
+  // Re-activate the Welcome Back acorn pull sequence when returning after being away for a while (>= 15 minutes)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const recordDepartureTimestamp = () => {
+      const now = Date.now();
+      lastHiddenWallTsRef.current = now;
+      try {
+        localStorage.setItem(WELCOME_LAST_HIDDEN_KEY, String(now));
+      } catch {
+        // ignore
+      }
+    };
+
+    const checkReturnFromAway = () => {
+      if (document.visibilityState === 'hidden') return;
+      let storedTs = lastHiddenWallTsRef.current;
+      try {
+        const raw = localStorage.getItem(WELCOME_LAST_HIDDEN_KEY);
+        if (raw) {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            storedTs = storedTs > 0 ? Math.min(storedTs, parsed) : parsed;
+          }
+        }
+        localStorage.removeItem(WELCOME_LAST_HIDDEN_KEY);
+      } catch {
+        // ignore
+      }
+      lastHiddenWallTsRef.current = 0;
+
+      if (!storedTs || Date.now() - storedTs < WELCOME_AWAY_THRESHOLD_MS) return;
+      if (
+        isOnboardingOpen ||
+        welcomePhase !== 'inactive' ||
+        tableStage !== 'idle' ||
+        editingBook !== null ||
+        activeDeleteRun !== null ||
+        isModalOpen ||
+        modalEditingBook !== null
+      ) {
+        return;
+      }
+
+      setSelectedId(null);
+      setIsFlipped(false);
+      setIsBookOpen(false);
+      setShowDetailsSheet(false);
+      setIsActionMenuOpen(false);
+      setIsDropdownOpen(false);
+      setIsSettingsOpen(false);
+      setIsAccountModalOpen(false);
+      setIsBrowseMode(false);
+      setActiveTab('shelf');
+      setLampPullPhase('idle');
+      setWelcomeBookPhrase(pickNextWelcomeBookPhrase());
+      setWelcomePhase('awaiting-pull');
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        recordDepartureTimestamp();
+      } else {
+        checkReturnFromAway();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', recordDepartureTimestamp);
+    window.addEventListener('pageshow', checkReturnFromAway);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', recordDepartureTimestamp);
+      window.removeEventListener('pageshow', checkReturnFromAway);
+    };
+  }, [
+    isOnboardingOpen,
+    welcomePhase,
+    tableStage,
+    editingBook,
+    activeDeleteRun,
+    isModalOpen,
+    modalEditingBook
+  ]);
 
   // Persist completion flag silently to external localStorage for pre-existing users with books or cloud accounts
   useEffect(() => {
@@ -1401,6 +1568,7 @@ function MainShelfApp() {
   const handleCompleteOnboarding = useCallback(() => {
     onboardingDraftBookIdRef.current = null;
     setOnboardingLitNonce(onboardingNonce);
+    setWelcomePhase('inactive');
     setLampPullPhase('idle');
     setOnboardingCameraStage(null);
     setOnboardingLivePlaqueTitle(null);
@@ -1428,6 +1596,7 @@ function MainShelfApp() {
     setShowDetailsSheet(false);
     setIsActionMenuOpen(false);
     setActiveTab('shelf');
+    setWelcomePhase('inactive');
     setLampPullPhase('idle');
     setIsOnboardingReplay(true);
     setIsOnboardingSessionActive(true);
@@ -1616,7 +1785,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v18');
+          const shellCache = await window.caches.open('books-app-v3-shell-v19');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -1884,12 +2053,17 @@ function MainShelfApp() {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-splash-theme', theme);
     }
-    const bgHex = theme === 'light' ? (isLoading ? '#fafaf8' : '#e3d8c7') : '#0e0b09';
+    const shellHex = effectiveSceneTheme === 'light' ? '#e3d8c7' : '#0e0b09';
+    const bgHex = isLoading
+      ? theme === 'light'
+        ? '#fafaf8'
+        : '#0e0b09'
+      : shellHex;
     const metaEl = document.getElementById('theme-color-meta');
     if (metaEl) metaEl.setAttribute('content', bgHex);
-    document.documentElement.style.backgroundColor = theme === 'light' ? '#e3d8c7' : '#0e0b09';
-    document.body.style.backgroundColor = theme === 'light' ? '#e3d8c7' : '#0e0b09';
-  }, [theme, isLoading]);
+    document.documentElement.style.backgroundColor = shellHex;
+    document.body.style.backgroundColor = shellHex;
+  }, [theme, effectiveSceneTheme, isLoading]);
 
   const isMobile = windowWidth <= 680;
   const qualityProfile = useMemo(
@@ -2356,9 +2530,16 @@ function MainShelfApp() {
       setLampMood('warm');
       return;
     }
+    if (!isOnboardingOpen && welcomePhase === 'awaiting-pull') {
+      // Returning-reader Welcome Back ignition: illuminate dark shelf OR transition smoothly to Light Mode!
+      setLampMood('warm');
+      setWelcomePhase('igniting-closeup');
+      audioManager.setTheme(theme);
+      return;
+    }
     setOnboardingLitNonce(onboardingNonce);
     setLampMood((curr) => (curr === 'warm' ? 'bright' : curr === 'bright' ? 'candle' : 'warm'));
-  }, [isOnboardingOpen, onboardingLitNonce, onboardingNonce]);
+  }, [isOnboardingOpen, onboardingLitNonce, onboardingNonce, welcomePhase, theme]);
 
   const handleToggleRowLean = useCallback(
     (row: number) => {
@@ -2933,14 +3114,15 @@ function MainShelfApp() {
   const openRightEntry = activeBookEntries[safeOpenIdx];
   const openLeftEntry = safeOpenIdx > 0 ? activeBookEntries[safeOpenIdx - 1] : undefined;
 
-  // Top bar is inaccessible & hidden while a book is displayed in spotlight, being placed, being thrown away, at the reading table, during onboarding, or a saved page is expanded!
+  // Top bar is inaccessible & hidden while a book is displayed in spotlight, being placed, being thrown away, at the reading table, during onboarding / welcome ritual, or a saved page is expanded!
   const isTopBarLocked =
     isSelected ||
     isHoldingPlacingBook ||
     isPageModalExpanded ||
     isDeletingBook ||
     isTableActive ||
-    isOnboardingOpen;
+    isOnboardingOpen ||
+    isWelcomeRitualActive;
 
   const displayChronoSeconds =
     chronoMode === 'timer'
@@ -2996,11 +3178,13 @@ function MainShelfApp() {
         width: '100%',
         margin: 0,
         padding: 0,
-        background: isLight ? '#e3d8c7' : '#0e0b09',
+        background: effectiveSceneTheme === 'light' ? '#e3d8c7' : '#0e0b09',
         overflow: 'hidden',
         overscrollBehavior: 'none',
         touchAction: activeTab === 'shelf' ? 'none' : 'auto',
-        transition: 'background 0.5s cubic-bezier(0.4, 0, 0.2, 1)'
+        transition: isCinemaDawnTransition
+          ? 'background 2.4s cubic-bezier(0.22, 1, 0.36, 1)'
+          : 'background 0.5s cubic-bezier(0.4, 0, 0.2, 1)'
       }}
     >
       <style>{`
@@ -3016,7 +3200,7 @@ function MainShelfApp() {
           padding: 0;
           overflow: hidden;
           overscroll-behavior: none;
-          background-color: ${isLight ? '#e3d8c7' : '#0e0b09'};
+          background-color: ${effectiveSceneTheme === 'light' ? '#e3d8c7' : '#0e0b09'};
           -webkit-user-select: none;
           user-select: none;
         }
@@ -3031,7 +3215,7 @@ function MainShelfApp() {
           margin: 0;
           padding: 0;
           overflow: hidden;
-          background-color: ${isLight ? '#e3d8c7' : '#0e0b09'};
+          background-color: ${effectiveSceneTheme === 'light' ? '#e3d8c7' : '#0e0b09'};
         }
         html.ios-standalone,
         html.ios-standalone body,
@@ -4875,6 +5059,7 @@ function MainShelfApp() {
             !isSelected &&
             !isDeletingBook &&
             !isTableActive &&
+            !isWelcomeRitualActive &&
             (!isOnboardingOpen || onboardingCameraStage === 'browse-tour') && (
             <div
               style={{
@@ -7055,7 +7240,8 @@ function MainShelfApp() {
         !isPageModalExpanded &&
         !isDeletingBook &&
         !isTableActive &&
-        !isOnboardingOpen && (
+        !isOnboardingOpen &&
+        !isWelcomeRitualActive && (
         <>
           <button
             onClick={() => {
@@ -7707,10 +7893,11 @@ function MainShelfApp() {
           />
 
           <SceneThemeController
-            theme={theme}
+            theme={effectiveSceneTheme}
             themeProgressRef={themeProgressRef}
             shadowsEnabled={qualityProfile.shadowsEnabled}
-            shadowActivityKey={`${books.length}:${totalShelves}:${isHoldingPlacingBook ? `${hoveredPlacement?.row ?? 0}-${hoveredPlacement?.slot ?? 0}` : '0'}:${bookTiltEnabled ? 't' : 'f'}:${isFestiveSkin ? 'xmas' : 'std'}:${lampMood}:${theme}`}
+            cinemaDawnTransition={isCinemaDawnTransition}
+            shadowActivityKey={`${books.length}:${totalShelves}:${isHoldingPlacingBook ? `${hoveredPlacement?.row ?? 0}-${hoveredPlacement?.slot ?? 0}` : '0'}:${bookTiltEnabled ? 't' : 'f'}:${isFestiveSkin ? 'xmas' : 'std'}:${lampMood}:${effectiveSceneTheme}`}
           />
 
           <CameraController
@@ -7719,7 +7906,7 @@ function MainShelfApp() {
             isPickingPosition={isHoldingPlacingBook}
             isBrowseMode={isBrowseMode}
             isIdle={isIdle}
-            onboardingStage={isOnboardingOpen ? onboardingCameraStage : null}
+            onboardingStage={activeCameraStage}
             books={books}
             bookShelfPositions={bookShelfPositions}
             totalShelves={totalShelves}
@@ -7736,7 +7923,7 @@ function MainShelfApp() {
             isPickingPosition={isHoldingPlacingBook}
             isMobile={isMobile}
             lampMood={lampMood}
-            studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
+            studyDimmed={isStudyDimmedForLampPull}
             lampPullSignal={lampPullSignal}
             quality={qualityProfile}
             onLampPullPhaseChange={setLampPullPhase}
@@ -7759,7 +7946,7 @@ function MainShelfApp() {
               activeShelfObj?.name ||
               'Main Shelf'
             }
-            onboardingStage={isOnboardingOpen ? onboardingCameraStage : null}
+            onboardingStage={activeCameraStage}
             quality={qualityProfile}
             themeProgressRef={themeProgressRef}
           />
@@ -7768,7 +7955,7 @@ function MainShelfApp() {
             <group userData={{ isSpotlightBg: true }}>
               <FestiveHolidaySkin
                 totalShelves={totalShelves}
-                studyDimmed={isOnboardingOpen && !isOnboardingStudyLit}
+                studyDimmed={isStudyDimmedForLampPull}
                 quality={qualityProfile}
                 themeProgressRef={themeProgressRef}
               />
@@ -7902,7 +8089,8 @@ function MainShelfApp() {
                 !isDeletingBook &&
                 !isHoldingPlacingBook &&
                 !isIdle &&
-                !isOnboardingOpen
+                !isOnboardingOpen &&
+                !isWelcomeRitualActive
               }
               maxPolarAngle={Math.PI / 2 - 0.03}
               minDistance={3.5}
@@ -7957,6 +8145,15 @@ function MainShelfApp() {
         onSave={handleSaveBookReminder}
         onDelete={handleDeleteBookReminder}
         onTestPush={handleTestBookReminderPush}
+      />
+
+      {/* RETURNING-READER "WELCOME BACK" FLOATING WHITE CURSIVE QUOTE & ACORN PULL SEQUENCE */}
+      <WelcomeBackRitualOverlay
+        isOpen={isWelcomeRitualActive && !isLoading}
+        phase={welcomePhase}
+        readerName={welcomeReaderName}
+        bookPhrase={welcomeBookPhrase}
+        isMobile={isMobile}
       />
 
       {/* FIRST-TIME INTERACTIVE 3D LIBRARY ONBOARDING (starts with Add to Home Screen!) */}

@@ -31,8 +31,10 @@ export type LampPullPhase = 'idle' | 'pulling' | 'armed';
 export type OnboardingCameraStage =
   | 'homescreen'
   | 'lamp-unlit'
+  | 'welcome-unlit'
   | 'lamp-igniting'
   | 'lamp-lit'
+  | 'welcome-lit'
   | 'shelf-name'
   | 'first-book'
   | 'second-book'
@@ -115,12 +117,14 @@ export const SceneThemeController = React.memo(function SceneThemeController({
   theme,
   themeProgressRef,
   shadowActivityKey,
-  shadowsEnabled = true
+  shadowsEnabled = true,
+  cinemaDawnTransition = false
 }: {
   theme: 'dark' | 'light';
   themeProgressRef: React.MutableRefObject<number>;
   shadowActivityKey?: string;
   shadowsEnabled?: boolean;
+  cinemaDawnTransition?: boolean;
 }) {
   const { gl } = useThree();
   const envTex = useMemo(() => getLibraryPMREMEnvironment(gl), [gl]);
@@ -153,7 +157,8 @@ export const SceneThemeController = React.memo(function SceneThemeController({
     const target = theme === 'light' ? 1.0 : 0.0;
     const dt = Math.min(delta, 0.05);
     const prevThemeP = themeProgressRef.current;
-    themeProgressRef.current = THREE.MathUtils.damp(themeProgressRef.current, target, 4.5, dt);
+    const dampSpeed = cinemaDawnTransition ? 1.32 : 4.5;
+    themeProgressRef.current = THREE.MathUtils.damp(themeProgressRef.current, target, dampSpeed, dt);
 
     if (shadowsEnabled && Math.abs(themeProgressRef.current - prevThemeP) > 0.004) {
       shadowWarmFramesRef.current = Math.max(shadowWarmFramesRef.current, 2);
@@ -480,11 +485,24 @@ export const CameraController = React.memo(function CameraController({
         onboardingLookVelRef.current.set(0, 0, 0);
       }
     } else if (onboardingStage) {
+      const topCrownY = ((totalShelves - 1) / 2) * SHELF_HEIGHT_GAP + 1.65;
+      const centerRow = Math.floor(totalShelves / 2);
+      const centerShelfY = (centerRow - (totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 1.25;
+
       if (!wasOnboardingRef.current) {
         wasOnboardingRef.current = true;
         onboardingCamVelRef.current.set(0, 0, 0);
         onboardingLookVelRef.current.set(0, 0, 0);
-        if (controlsRef.current) {
+        if (onboardingStage === 'welcome-unlit') {
+          // Poise the initial camera right in front of the centered glowing brass acorn on Frame 0
+          // so splash fade-out reveals the acorn immediately with a subtle micro-glide arrival!
+          const initCamY = topCrownY - (isMobile ? 0.05 : 0.02);
+          const initCamZ = isMobile ? 6.35 : 5.45;
+          const initLookY = topCrownY - (isMobile ? 0.08 : 0.05);
+          camera.position.set(0.2, initCamY - 0.24, initCamZ + 0.36);
+          onboardingLookTargetRef.current.set(0.21, initLookY - 0.14, 2.27);
+          camera.lookAt(onboardingLookTargetRef.current);
+        } else if (controlsRef.current) {
           onboardingLookTargetRef.current.copy(controlsRef.current.target);
         } else {
           onboardingLookTargetRef.current.set(0, 0, 0);
@@ -492,10 +510,6 @@ export const CameraController = React.memo(function CameraController({
       }
       onboardingElapsedRef.current += dt;
       const t = onboardingElapsedRef.current;
-
-      const topCrownY = ((totalShelves - 1) / 2) * SHELF_HEIGHT_GAP + 1.65;
-      const centerRow = Math.floor(totalShelves / 2);
-      const centerShelfY = (centerRow - (totalShelves - 1) / 2) * SHELF_HEIGHT_GAP - 1.25;
 
       let camX = 0;
       let camY = 0.15;
@@ -513,7 +527,7 @@ export const CameraController = React.memo(function CameraController({
         lookY = topCrownY * 0.3;
         lookZ = 0;
         omega = 1.65;
-      } else if (onboardingStage === 'lamp-unlit') {
+      } else if (onboardingStage === 'lamp-unlit' || onboardingStage === 'welcome-unlit') {
         // Centered close-up framing the overhanging 3D brass lamp & long beaded acorn chain right down screen center
         camX = 0.2 + Math.sin(t * 0.24) * 0.015;
         camY = topCrownY - (isMobile ? 0.05 : 0.02);
@@ -540,6 +554,15 @@ export const CameraController = React.memo(function CameraController({
         lookY = isMobile ? -0.35 : 0.14;
         lookZ = 0;
         omega = 0.84;
+      } else if (onboardingStage === 'welcome-lit') {
+        // Sweeps smoothly from the overhead brass lamp directly to the reader's personal adaptive book framing
+        camX = targetNeutralX;
+        camY = targetNeutralY;
+        camZ = targetNeutralZ;
+        lookX = adaptiveNeutral.lookX;
+        lookY = adaptiveNeutral.lookY;
+        lookZ = 0;
+        omega = 0.88;
       } else if (onboardingStage === 'shelf-name') {
         // Unhurried macro glide framing the 3D engraved brushed-brass plaque on the walnut bullnose
         camX = Math.sin(t * 0.3) * 0.035;
@@ -999,7 +1022,9 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
   const beadMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
   const acornGroupRef = useRef<THREE.Group>(null!);
   const acornMatRef = useRef<THREE.MeshStandardMaterial>(null!);
+  const acornPointLightRef = useRef<THREE.PointLight>(null!);
   const haloMeshRef = useRef<THREE.Mesh>(null!);
+  const outerHaloMeshRef = useRef<THREE.Mesh>(null!);
   const pullHintMeshRef = useRef<THREE.Mesh>(null!);
 
   const pullDispRef = useRef(0);
@@ -1025,7 +1050,20 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     () =>
       new THREE.MeshBasicMaterial({
         map: getSharedLightPoolTexture(),
-        color: '#ffd18b',
+        color: '#ffe0a3',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      }),
+    []
+  );
+
+  const outerChainHaloMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getSharedLightPoolTexture(),
+        color: '#ffbe66',
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -1051,9 +1089,10 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
     return () => {
       activeDragCleanupRef.current?.();
       chainHaloMat.dispose();
+      outerChainHaloMat.dispose();
       pullHintMat.dispose();
     };
-  }, [chainHaloMat, pullHintMat]);
+  }, [chainHaloMat, outerChainHaloMat, pullHintMat]);
 
   useEffect(() => {
     if (!highlightPullChain && reportedPhaseRef.current !== 'idle') {
@@ -1189,9 +1228,9 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       const targetEmissive = highlightPullChain
         ? isHeld
           ? dragArmedRef.current
-            ? 1.18 + Math.sin(holdElapsedRef.current * 9.0) * 0.22
-            : 0.72 + dragProgressRef.current * 0.32
-          : 0.54 + Math.sin(t * 2.6) * 0.12
+            ? 2.15 + Math.sin(holdElapsedRef.current * 9.0) * 0.28
+            : 1.48 + dragProgressRef.current * 0.46
+          : 1.28 + Math.sin(t * 2.6) * 0.22
         : 0;
       acornMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
         acornMatRef.current.emissiveIntensity,
@@ -1200,23 +1239,58 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
       );
     }
 
+    if (acornPointLightRef.current) {
+      const targetAcornLight = highlightPullChain
+        ? isHeld
+          ? dragArmedRef.current
+            ? 1.25 + Math.sin(holdElapsedRef.current * 9.0) * 0.16
+            : 0.85 + dragProgressRef.current * 0.32
+          : 0.68 + Math.sin(t * 2.6) * 0.14
+        : 0;
+      acornPointLightRef.current.intensity = THREE.MathUtils.lerp(
+        acornPointLightRef.current.intensity,
+        targetAcornLight,
+        dt * 9
+      );
+      acornPointLightRef.current.visible = acornPointLightRef.current.intensity > 0.015;
+    }
+
     if (haloMeshRef.current) {
       const targetOpacity = highlightPullChain
         ? isHeld
           ? dragArmedRef.current
-            ? 0.88 + Math.sin(holdElapsedRef.current * 9.0) * 0.1
-            : 0.62 + dragProgressRef.current * 0.2
-          : 0.46 + Math.sin(t * 2.6) * 0.16
+            ? 0.98
+            : 0.84 + dragProgressRef.current * 0.14
+          : 0.78 + Math.sin(t * 2.6) * 0.16
         : 0;
       const mat = haloMeshRef.current.material as THREE.MeshBasicMaterial;
       mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, dt * 8);
       haloMeshRef.current.visible = mat.opacity > 0.01;
       const pulseScale = isHeld
         ? dragArmedRef.current
-          ? 1.34 + Math.sin(holdElapsedRef.current * 9.0) * 0.08
-          : 1.12 + dragProgressRef.current * 0.16
-        : 1 + Math.sin(t * 2.6) * 0.14;
+          ? 1.42 + Math.sin(holdElapsedRef.current * 9.0) * 0.09
+          : 1.2 + dragProgressRef.current * 0.18
+        : 1.08 + Math.sin(t * 2.6) * 0.15;
       haloMeshRef.current.scale.set(pulseScale, pulseScale, 1);
+    }
+
+    if (outerHaloMeshRef.current) {
+      const targetOuterOpacity = highlightPullChain
+        ? isHeld
+          ? dragArmedRef.current
+            ? 0.64 + Math.sin(holdElapsedRef.current * 9.0) * 0.08
+            : 0.48 + dragProgressRef.current * 0.14
+          : 0.42 + Math.sin(t * 2.6) * 0.1
+        : 0;
+      const outerMat = outerHaloMeshRef.current.material as THREE.MeshBasicMaterial;
+      outerMat.opacity = THREE.MathUtils.lerp(outerMat.opacity, targetOuterOpacity, dt * 8);
+      outerHaloMeshRef.current.visible = outerMat.opacity > 0.008;
+      const outerScale = isHeld
+        ? dragArmedRef.current
+          ? 1.32 + Math.sin(holdElapsedRef.current * 9.0) * 0.07
+          : 1.12 + dragProgressRef.current * 0.16
+        : 1 + Math.sin(t * 2.6) * 0.12;
+      outerHaloMeshRef.current.scale.set(outerScale, outerScale, 1);
     }
 
     if (pullHintMeshRef.current) {
@@ -1424,11 +1498,11 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
               <sphereGeometry args={[0.045, 18, 18]} />
               <meshStandardMaterial
                 ref={acornMatRef}
-                color="#ebd09e"
-                metalness={0.84}
-                roughness={0.2}
-                emissive="#ffcf86"
-                emissiveIntensity={highlightPullChain ? 0.54 : 0}
+                color="#f7e1b5"
+                metalness={0.78}
+                roughness={0.18}
+                emissive="#ffd68a"
+                emissiveIntensity={highlightPullChain ? 1.28 : 0}
               />
             </mesh>
             <mesh
@@ -1438,14 +1512,32 @@ const BookcaseLamp = React.memo(function BookcaseLamp({
             >
               <sphereGeometry args={[0.012, 10, 10]} />
             </mesh>
+            <pointLight
+              ref={acornPointLightRef}
+              position={[0, 0, 0.06]}
+              color="#ffd282"
+              intensity={0}
+              distance={2.2}
+              decay={1.65}
+              visible={false}
+            />
             <mesh
               ref={haloMeshRef}
-              position={[0, 0, 0.03]}
+              position={[0, 0, 0.032]}
               visible={false}
               raycast={NOOP_CURTAIN_RAYCAST}
               material={chainHaloMat}
             >
-              <planeGeometry args={[0.68, 0.68]} />
+              <planeGeometry args={[0.82, 0.82]} />
+            </mesh>
+            <mesh
+              ref={outerHaloMeshRef}
+              position={[0, 0, 0.026]}
+              visible={false}
+              raycast={NOOP_CURTAIN_RAYCAST}
+              material={outerChainHaloMat}
+            >
+              <planeGeometry args={[1.48, 1.48]} />
             </mesh>
           </group>
           {/* Downward golden pull-runway guide below the acorn */}
