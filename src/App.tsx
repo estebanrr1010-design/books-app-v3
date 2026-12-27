@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.4.2';
+const APP_BUILD_VERSION = 'v3.4.3';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -788,6 +788,197 @@ function computeExactViewportHeight(): number {
 }
 
 type AppTab = 'shelf' | 'shelves' | 'reading-room';
+
+const FluidBrowseSlider = React.memo(function FluidBrowseSlider({
+  value,
+  max,
+  onChange
+}: {
+  value: number;
+  max: number;
+  onChange: (nextVal: number) => void;
+}) {
+  const trackZoneRef = useRef<HTMLDivElement>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const activeSourceRef = useRef<'touch' | 'pointer' | null>(null);
+  const activePointerIdRef = useRef<number>(-1);
+  const onChangeRef = useRef(onChange);
+  const maxRef = useRef(max);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    maxRef.current = max;
+  }, [onChange, max]);
+
+  const computeAndEmit = useCallback((clientX: number) => {
+    const el = trackZoneRef.current;
+    const curMax = maxRef.current;
+    if (!el || curMax <= 0) return;
+    const rect = el.getBoundingClientRect();
+    const thumbRadius = 12;
+    const usableW = Math.max(1, rect.width - thumbRadius * 2);
+    const ratio = THREE.MathUtils.clamp((clientX - (rect.left + thumbRadius)) / usableW, 0, 1);
+    onChangeRef.current(ratio * curMax);
+  }, []);
+
+  useEffect(() => {
+    const el = trackZoneRef.current;
+    if (!el) return;
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (ev.touches.length === 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      activeSourceRef.current = 'touch';
+      setIsScrubbing(true);
+      computeAndEmit(ev.touches[0].clientX);
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (activeSourceRef.current !== 'touch' || ev.touches.length === 0) return;
+      ev.preventDefault();
+      computeAndEmit(ev.touches[0].clientX);
+    };
+
+    const onTouchEnd = () => {
+      if (activeSourceRef.current !== 'touch') return;
+      activeSourceRef.current = null;
+      setIsScrubbing(false);
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [computeAndEmit]);
+
+  const safeRatio = max > 0 ? THREE.MathUtils.clamp(value / max, 0, 1) : 0;
+
+  return (
+    <div
+      ref={trackZoneRef}
+      role="slider"
+      tabIndex={0}
+      aria-label="Scroll across shelf books"
+      aria-valuemin={1}
+      aria-valuemax={Math.max(1, max + 1)}
+      aria-valuenow={Math.min(max + 1, Math.round(value) + 1)}
+      className="browse-scrubber"
+      onPointerDown={(e) => {
+        if (activeSourceRef.current === 'touch' || e.pointerType === 'touch') return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.stopPropagation();
+        activeSourceRef.current = 'pointer';
+        activePointerIdRef.current = e.pointerId;
+        setIsScrubbing(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        computeAndEmit(e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (activeSourceRef.current !== 'pointer' || e.pointerId !== activePointerIdRef.current) {
+          return;
+        }
+        computeAndEmit(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        if (activeSourceRef.current !== 'pointer' || e.pointerId !== activePointerIdRef.current) {
+          return;
+        }
+        activeSourceRef.current = null;
+        activePointerIdRef.current = -1;
+        setIsScrubbing(false);
+      }}
+      onPointerCancel={(e) => {
+        if (activeSourceRef.current !== 'pointer' || e.pointerId !== activePointerIdRef.current) {
+          return;
+        }
+        activeSourceRef.current = null;
+        activePointerIdRef.current = -1;
+        setIsScrubbing(false);
+      }}
+      onKeyDown={(e) => {
+        if (max <= 0) return;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          onChange(Math.max(0, Math.round(value) - 1));
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          onChange(Math.min(max, Math.round(value) + 1));
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          onChange(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          onChange(max);
+        }
+      }}
+      style={{
+        position: 'relative',
+        flex: 1,
+        minWidth: 0,
+        height: 38,
+        display: 'flex',
+        alignItems: 'center',
+        cursor: max > 0 ? 'pointer' : 'default',
+        touchAction: 'none',
+        userSelect: 'none',
+        WebkitUserSelect: 'none'
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: 6,
+          borderRadius: 999,
+          background: 'rgba(var(--lg-ink), 0.16)',
+          overflow: 'hidden'
+        }}
+      >
+        <div
+          style={{
+            width: `${(safeRatio * 100).toFixed(2)}%`,
+            height: '100%',
+            borderRadius: 999,
+            background: 'rgba(var(--lg-ink), 0.28)'
+          }}
+        />
+      </div>
+
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          top: '50%',
+          left: `calc(12px + (100% - 24px) * ${safeRatio.toFixed(4)})`,
+          width: 24,
+          height: 24,
+          borderRadius: '50%',
+          background: '#ffffff',
+          boxShadow: '0 2px 7px rgba(0,0,0,0.26), 0 0 0 0.5px rgba(0,0,0,0.12)',
+          transform: isScrubbing
+            ? 'translate3d(-50%, -50%, 0) scale(1.16)'
+            : 'translate3d(-50%, -50%, 0) scale(1)',
+          transition: 'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)',
+          pointerEvents: 'none',
+          backfaceVisibility: 'hidden'
+        }}
+      />
+    </div>
+  );
+});
 
 const FluidVolumeSlider = React.memo(function FluidVolumeSlider({
   value,
@@ -1834,13 +2025,16 @@ function MainShelfApp() {
   const [browseFloat, setBrowseFloat] = useState(0);
   const browseRafRef = useRef<number>(0);
   const pendingBrowseValRef = useRef<number>(0);
+  const browseFloatLiveRef = useRef<number>(0);
   const browseDragRef = useRef<{
+    source: 'touch' | 'pointer' | null;
     pointerId: number | null;
     startX: number;
     startY: number;
     startBrowse: number;
     dragging: boolean;
   }>({
+    source: null,
     pointerId: null,
     startX: 0,
     startY: 0,
@@ -1848,6 +2042,7 @@ function MainShelfApp() {
     dragging: false
   });
   const handleBrowseSliderInput = useCallback((nextVal: number) => {
+    browseFloatLiveRef.current = nextVal;
     pendingBrowseValRef.current = nextVal;
     if (browseRafRef.current) return;
     browseRafRef.current = window.requestAnimationFrame(() => {
@@ -2420,7 +2615,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v31');
+          const shellCache = await window.caches.open('books-app-v3-shell-v32');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -2853,6 +3048,9 @@ function MainShelfApp() {
 
   const clampedBrowseFloat =
     sortedBooks.length > 0 ? Math.min(browseFloat, sortedBooks.length - 1) : 0;
+  useLayoutEffect(() => {
+    browseFloatLiveRef.current = clampedBrowseFloat;
+  }, [clampedBrowseFloat]);
   const activeBrowseIndex = Math.round(clampedBrowseFloat);
   const browsedBook = sortedBooks[activeBrowseIndex] ?? null;
 
@@ -4003,20 +4201,34 @@ function MainShelfApp() {
         input[type=range].browse-slider {
           -webkit-appearance: none;
           appearance: none;
-          background: rgba(var(--lg-ink), 0.16);
-          height: 6px;
+          background: transparent;
+          height: 32px;
+          margin: 0;
+          padding: 0;
           border-radius: 999px;
           outline: none;
+          cursor: pointer;
           touch-action: pan-x;
         }
         .seamless-glass-scroll input[type=range].browse-slider {
           touch-action: pan-x pan-y;
+        }
+        input[type=range].browse-slider::-webkit-slider-runnable-track {
+          height: 6px;
+          border-radius: 999px;
+          background: rgba(var(--lg-ink), 0.16);
+        }
+        input[type=range].browse-slider::-moz-range-track {
+          height: 6px;
+          border-radius: 999px;
+          background: rgba(var(--lg-ink), 0.16);
         }
         input[type=range].browse-slider::-webkit-slider-thumb {
           -webkit-appearance: none;
           appearance: none;
           width: 24px;
           height: 24px;
+          margin-top: -9px;
           border-radius: 50%;
           background: #ffffff;
           box-shadow: 0 2px 7px rgba(0,0,0,0.26), 0 0 0 0.5px rgba(0,0,0,0.12);
@@ -5733,6 +5945,8 @@ function MainShelfApp() {
             !isWelcomeRitualActive &&
             (!isOnboardingOpen || onboardingCameraStage === 'browse-tour') && (
             <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
                 bottom: isMobile ? mobileBottomInset(16) : 34,
@@ -5764,13 +5978,15 @@ function MainShelfApp() {
                       boxSizing: 'border-box'
                     }}
                   >
-                    <button
-                      type="button"
-                      aria-label="Previous book"
-                      onClick={() => {
-                        audioManager.playButtonHum();
-                        setBrowseFloat((prev) => Math.max(0, Math.round(prev) - 1));
-                      }}
+                      <button
+                        type="button"
+                        aria-label="Previous book"
+                        onClick={() => {
+                          audioManager.playButtonHum();
+                          const next = Math.max(0, Math.round(browseFloatLiveRef.current) - 1);
+                          browseFloatLiveRef.current = next;
+                          setBrowseFloat(next);
+                        }}
                       className="hig-press"
                       style={{
                         background: 'transparent',
@@ -5789,31 +6005,23 @@ function MainShelfApp() {
                       <IconChevronLeft size={17} />
                     </button>
 
-                    <div className="lg-capsule-slider-wrap" style={{ flex: 1, minWidth: 0, padding: 0 }}>
-                      <input
-                        type="range"
-                        className="browse-slider"
-                        aria-label="Scroll across shelf books"
-                        min={0}
-                        max={Math.max(0, sortedBooks.length - 1)}
-                        step={0.01}
-                        value={clampedBrowseFloat}
-                        onInput={(e) =>
-                          handleBrowseSliderInput(parseFloat((e.target as HTMLInputElement).value))
-                        }
-                        onChange={(e) => handleBrowseSliderInput(parseFloat(e.target.value))}
-                        style={{ flex: 1, width: '100%', minWidth: 0, margin: 0 }}
-                      />
-                    </div>
+                    <FluidBrowseSlider
+                      value={clampedBrowseFloat}
+                      max={Math.max(0, sortedBooks.length - 1)}
+                      onChange={handleBrowseSliderInput}
+                    />
 
                     <button
                       type="button"
                       aria-label="Next book"
                       onClick={() => {
                         audioManager.playButtonHum();
-                        setBrowseFloat((prev) =>
-                          Math.min(sortedBooks.length - 1, Math.round(prev) + 1)
+                        const next = Math.min(
+                          sortedBooks.length - 1,
+                          Math.round(browseFloatLiveRef.current) + 1
                         );
+                        browseFloatLiveRef.current = next;
+                        setBrowseFloat(next);
                       }}
                       className="hig-press"
                       style={{
@@ -8519,10 +8727,73 @@ function MainShelfApp() {
 
       {/* 3D SCENE (mounted right after splash motion settles so 0 shader/canvas spikes occur during tilt) */}
       <div
+        onTouchStartCapture={(e) => {
+          if (sameDayIsoPhase === 'holding-far') {
+            setSameDayIsoPhase('gliding-in');
+          }
+          if (
+            e.touches.length === 1 &&
+            isBrowseMode &&
+            sortedBooks.length > 1 &&
+            !isSelected &&
+            !isHoldingPlacingBook &&
+            !isTableActive &&
+            !isDeletingBook &&
+            !isStudyDimmedForLampPull
+          ) {
+            const t = e.touches[0];
+            browseDragRef.current = {
+              source: 'touch',
+              pointerId: null,
+              startX: t.clientX,
+              startY: t.clientY,
+              startBrowse: browseFloatLiveRef.current,
+              dragging: false
+            };
+          }
+        }}
+        onTouchMove={(e) => {
+          const st = browseDragRef.current;
+          if (
+            st.source !== 'touch' ||
+            e.touches.length !== 1 ||
+            !isBrowseMode ||
+            sortedBooks.length <= 1
+          ) {
+            return;
+          }
+          const t = e.touches[0];
+          const dx = t.clientX - st.startX;
+          const dy = t.clientY - st.startY;
+          if (!st.dragging) {
+            if (Math.abs(dx) > 5 && Math.abs(dx) >= Math.abs(dy) * 0.65) {
+              st.dragging = true;
+            } else {
+              return;
+            }
+          }
+          const pxPerBook = isMobile ? 74 : 115;
+          const maxIdx = Math.max(0, sortedBooks.length - 1);
+          const nextVal = THREE.MathUtils.clamp(st.startBrowse - dx / pxPerBook, 0, maxIdx);
+          handleBrowseSliderInput(nextVal);
+        }}
+        onTouchEnd={() => {
+          if (browseDragRef.current.source === 'touch') {
+            browseDragRef.current.source = null;
+            browseDragRef.current.dragging = false;
+          }
+        }}
+        onTouchCancel={() => {
+          if (browseDragRef.current.source === 'touch') {
+            browseDragRef.current.source = null;
+            browseDragRef.current.dragging = false;
+          }
+        }}
         onPointerDownCapture={(e) => {
           if (sameDayIsoPhase === 'holding-far') {
             setSameDayIsoPhase('gliding-in');
           }
+          if (e.pointerType === 'touch' || browseDragRef.current.source === 'touch') return;
           if (
             isBrowseMode &&
             sortedBooks.length > 1 &&
@@ -8534,17 +8805,25 @@ function MainShelfApp() {
             (e.pointerType !== 'mouse' || e.button === 0)
           ) {
             browseDragRef.current = {
+              source: 'pointer',
               pointerId: e.pointerId,
               startX: e.clientX,
               startY: e.clientY,
-              startBrowse: clampedBrowseFloat,
+              startBrowse: browseFloatLiveRef.current,
               dragging: false
             };
           }
         }}
         onPointerMove={(e) => {
           const st = browseDragRef.current;
-          if (st.pointerId !== e.pointerId || !isBrowseMode || sortedBooks.length <= 1) return;
+          if (
+            st.source !== 'pointer' ||
+            st.pointerId !== e.pointerId ||
+            !isBrowseMode ||
+            sortedBooks.length <= 1
+          ) {
+            return;
+          }
           const dx = e.clientX - st.startX;
           const dy = e.clientY - st.startY;
           if (!st.dragging) {
@@ -8559,19 +8838,27 @@ function MainShelfApp() {
               return;
             }
           }
-          const pxPerBook = isMobile ? 88 : 125;
+          const pxPerBook = isMobile ? 74 : 115;
           const maxIdx = Math.max(0, sortedBooks.length - 1);
           const nextVal = THREE.MathUtils.clamp(st.startBrowse - dx / pxPerBook, 0, maxIdx);
           handleBrowseSliderInput(nextVal);
         }}
         onPointerUp={(e) => {
-          if (browseDragRef.current.pointerId === e.pointerId) {
+          if (
+            browseDragRef.current.source === 'pointer' &&
+            browseDragRef.current.pointerId === e.pointerId
+          ) {
+            browseDragRef.current.source = null;
             browseDragRef.current.pointerId = null;
             browseDragRef.current.dragging = false;
           }
         }}
         onPointerCancel={(e) => {
-          if (browseDragRef.current.pointerId === e.pointerId) {
+          if (
+            browseDragRef.current.source === 'pointer' &&
+            browseDragRef.current.pointerId === e.pointerId
+          ) {
+            browseDragRef.current.source = null;
             browseDragRef.current.pointerId = null;
             browseDragRef.current.dragging = false;
           }

@@ -908,9 +908,11 @@ export const BookMesh = React.memo(function BookMesh({
     }
 
     // Fast O(1) early-exit when resting statically on the shelf (0 vector math, 0 material loops across idle library!)
+    // Allow Browse Mode book pull-out (hoverZ = 1.55) during onboarding even while direct Spotlight raycast clicks remain locked!
     const targetOpacity =
       liveHasSelection && !isSelected && !isPlacing && !keepShelfVisibleOnSelect ? 0.0 : 1.0;
-    const canRipple = !liveHasSelection && !liveBlocked && !isPlacing;
+    const canRipple =
+      !liveHasSelection && (!liveBlocked || (isBrowseMode && !isDeleting)) && !isPlacing;
     const isPrimaryElevated = canRipple && (isHovered || isHighlighted);
     const isNeighborRipple = canRipple && !isPrimaryElevated && isNeighborHovered && !isBrowseMode;
     const canFastExitOnShelf =
