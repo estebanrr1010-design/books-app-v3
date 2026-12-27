@@ -20,6 +20,7 @@ import { SpineScannerModal } from './SpineScannerModal';
 import { getHigThemeTokens } from '../styles/higTheme';
 import {
   HigCloseButton,
+  HigSwipeSheet,
   IconBarcode,
   IconCamera,
   IconSearch
@@ -617,36 +618,15 @@ function AddBookModalInner({
   };
 
   return (
-    <div
-      className="hig-backdrop-enter"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={isEditMode ? 'Edit Book' : 'Add Book'}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        height: 'var(--app-height, 100dvh)',
-        minHeight: '100%',
-        background: hig.scrimBg,
-        backdropFilter: 'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: isMobile ? 'flex-start' : 'center',
-        zIndex: 1000,
-        paddingTop: isMobile
-          ? 'calc(var(--vv-top, 0px) + max(14px, calc(env(safe-area-inset-top, 0px) + 12px)))'
-          : 20,
-        paddingBottom: isMobile ? 14 : 20,
-        paddingLeft: isMobile ? 14 : 20,
-        paddingRight: isMobile ? 14 : 20,
-        boxSizing: 'border-box'
-      }}
-    >
-      <div
-        className="seamless-glass-scroll hig-popover-enter"
-        onClick={(e) => e.stopPropagation()}
+    <>
+      <HigSwipeSheet
+        isMobile={isMobile}
+        zIndex={1000}
+        maxWidth={432}
+        uiPillBorder={isLight ? hig.glassBorder : uiPillBorder}
+        scrimBg={hig.scrimBg}
+        ariaLabel={isEditMode ? 'Edit Book' : 'Add Book'}
+        onClose={onClose}
         onFocusCapture={(e) => {
           const el = e.target as HTMLElement | null;
           if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
@@ -658,27 +638,18 @@ function AddBookModalInner({
             }
           }, 140);
         }}
-        style={{
-          background: 'var(--lg-sheet-surface)',
-          border: isLight ? hig.glassBorder : uiPillBorder,
-          borderRadius: 24,
-          padding: isMobile ? '18px 18px 26px' : '22px 24px',
-          width: isMobile ? '100%' : 432,
-          maxHeight: isMobile
-            ? 'calc(var(--vv-height, var(--app-height, 100dvh)) - env(safe-area-inset-top, 0px) - 26px)'
-            : '86vh',
-          overflowY: 'auto',
-          WebkitOverflowScrolling: 'touch',
-          color: hig.labelPrimary,
-          boxShadow: hig.sheetShadow,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-          boxSizing: 'border-box'
-        }}
       >
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        {/* Pinned Header */}
+        <div
+          style={{
+            flexShrink: 0,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: isMobile ? '8px 18px 11px' : '18px 22px 12px',
+            borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
+          }}
+        >
           <span
             style={{
               fontSize: 18,
@@ -697,6 +668,23 @@ function AddBookModalInner({
             }}
           />
         </div>
+
+        <div
+          className="seamless-glass-scroll"
+          style={{
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
+            overflowX: 'hidden',
+            WebkitOverflowScrolling: 'touch',
+            padding: isMobile ? '14px 18px 22px' : '16px 22px 22px',
+            color: hig.labelPrimary,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+            boxSizing: 'border-box'
+          }}
+        >
 
         {!isEditMode && (
           <>
@@ -1303,7 +1291,8 @@ function AddBookModalInner({
         >
           {isEditMode ? 'Save Changes' : 'Place on Shelf'}
         </button>
-      </div>
+        </div>
+      </HigSwipeSheet>
 
       <SpineScannerModal
         isOpen={isSpineModalOpen}
@@ -1315,6 +1304,6 @@ function AddBookModalInner({
           setIsSpineModalOpen(false);
         }}
       />
-    </div>
+    </>
   );
 }

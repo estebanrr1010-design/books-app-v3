@@ -149,11 +149,17 @@ import {
   AppLogoBadge,
   SplashBooksLogo,
   HigCloseButton,
+  HigSwipeSheet,
   HigSwitch,
   IconBell,
+  IconBookClosed,
   IconBookOpen,
   IconChartBar,
+  IconChevronLeft,
+  IconChevronRight,
+  IconFlame,
   IconImportRestore,
+  IconInfo,
   IconMovePosition,
   IconPencil,
   IconPlus,
@@ -164,7 +170,9 @@ import {
   IconSparkles,
   IconSpeaker,
   IconSyncUpdate,
-  IconTrash
+  IconTrash,
+  IconXMark,
+  KineticCounter
 } from './components/HigPrimitives';
 
 function toLocalDateKey(ts: number): string {
@@ -188,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.3.4';
+const APP_BUILD_VERSION = 'v3.4.0';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -812,32 +820,34 @@ const FluidVolumeSlider = React.memo(function FluidVolumeSlider({
   }, [onCommit]);
 
   return (
-    <input
-      type="range"
-      className="browse-slider"
-      aria-label={ariaLabel}
-      min="0"
-      max="1"
-      step="0.01"
-      disabled={disabled}
-      value={localVal}
-      onPointerDown={() => {
-        draggingRef.current = true;
-      }}
-      onChange={(e) => {
-        const next = parseFloat(e.target.value);
-        latestRef.current = next;
-        setLocalVal(next);
-        onLiveChange(next);
-        if (!draggingRef.current) {
-          onCommit(next);
-        }
-      }}
-      onPointerUp={flushCommit}
-      onPointerCancel={flushCommit}
-      onTouchEnd={flushCommit}
-      onBlur={flushCommit}
-    />
+    <div className="lg-capsule-slider-wrap">
+      <input
+        type="range"
+        className="browse-slider"
+        aria-label={ariaLabel}
+        min="0"
+        max="1"
+        step="0.01"
+        disabled={disabled}
+        value={localVal}
+        onPointerDown={() => {
+          draggingRef.current = true;
+        }}
+        onChange={(e) => {
+          const next = parseFloat(e.target.value);
+          latestRef.current = next;
+          setLocalVal(next);
+          onLiveChange(next);
+          if (!draggingRef.current) {
+            onCommit(next);
+          }
+        }}
+        onPointerUp={flushCommit}
+        onPointerCancel={flushCommit}
+        onTouchEnd={flushCommit}
+        onBlur={flushCommit}
+      />
+    </div>
   );
 });
 
@@ -3791,9 +3801,22 @@ function MainShelfApp() {
   const dialRadius = (dialSize - dialStroke * 2 - 4) / 2;
   const dialCircumference = 2 * Math.PI * dialRadius;
 
-  // Liquid Glass tab bar: a glass "droplet" glides & morphs between segments
+  // Liquid Glass tab bar: a glass "droplet" glides, stretches & can be thumb-scrubbed across segments
   const tabBarRef = useRef<HTMLDivElement>(null);
   const [tabDroplet, setTabDroplet] = useState<{ x: number; w: number } | null>(null);
+  const [isTabScrubbing, setIsTabScrubbing] = useState(false);
+  const [scrubDropletX, setScrubDropletX] = useState<number | null>(null);
+  const tabScrubStateRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    scrubbing: boolean;
+    lastTab: AppTab;
+  }>({
+    pointerId: null,
+    startX: 0,
+    scrubbing: false,
+    lastTab: activeTab
+  });
   useLayoutEffect(() => {
     const bar = tabBarRef.current;
     if (!bar) return;
@@ -3802,6 +3825,70 @@ function MainShelfApp() {
     const next = { x: btn.offsetLeft, w: btn.offsetWidth };
     setTabDroplet((prev) => (prev && prev.x === next.x && prev.w === next.w ? prev : next));
   }, [activeTab, isMobile, isNavCompact, windowWidth, unseenSavedCount]);
+
+  const handleTabBarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    tabScrubStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      scrubbing: false,
+      lastTab: activeTab
+    };
+  };
+
+  const handleTabBarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = tabScrubStateRef.current;
+    if (st.pointerId !== e.pointerId || !tabBarRef.current || !tabDroplet) return;
+    const dx = Math.abs(e.clientX - st.startX);
+    if (!st.scrubbing && dx > 8) {
+      st.scrubbing = true;
+      setIsTabScrubbing(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (!st.scrubbing) return;
+
+    const barRect = tabBarRef.current.getBoundingClientRect();
+    const minX = 4;
+    const maxX = Math.max(minX, barRect.width - tabDroplet.w - 4);
+    const nextX = Math.min(maxX, Math.max(minX, e.clientX - barRect.left - tabDroplet.w * 0.5));
+    setScrubDropletX(nextX);
+
+    const relCenterX = e.clientX - barRect.left;
+    const buttons = Array.from(
+      tabBarRef.current.querySelectorAll<HTMLElement>('[data-tab]')
+    );
+    for (const btn of buttons) {
+      const bx0 = btn.offsetLeft;
+      const bx1 = bx0 + btn.offsetWidth;
+      if (relCenterX >= bx0 && relCenterX <= bx1) {
+        const candidate = btn.getAttribute('data-tab') as AppTab | null;
+        if (candidate && candidate !== st.lastTab) {
+          st.lastTab = candidate;
+          audioManager.playButtonHum();
+          if (candidate === 'reading-room') setRoomInitialFocus(null);
+          setActiveTab(candidate);
+          setIsDropdownOpen(false);
+          setIsSettingsOpen(false);
+        }
+        break;
+      }
+    }
+  };
+
+  const handleTabBarPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = tabScrubStateRef.current;
+    if (st.pointerId !== e.pointerId) return;
+    st.pointerId = null;
+    if (st.scrubbing) {
+      st.scrubbing = false;
+      setIsTabScrubbing(false);
+      setScrubDropletX(null);
+    }
+  };
 
   return (
     <div
@@ -4020,7 +4107,7 @@ function MainShelfApp() {
             }}
             title="Library Collection"
             aria-label={`Library collection (${books.length} books)`}
-            className="hig-press"
+            className="hig-press lg-fresnel"
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -4043,12 +4130,12 @@ function MainShelfApp() {
               lineHeight: 1
             }}
           >
-            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{books.length}</span>
+            <KineticCounter value={books.length} />
           </button>
 
           {isDropdownOpen && !isTopBarLocked && (
             <div
-              className="lg-materialize"
+              className="lg-materialize lg-fresnel"
               onMouseLeave={() => setHighlightedBookId(null)}
               style={{
                 position: 'absolute',
@@ -4102,16 +4189,21 @@ function MainShelfApp() {
                 />
                 {dropdownSearch && (
                   <button
+                    type="button"
+                    aria-label="Clear search"
                     onClick={() => setDropdownSearch('')}
                     style={{
                       background: 'transparent',
                       border: 'none',
                       color: 'var(--lg-label-2)',
                       cursor: 'pointer',
-                      fontSize: 14
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 4
                     }}
                   >
-                    ✕
+                    <IconXMark size={13} />
                   </button>
                 )}
               </div>
@@ -4153,11 +4245,16 @@ function MainShelfApp() {
           )}
         </div>
 
-        {/* Center: Tab Switcher (Shelf · Room · Shelves) */}
+        {/* Center: Tab Switcher (Shelf · Room · Shelves) — Tap or Scrub Liquid Glass Lens */}
         <div
           ref={tabBarRef}
           role="tablist"
           aria-label="Sections"
+          className="lg-fresnel"
+          onPointerDown={handleTabBarPointerDown}
+          onPointerMove={handleTabBarPointerMove}
+          onPointerUp={handleTabBarPointerEnd}
+          onPointerCancel={handleTabBarPointerEnd}
           style={{
             position: 'relative',
             justifySelf: 'center',
@@ -4173,16 +4270,17 @@ function MainShelfApp() {
             borderRadius: 999,
             boxShadow: uiPillShadow,
             scale: isNavCompact ? '0.92' : undefined,
-            transition: 'scale 0.3s var(--lg-spring)'
+            transition: 'scale 0.3s var(--lg-spring)',
+            touchAction: 'none'
           }}
         >
           {tabDroplet && (
             <span
               aria-hidden="true"
-              className="lg-droplet"
+              className={`lg-droplet${isTabScrubbing ? ' is-scrubbing' : ''}`}
               style={{
                 width: tabDroplet.w,
-                transform: `translate3d(${tabDroplet.x}px, 0, 0)`,
+                transform: `translate3d(${scrubDropletX !== null ? scrubDropletX : tabDroplet.x}px, 0, 0)`,
                 ...(isFestiveSkin
                   ? {
                       background:
@@ -4325,7 +4423,7 @@ function MainShelfApp() {
           }}
           title="Add Book"
           aria-label="Add Book"
-          className="hig-press"
+          className="hig-press lg-fresnel"
           style={{
             justifySelf: 'end',
             height: 44,
@@ -4357,7 +4455,7 @@ function MainShelfApp() {
         (tableStage === 'reading-active' || tableStage === 'confirm-stop') &&
         tableSession && (
           <div
-            className="lg-materialize"
+            className="lg-materialize lg-fresnel"
             onClick={() => {
               audioManager.playButtonHum();
               setActiveTab('shelf');
@@ -4413,7 +4511,7 @@ function MainShelfApp() {
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               ) : (
-                <span style={{ fontSize: 12 }}>📖</span>
+                <IconBookClosed size={13} />
               )}
             </div>
 
@@ -4537,46 +4635,17 @@ function MainShelfApp() {
 
       {/* SETTINGS SUB-POPUPS: NOTIFICATIONS & UPDATE / BACKUP / RESTORE */}
       {settingsPopup && (
-        <div
-          className="hig-backdrop-enter"
-          onClick={() => {
+        <HigSwipeSheet
+          isMobile={isMobile}
+          zIndex={225}
+          maxWidth={364}
+          uiPillBorder={uiPillBorder}
+          ariaLabel={settingsPopup === 'notifications' ? 'Notifications' : 'Update and Backup'}
+          onClose={() => {
             audioManager.playButtonHum();
             setSettingsPopup(null);
           }}
-          onPointerDown={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 225,
-            background: 'var(--lg-scrim)',
-            backdropFilter: 'var(--lg-backdrop)',
-            WebkitBackdropFilter: 'var(--lg-backdrop)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding:
-              'calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 14px)'
-          }}
         >
-          <div
-            className="lg-materialize"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 356,
-              maxHeight:
-                'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
-              overflow: 'hidden',
-              background: 'var(--lg-sheet-surface)',
-              border: uiPillBorder,
-              borderRadius: 24,
-              boxShadow: 'var(--lg-shadow-float)',
-              color: 'var(--lg-label)',
-              display: 'flex',
-              flexDirection: 'column'
-            }}
-          >
             {/* Pinned Non-Scrolling Popup Header with Back-to-Settings & Close */}
             <div
               style={{
@@ -4584,7 +4653,7 @@ function MainShelfApp() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '15px 18px 11px',
+                padding: isMobile ? '8px 18px 11px' : '15px 18px 11px',
                 borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
               }}
             >
@@ -4599,14 +4668,12 @@ function MainShelfApp() {
                   aria-label="Back to Settings"
                   className="hig-press"
                   style={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     borderRadius: '50%',
-                    border: '1px solid rgba(var(--lg-ink), 0.16)',
-                    background: 'rgba(var(--lg-ink), 0.08)',
+                    border: '1px solid rgba(var(--lg-ink), 0.14)',
+                    background: 'rgba(var(--lg-ink), 0.07)',
                     color: 'var(--lg-label)',
-                    fontSize: 21,
-                    lineHeight: 1,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -4614,7 +4681,7 @@ function MainShelfApp() {
                     padding: 0
                   }}
                 >
-                  ‹
+                  <IconChevronLeft size={16} />
                 </button>
                 <span
                   style={{
@@ -4644,48 +4711,37 @@ function MainShelfApp() {
                 overflowY: 'auto',
                 overflowX: 'hidden',
                 WebkitOverflowScrolling: 'touch',
-                padding: '12px 18px 18px',
+                padding: '12px 16px 18px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 11
+                gap: 12
               }}
             >
 
             {settingsPopup === 'notifications' ? (
               <>
-                {/* Daily Streak Push Card */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '11px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 9
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
+                {/* Daily Streak Push Section (iOS insetGrouped) */}
+                <div className="hig-grouped-section">
+                  <div className="hig-grouped-row no-icon-divider">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 14, fontWeight: 600 }}>Daily Streak Push</span>
                       {streakStats.currentStreak > 0 && (
                         <span
                           style={{
-                            fontSize: 10,
+                            fontSize: 10.5,
                             fontWeight: 700,
-                            padding: '1px 6px',
+                            padding: '1.5px 6.5px',
                             borderRadius: 999,
                             background: 'rgba(227, 168, 97, 0.18)',
-                            color: 'var(--lg-warm-label)'
+                            color: 'var(--lg-warm-label)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            fontVariantNumeric: 'tabular-nums'
                           }}
                         >
-                          🔥 {streakStats.currentStreak}d
+                          <IconFlame size={11} />
+                          <span>{streakStats.currentStreak}d</span>
                         </span>
                       )}
                     </div>
@@ -4698,13 +4754,10 @@ function MainShelfApp() {
                   </div>
 
                   <div
+                    className="hig-grouped-row no-icon-divider"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
                       flexWrap: 'wrap',
-                      rowGap: 6,
-                      gap: 8
+                      rowGap: 6
                     }}
                   >
                     <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>Reminder time</span>
@@ -4718,11 +4771,11 @@ function MainShelfApp() {
                           }
                         }}
                         style={{
-                          height: 38,
+                          height: 36,
                           padding: '0 10px',
                           borderRadius: 10,
-                          border: '1px solid rgba(var(--lg-ink), 0.16)',
-                          background: 'rgba(var(--lg-ink), 0.07)',
+                          border: '1px solid rgba(var(--lg-ink), 0.14)',
+                          background: 'rgba(var(--lg-ink), 0.06)',
                           color: 'var(--lg-label)',
                           fontSize: 13,
                           fontVariantNumeric: 'tabular-nums',
@@ -4737,11 +4790,11 @@ function MainShelfApp() {
                           title="Sends in 6s so you can close the app or lock your phone"
                           className="hig-press"
                           style={{
-                            height: 38,
-                            padding: '0 12px',
+                            height: 36,
+                            padding: '0 11px',
                             borderRadius: 10,
-                            border: '1px solid rgba(var(--lg-ink), 0.16)',
-                            background: 'rgba(var(--lg-ink), 0.08)',
+                            border: '1px solid rgba(var(--lg-ink), 0.14)',
+                            background: 'rgba(var(--lg-ink), 0.07)',
                             color: 'var(--lg-label)',
                             fontSize: 11,
                             fontWeight: 600,
@@ -4754,14 +4807,7 @@ function MainShelfApp() {
                     </div>
                   </div>
 
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8
-                    }}
-                  >
+                  <div className="hig-grouped-row no-icon-divider">
                     <span style={{ fontSize: 13, color: 'var(--lg-label-2)' }}>
                       Skip if already read today
                     </span>
@@ -4780,7 +4826,8 @@ function MainShelfApp() {
                   {pushStatusMsg && (
                     <div
                       style={{
-                        fontSize: 10.5,
+                        padding: '0 13px 10px',
+                        fontSize: 11,
                         color: pushStatusMsg.startsWith('✓') ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
                         lineHeight: 1.32
                       }}
@@ -4991,111 +5038,68 @@ function MainShelfApp() {
                   );
                 })()}
 
-                {/* Lock Screen Live Activity Card (iOS & Android) */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '10px 12px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>Lock Screen Live Activity</div>
-                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
-                      Book cover &amp; live timer/stopwatch bar on Lock Screen
+                {/* Grouped System Alerts Section (Lock Screen Live Activity, Timer Alarm & Milestones) */}
+                <div className="hig-grouped-section">
+                  <div className="hig-grouped-row no-icon-divider">
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>Lock Screen Live Activity</div>
+                      <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
+                        Book cover &amp; live timer bar on Lock Screen
+                      </div>
                     </div>
+                    <HigSwitch
+                      checked={notifPrefs.liveActivityEnabled !== false}
+                      ariaLabel="Lock Screen Live Activity"
+                      onChange={() => {
+                        audioManager.playButtonHum();
+                        const next = !(notifPrefs.liveActivityEnabled !== false);
+                        handleUpdateNotifPrefs({ liveActivityEnabled: next });
+                        if (!next) {
+                          liveReadingActivity.stop();
+                        }
+                      }}
+                    />
                   </div>
-                  <HigSwitch
-                    checked={notifPrefs.liveActivityEnabled !== false}
-                    ariaLabel="Lock Screen Live Activity"
-                    onChange={() => {
-                      audioManager.playButtonHum();
-                      const next = !(notifPrefs.liveActivityEnabled !== false);
-                      handleUpdateNotifPrefs({ liveActivityEnabled: next });
-                      if (!next) {
-                        liveReadingActivity.stop();
-                      }
-                    }}
-                  />
-                </div>
 
-                {/* Timer 00:00 Alarm Card */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '10px 12px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>Timer Alarm</div>
-                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
-                      Library chime &amp; +5m / +10m banner at 00:00
+                  <div className="hig-grouped-row no-icon-divider">
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>Timer Alarm</div>
+                      <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
+                        Library chime &amp; +5m / +10m banner at 00:00
+                      </div>
                     </div>
+                    <HigSwitch
+                      checked={notifPrefs.timerAlarmEnabled}
+                      ariaLabel="Timer Alarm"
+                      onChange={() => {
+                        audioManager.playButtonHum();
+                        handleUpdateNotifPrefs({ timerAlarmEnabled: !notifPrefs.timerAlarmEnabled });
+                      }}
+                    />
                   </div>
-                  <HigSwitch
-                    checked={notifPrefs.timerAlarmEnabled}
-                    ariaLabel="Timer Alarm"
-                    onChange={() => {
-                      audioManager.playButtonHum();
-                      handleUpdateNotifPrefs({ timerAlarmEnabled: !notifPrefs.timerAlarmEnabled });
-                    }}
-                  />
-                </div>
 
-                {/* Streak & Goal Alerts Card */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '10px 12px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>Streak &amp; Goal Alerts</div>
-                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
-                      Celebrate streak days &amp; weekly goals
+                  <div className="hig-grouped-row no-icon-divider">
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>Streak &amp; Goal Alerts</div>
+                      <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 2 }}>
+                        Celebrate streak days &amp; weekly goals
+                      </div>
                     </div>
+                    <HigSwitch
+                      checked={notifPrefs.milestonesEnabled}
+                      ariaLabel="Streak and Goal Alerts"
+                      onChange={() => {
+                        audioManager.playButtonHum();
+                        handleUpdateNotifPrefs({ milestonesEnabled: !notifPrefs.milestonesEnabled });
+                      }}
+                    />
                   </div>
-                  <HigSwitch
-                    checked={notifPrefs.milestonesEnabled}
-                    ariaLabel="Streak and Goal Alerts"
-                    onChange={() => {
-                      audioManager.playButtonHum();
-                      handleUpdateNotifPrefs({ milestonesEnabled: !notifPrefs.milestonesEnabled });
-                    }}
-                  />
                 </div>
               </>
             ) : (
               <>
-                {/* App Update Card */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '11px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 9
-                  }}
-                >
+                {/* App Update Section */}
+                <div className="hig-grouped-section" style={{ padding: '11px 13px', gap: 9 }}>
                   <div
                     style={{
                       display: 'flex',
@@ -5103,16 +5107,17 @@ function MainShelfApp() {
                       justifyContent: 'space-between'
                     }}
                   >
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label)' }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--lg-label)' }}>
                       Current Version
                     </span>
                     <span
                       style={{
-                        fontSize: 10.5,
+                        fontSize: 11,
                         fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
                         color: 'var(--lg-label-2)',
                         background: 'rgba(var(--lg-ink), 0.08)',
-                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        border: '1px solid rgba(var(--lg-ink), 0.12)',
                         padding: '2px 8px',
                         borderRadius: 999
                       }}
@@ -5133,7 +5138,7 @@ function MainShelfApp() {
                       border: '1px solid rgba(132, 169, 140, 0.42)',
                       background: 'rgba(132, 169, 140, 0.20)',
                       color: 'var(--lg-accent-label)',
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: 600,
                       cursor: isForceUpdating ? 'default' : 'pointer',
                       display: 'flex',
@@ -5147,34 +5152,25 @@ function MainShelfApp() {
                   </button>
                 </div>
 
-                {/* Backup & Restore Card */}
-                <div
-                  style={{
-                    background: 'rgba(var(--lg-ink), 0.045)',
-                    border: '1px solid rgba(var(--lg-ink), 0.10)',
-                    borderRadius: 14,
-                    padding: '11px 12px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8
-                  }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--lg-label)' }}>
+                {/* Backup & Restore Section */}
+                <div className="hig-grouped-section" style={{ padding: '11px 13px', gap: 9 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--lg-label)' }}>
                     Local Library Backup
                   </div>
 
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       onClick={handleExportShelfBackup}
+                      className="hig-press"
                       style={{
                         flex: 1,
                         minHeight: 44,
                         padding: '0 12px',
                         borderRadius: 12,
-                        border: '1px solid rgba(var(--lg-ink), 0.16)',
-                        background: 'rgba(var(--lg-ink), 0.08)',
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        background: 'rgba(var(--lg-ink), 0.07)',
                         color: 'var(--lg-label)',
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: 600,
                         cursor: 'pointer',
                         display: 'flex',
@@ -5192,15 +5188,16 @@ function MainShelfApp() {
                         audioManager.playButtonHum();
                         backupFileInputRef.current?.click();
                       }}
+                      className="hig-press"
                       style={{
                         flex: 1,
                         minHeight: 44,
                         padding: '0 12px',
                         borderRadius: 12,
-                        border: '1px solid rgba(var(--lg-ink), 0.16)',
-                        background: 'rgba(var(--lg-ink), 0.08)',
+                        border: '1px solid rgba(var(--lg-ink), 0.14)',
+                        background: 'rgba(var(--lg-ink), 0.07)',
                         color: 'var(--lg-label)',
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: 600,
                         cursor: 'pointer',
                         display: 'flex',
@@ -5230,14 +5227,13 @@ function MainShelfApp() {
               </>
             )}
             </div>
-          </div>
-        </div>
+        </HigSwipeSheet>
       )}
 
       {/* FLOATING TIMER ALARM & STREAK/GOAL MILESTONE BANNER */}
       {floatingAlertBanner && (
         <div
-          className="lg-materialize"
+          className="lg-materialize lg-fresnel"
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
@@ -5392,6 +5388,7 @@ function MainShelfApp() {
             !isHoldingPlacingBook &&
             onboardingCameraStage !== 'browse-tour' && (
             <div
+              className="lg-fresnel"
               onClick={() => {
                 audioManager.playDeepSoftWhoosh();
                 setSelectedId(browsedBook.id!);
@@ -5441,6 +5438,7 @@ function MainShelfApp() {
           {isHoldingPlacingBook &&
             (placementMode === 'dpad' || !isMobile || !isDraggingShelf) && (
             <div
+              className="lg-fresnel"
               style={{
                 position: 'absolute',
                 top: 'calc(env(safe-area-inset-top, 0px) + 22px)',
@@ -5697,16 +5695,15 @@ function MainShelfApp() {
                   }
                 }}
                 title="Cancel Placement"
+                aria-label="Cancel Placement"
                 className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
                   background: 'rgba(var(--lg-destructive-rgb), 0.16)',
                   border: '1px solid rgba(248, 113, 113, 0.48)',
-                  color: 'var(--lg-destructive)',
-                  fontSize: 20,
-                  fontWeight: 700
+                  color: 'var(--lg-destructive)'
                 }}
               >
-                ✕
+                <IconXMark size={19} strokeWidth={2.35} />
               </button>
             </div>
           )}
@@ -5734,11 +5731,12 @@ function MainShelfApp() {
               {isBrowseMode && sortedBooks.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, maxWidth: '92vw' }}>
                   <div
+                    className="lg-fresnel"
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 8,
-                      padding: '6px 14px',
+                      gap: 6,
+                      padding: '6px 12px',
                       background: uiPillBg,
                       backdropFilter: 'var(--lg-backdrop-strong)',
                       WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
@@ -5750,66 +5748,78 @@ function MainShelfApp() {
                     }}
                   >
                     <button
+                      type="button"
+                      aria-label="Previous book"
                       onClick={() => {
                         audioManager.playButtonHum();
                         setBrowseFloat((prev) => Math.max(0, Math.round(prev) - 1));
                       }}
+                      className="hig-press"
                       style={{
                         background: 'transparent',
                         border: 'none',
                         color: 'var(--lg-label)',
                         cursor: 'pointer',
-                        fontSize: 20,
-                        lineHeight: 1,
-                        width: 36,
-                        height: 40,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 34,
+                        height: 38,
                         padding: 0,
                         opacity: activeBrowseIndex > 0 ? 0.95 : 0.3
                       }}
                     >
-                      ‹
+                      <IconChevronLeft size={17} />
                     </button>
 
-                    <input
-                      type="range"
-                      className="browse-slider"
-                      min={0}
-                      max={Math.max(0, sortedBooks.length - 1)}
-                      step={0.01}
-                      value={clampedBrowseFloat}
-                      onChange={(e) => handleBrowseSliderInput(parseFloat(e.target.value))}
-                      style={{ flex: 1 }}
-                    />
+                    <div className="lg-capsule-slider-wrap" style={{ flex: 1, padding: 0 }}>
+                      <input
+                        type="range"
+                        className="browse-slider"
+                        min={0}
+                        max={Math.max(0, sortedBooks.length - 1)}
+                        step={0.01}
+                        value={clampedBrowseFloat}
+                        onChange={(e) => handleBrowseSliderInput(parseFloat(e.target.value))}
+                        style={{ flex: 1 }}
+                      />
+                    </div>
 
                     <button
+                      type="button"
+                      aria-label="Next book"
                       onClick={() => {
                         audioManager.playButtonHum();
                         setBrowseFloat((prev) =>
                           Math.min(sortedBooks.length - 1, Math.round(prev) + 1)
                         );
                       }}
+                      className="hig-press"
                       style={{
                         background: 'transparent',
                         border: 'none',
                         color: 'var(--lg-label)',
                         cursor: 'pointer',
-                        fontSize: 20,
-                        lineHeight: 1,
-                        width: 36,
-                        height: 40,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 34,
+                        height: 38,
                         padding: 0,
                         opacity: activeBrowseIndex < sortedBooks.length - 1 ? 0.95 : 0.3
                       }}
                     >
-                      ›
+                      <IconChevronRight size={17} />
                     </button>
                   </div>
 
                   <div
+                    className="lg-fresnel"
                     style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: '50%',
+                      minWidth: 40,
+                      height: 40,
+                      padding: '0 8px',
+                      borderRadius: 999,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -5821,10 +5831,17 @@ function MainShelfApp() {
                       color: 'var(--lg-label)',
                       fontSize: 11,
                       fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
                       flexShrink: 0
                     }}
                   >
-                    {sortedBooks.length === 0 ? '0' : `${activeBrowseIndex + 1}/${sortedBooks.length}`}
+                    <KineticCounter
+                      value={
+                        sortedBooks.length === 0
+                          ? '0'
+                          : `${activeBrowseIndex + 1}/${sortedBooks.length}`
+                      }
+                    />
                   </div>
                 </div>
               )}
@@ -5859,7 +5876,7 @@ function MainShelfApp() {
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'center',
-                    transition: 'all 0.2s ease'
+                    transition: 'border-color 0.2s ease'
                   }}
                 >
                   <div
@@ -5869,7 +5886,7 @@ function MainShelfApp() {
                       borderRadius: '50%',
                       background: isBrowseMode ? 'var(--lg-label)' : 'rgba(var(--lg-ink), 0.68)',
                       boxShadow: isBrowseMode ? '0 0 8px #ffffff' : 'none',
-                      transition: 'all 0.2s ease'
+                      transition: 'background-color 0.2s ease, box-shadow 0.2s ease'
                     }}
                   />
                 </div>
@@ -5959,7 +5976,7 @@ function MainShelfApp() {
                   </svg>
                 </button>
 
-                {/* 2. Center Info ('i') Button */}
+                {/* 2. Center Info Button (Cohesive 1.9px SF Vector Icon) */}
                 <button
                   onClick={() => {
                     audioManager.playButtonHum();
@@ -5967,6 +5984,7 @@ function MainShelfApp() {
                     setShowDetailsSheet(!showDetailsSheet);
                   }}
                   title="Book Info"
+                  aria-label="Book Info"
                   className="lg-glass-btn" style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
@@ -5977,13 +5995,10 @@ function MainShelfApp() {
                       : uiPillBorder,
                     boxShadow: showDetailsSheet
                       ? 'var(--lg-shadow-selected)'
-                      : uiPillShadow,
-                    fontSize: 21,
-                    fontStyle: 'italic',
-                    fontWeight: 700
+                      : uiPillShadow
                   }}
                 >
-                  i
+                  <IconInfo size={22} />
                 </button>
 
                 {/* 3. Exit Spotlight */}
@@ -5997,18 +6012,17 @@ function MainShelfApp() {
                     setIsActionMenuOpen(false);
                   }}
                   title="Return to Shelf"
+                  aria-label="Return to Shelf"
                   className="lg-glass-btn" style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
                     height: 54,
                     background: 'rgba(var(--lg-destructive-rgb), 0.16)',
                     border: '1px solid rgba(248, 113, 113, 0.45)',
-                    color: 'var(--lg-destructive)',
-                    fontSize: 20,
-                    fontWeight: 700
+                    color: 'var(--lg-destructive)'
                   }}
                 >
-                  ✕
+                  <IconXMark size={19} strokeWidth={2.35} />
                 </button>
               </div>
 
@@ -6043,7 +6057,7 @@ function MainShelfApp() {
               {/* Side Action Popup Menu */}
               {isActionMenuOpen && (
                 <div
-                  className="lg-materialize seamless-glass-scroll"
+                  className="lg-materialize lg-fresnel seamless-glass-scroll"
                   onPointerDown={(e) => e.stopPropagation()}
                   style={{
                     position: 'absolute',
@@ -7747,6 +7761,7 @@ function MainShelfApp() {
                 ) : (
                   /* Stop Confirmation / Timer 00:00 Alarm Prompt Below Book */
                   <div
+                    className="lg-fresnel"
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -7768,12 +7783,20 @@ function MainShelfApp() {
                         fontSize: 13,
                         fontWeight: 600,
                         color: 'var(--lg-label)',
-                        whiteSpace: 'nowrap'
+                        whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6
                       }}
                     >
-                      {timerAlarmTriggered && chronoMode === 'timer'
-                        ? '🔔 Time is up!'
-                        : 'Stopped reading?'}
+                      {timerAlarmTriggered && chronoMode === 'timer' ? (
+                        <>
+                          <IconBell size={14} />
+                          <span>Time is up!</span>
+                        </>
+                      ) : (
+                        'Stopped reading?'
+                      )}
                     </span>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -7961,7 +7984,7 @@ function MainShelfApp() {
 
           {isSettingsOpen && (
             <div
-              className="lg-materialize"
+              className="lg-materialize lg-fresnel"
               onPointerDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
               style={{
@@ -7970,8 +7993,8 @@ function MainShelfApp() {
                 bottom: isMobile ? mobileBottomInset(76) : 94,
                 left: isMobile ? 16 : 'auto',
                 right: isMobile ? 16 : 32,
-                width: isMobile ? 'auto' : 296,
-                maxWidth: isMobile ? 344 : 304,
+                width: isMobile ? 'auto' : 304,
+                maxWidth: isMobile ? 352 : 308,
                 margin: isMobile ? '0 auto' : 0,
                 maxHeight: isMobile
                   ? 'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--vv-bottom-offset, 0px) - 148px)'
@@ -7995,22 +8018,23 @@ function MainShelfApp() {
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  padding: '13px 14px 10px',
-                  borderBottom: '1px solid rgba(var(--lg-ink), 0.08)'
+                  padding: '13px 15px 10px',
+                  borderBottom: '1px solid rgba(var(--lg-ink), 0.075)'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <AppLogoBadge size={26} />
-                  <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em' }}>
+                  <AppLogoBadge size={26} isLight={isLight} />
+                  <span style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.018em' }}>
                     Settings
                   </span>
                   <span
                     style={{
                       fontSize: 10,
                       fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
                       color: 'var(--lg-label-2)',
                       background: 'rgba(var(--lg-ink), 0.07)',
-                      border: '1px solid rgba(var(--lg-ink), 0.12)',
+                      border: '1px solid rgba(var(--lg-ink), 0.11)',
                       padding: '1px 6px',
                       borderRadius: 999
                     }}
@@ -8042,129 +8066,22 @@ function MainShelfApp() {
                   WebkitOverflowScrolling: 'touch',
                   touchAction: 'pan-y',
                   overscrollBehavior: 'contain',
-                  padding: '10px 12px 14px',
+                  padding: '11px 12px 14px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 10
+                  gap: 11
                 }}
               >
-
-              <div
-                style={{
-                  background: isFestiveSkin
-                    ? 'rgba(164, 58, 48, 0.12)'
-                    : 'rgba(var(--lg-ink), 0.04)',
-                  border: isFestiveSkin
-                    ? '1px solid rgba(223, 180, 106, 0.28)'
-                    : '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  padding: '5px 8px 5px 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}
-              >
-                <span
+              {/* Section 1: Shelf & Appearance (iOS insetGrouped — zero nested row borders) */}
+              <div className="hig-grouped-section">
+                <div
+                  className="hig-grouped-row"
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    fontSize: 14,
-                    fontWeight: 600
-                  }}
-                >
-                  <IconSparkles size={16} />
-                  Festive Skin
-                </span>
-                <HigSwitch
-                  checked={isFestiveSkin}
-                  ariaLabel="Festive Skin"
-                  onChange={() => {
-                    audioManager.playButtonHum();
-                    const next = !isFestiveSkin;
-                    setIsFestiveSkin(next);
-                    persistFestiveSkinEnabled(next);
-                  }}
-                />
-              </div>
-
-              <div
-                style={{
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  padding: '5px 8px 5px 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>Book Tilt</div>
-                  <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 1 }}>
-                    Lean end book against holder
-                  </div>
-                </div>
-                <HigSwitch
-                  checked={bookTiltEnabled}
-                  ariaLabel="Book Tilt"
-                  onChange={() => {
-                    audioManager.playButtonHum();
-                    const next = !bookTiltEnabled;
-                    setBookTiltEnabled(next);
-                    if (next) {
-                      setRelaxedRows({});
-                    }
-                    try {
-                      localStorage.setItem('books_v3_tilt_enabled', next ? '1' : '0');
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                />
-              </div>
-
-              {/* Expandable Adaptive Device Graphics Button */}
-              <div
-                ref={graphicsSectionRef}
-                style={{
-                  flexShrink: 0,
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  overflow: 'hidden'
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    setIsGraphicsExpanded((prev) => {
-                      const next = !prev;
-                      if (next) {
-                        window.setTimeout(() => {
-                          graphicsSectionRef.current?.scrollIntoView({
-                            block: 'nearest',
-                            behavior: 'smooth'
-                          });
-                        }, 30);
-                      }
-                      return next;
-                    });
-                  }}
-                  style={{
-                    width: '100%',
-                    background: 'transparent',
-                    border: 'none',
-                    minHeight: 48,
-                    padding: '0 13px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    color: 'var(--lg-label)',
-                    cursor: 'pointer',
-                    touchAction: 'manipulation',
-                    textAlign: 'left'
+                    background: isFestiveSkin
+                      ? isLight
+                        ? 'rgba(53, 122, 75, 0.07)'
+                        : 'rgba(164, 58, 48, 0.11)'
+                      : 'transparent'
                   }}
                 >
                   <span
@@ -8176,113 +8093,327 @@ function MainShelfApp() {
                       fontWeight: 600
                     }}
                   >
-                    <IconShelf3D size={16} />
-                    Graphics
+                    <IconSparkles size={16} />
+                    Festive Skin
+                  </span>
+                  <HigSwitch
+                    checked={isFestiveSkin}
+                    isLight={isLight}
+                    ariaLabel="Festive Skin"
+                    onChange={() => {
+                      audioManager.playButtonHum();
+                      const next = !isFestiveSkin;
+                      setIsFestiveSkin(next);
+                      persistFestiveSkinEnabled(next);
+                    }}
+                  />
+                </div>
+
+                <div className="hig-grouped-row no-icon-divider">
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>Book Tilt</div>
+                    <div style={{ fontSize: 12, color: 'var(--lg-label-2)', marginTop: 1 }}>
+                      Lean end book against holder
+                    </div>
+                  </div>
+                  <HigSwitch
+                    checked={bookTiltEnabled}
+                    isLight={isLight}
+                    ariaLabel="Book Tilt"
+                    onChange={() => {
+                      audioManager.playButtonHum();
+                      const next = !bookTiltEnabled;
+                      setBookTiltEnabled(next);
+                      if (next) {
+                        setRelaxedRows({});
+                      }
+                      try {
+                        localStorage.setItem('books_v3_tilt_enabled', next ? '1' : '0');
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  />
+                </div>
+
+                {/* Expandable Adaptive Device Graphics Row */}
+                <div
+                  ref={graphicsSectionRef}
+                  className="hig-grouped-row"
+                  style={{
+                    flexDirection: 'column',
+                    alignItems: 'stretch',
+                    padding: 0,
+                    gap: 0
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioManager.playButtonHum();
+                      setIsGraphicsExpanded((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          window.setTimeout(() => {
+                            graphicsSectionRef.current?.scrollIntoView({
+                              block: 'nearest',
+                              behavior: 'smooth'
+                            });
+                          }, 30);
+                        }
+                        return next;
+                      });
+                    }}
+                    style={{
+                      width: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      minHeight: 48,
+                      padding: '0 12px 0 13px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      color: 'var(--lg-label)',
+                      cursor: 'pointer',
+                      touchAction: 'manipulation',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 9,
+                        fontSize: 14,
+                        fontWeight: 600
+                      }}
+                    >
+                      <IconShelf3D size={16} />
+                      Graphics
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          padding: '1.5px 7.5px',
+                          borderRadius: 999,
+                          background: 'rgba(var(--lg-ink), 0.075)',
+                          color: 'var(--lg-label-2)'
+                        }}
+                      >
+                        {graphicsPref === 'auto'
+                          ? `Auto (${effectiveQualityTier === 'high' ? 'High' : effectiveQualityTier === 'balanced' ? 'Med' : 'Fast'})`
+                          : effectiveQualityTier === 'high'
+                          ? 'High'
+                          : effectiveQualityTier === 'balanced'
+                          ? 'Med'
+                          : 'Fast'}
+                      </span>
+                      <span
+                        style={{
+                          color: 'var(--lg-label-2)',
+                          display: 'inline-flex',
+                          transform: isGraphicsExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
+                          transition: 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)'
+                        }}
+                      >
+                        <IconChevronRight size={14} />
+                      </span>
+                    </div>
+                  </button>
+
+                  {isGraphicsExpanded && (
+                    <div
+                      style={{
+                        padding: '0 12px 11px',
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, 1fr)',
+                        gap: 5
+                      }}
+                    >
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'low', label: 'Fast' },
+                          { id: 'balanced', label: 'Med' },
+                          { id: 'high', label: 'High' }
+                        ] as Array<{ id: GraphicsPreference; label: string }>
+                      ).map((opt) => {
+                        const active = graphicsPref === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="hig-press"
+                            onClick={() => {
+                              audioManager.playButtonHum();
+                              setGraphicsPref(opt.id);
+                              saveGraphicsPreference(opt.id);
+                              if (opt.id === 'auto') {
+                                const detected = detectHardwareQualityTier();
+                                setAutoQualityTier(detected);
+                                setGlobalActiveQualityTier(detected);
+                              } else {
+                                setGlobalActiveQualityTier(opt.id);
+                              }
+                            }}
+                            style={{
+                              minHeight: 38,
+                              padding: 0,
+                              borderRadius: 9,
+                              border: active
+                                ? '1px solid rgba(132, 169, 140, 0.5)'
+                                : '1px solid rgba(var(--lg-ink), 0.12)',
+                              background: active ? 'rgba(132, 169, 140, 0.22)' : 'rgba(var(--lg-ink), 0.035)',
+                              color: active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              touchAction: 'manipulation',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 2: Audio & Tactile Controls */}
+              <div className="hig-grouped-section">
+                <div
+                  className="hig-grouped-row"
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, paddingBottom: 8 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 9,
+                        fontSize: 14,
+                        fontWeight: 600
+                      }}
+                    >
+                      <IconSpeaker size={16} high={bgMusicEnabled} />
+                      Ambience
+                    </span>
+                    <HigSwitch
+                      checked={bgMusicEnabled}
+                      isLight={isLight}
+                      ariaLabel="Ambience"
+                      onChange={() => {
+                        audioManager.playButtonHum();
+                        const next = !bgMusicEnabled;
+                        setBgMusicEnabled(next);
+                        audioManager.setBgEnabled(next);
+                      }}
+                    />
+                  </div>
+                  <FluidVolumeSlider
+                    ariaLabel="Ambience volume"
+                    disabled={!bgMusicEnabled}
+                    value={bgMusicVolume}
+                    onLiveChange={(val) => audioManager.setBgVolume(val)}
+                    onCommit={(val) => setBgMusicVolume(val)}
+                  />
+                </div>
+
+                <div
+                  className="hig-grouped-row"
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, paddingBottom: 8 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 9,
+                        fontSize: 14,
+                        fontWeight: 600
+                      }}
+                    >
+                      <IconSpeaker size={16} high={sfxEnabled} />
+                      Effects
+                    </span>
+                    <HigSwitch
+                      checked={sfxEnabled}
+                      isLight={isLight}
+                      ariaLabel="Sound Effects"
+                      onChange={() => {
+                        audioManager.playButtonHum();
+                        const next = !sfxEnabled;
+                        setSfxEnabled(next);
+                        audioManager.setSfxEnabled(next);
+                      }}
+                    />
+                  </div>
+                  <FluidVolumeSlider
+                    ariaLabel="Sound effects volume"
+                    disabled={!sfxEnabled}
+                    value={sfxVolume}
+                    onLiveChange={(val) => audioManager.setSfxVolume(val)}
+                    onCommit={(val) => setSfxVolume(val)}
+                  />
+                </div>
+              </div>
+
+              {/* Section 3: Library, Alerts & Tour */}
+              <div className="hig-grouped-section">
+                <button
+                  type="button"
+                  className="hig-grouped-row"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    setIsSettingsOpen(false);
+                    setSettingsPopup('notifications');
+                  }}
+                >
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 9,
+                      fontSize: 14,
+                      fontWeight: 600
+                    }}
+                  >
+                    <IconBell size={16} />
+                    Notifications
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        padding: '1px 7px',
-                        borderRadius: 999,
-                        background: 'rgba(var(--lg-ink), 0.08)',
-                        border: '1px solid rgba(var(--lg-ink), 0.12)',
-                        color: 'var(--lg-label-2)'
-                      }}
-                    >
-                      {graphicsPref === 'auto'
-                        ? `Auto (${effectiveQualityTier === 'high' ? 'High' : effectiveQualityTier === 'balanced' ? 'Med' : 'Fast'})`
-                        : effectiveQualityTier === 'high'
-                        ? 'High'
-                        : effectiveQualityTier === 'balanced'
-                        ? 'Med'
-                        : 'Fast'}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 14,
-                        color: 'var(--lg-label-2)',
-                        lineHeight: 1,
-                        display: 'inline-block',
-                        transform: isGraphicsExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
-                        transition: 'transform 0.18s ease'
-                      }}
-                    >
-                      ›
+                    {hasAnyEnabledPushReminder(notifPrefs, allBooks) && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          padding: '1.5px 7px',
+                          borderRadius: 999,
+                          background: 'rgba(132, 169, 140, 0.22)',
+                          color: 'var(--lg-accent-label)'
+                        }}
+                      >
+                        Push ON
+                      </span>
+                    )}
+                    <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex' }}>
+                      <IconChevronRight size={14} />
                     </span>
                   </div>
                 </button>
 
-                {isGraphicsExpanded && (
-                  <div
-                    style={{
-                      padding: '0 11px 10px',
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(4, 1fr)',
-                      gap: 5
-                    }}
-                  >
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'low', label: 'Fast' },
-                        { id: 'balanced', label: 'Med' },
-                        { id: 'high', label: 'High' }
-                      ] as Array<{ id: GraphicsPreference; label: string }>
-                    ).map((opt) => {
-                      const active = graphicsPref === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            audioManager.playButtonHum();
-                            setGraphicsPref(opt.id);
-                            saveGraphicsPreference(opt.id);
-                            if (opt.id === 'auto') {
-                              const detected = detectHardwareQualityTier();
-                              setAutoQualityTier(detected);
-                              setGlobalActiveQualityTier(detected);
-                            } else {
-                              setGlobalActiveQualityTier(opt.id);
-                            }
-                          }}
-                          style={{
-                            minHeight: 40,
-                            padding: 0,
-                            borderRadius: 9,
-                            border: active
-                              ? '1px solid rgba(132, 169, 140, 0.52)'
-                              : '1px solid rgba(var(--lg-ink), 0.14)',
-                            background: active ? 'rgba(132, 169, 140, 0.25)' : 'transparent',
-                            color: active ? 'var(--lg-accent-label)' : 'var(--lg-label-2)',
-                            fontSize: 11.5,
-                            fontWeight: 600,
-                            touchAction: 'manipulation',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div
-                style={{
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  padding: '5px 8px 5px 13px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="hig-grouped-row"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    setIsSettingsOpen(false);
+                    setSettingsPopup('data-update');
+                  }}
+                >
                   <span
                     style={{
                       display: 'inline-flex',
@@ -8292,41 +8423,19 @@ function MainShelfApp() {
                       fontWeight: 600
                     }}
                   >
-                    <IconSpeaker size={16} high={bgMusicEnabled} />
-                    Ambience
+                    <IconSyncUpdate size={16} />
+                    Update &amp; Backup
                   </span>
-                  <HigSwitch
-                    checked={bgMusicEnabled}
-                    ariaLabel="Ambience"
-                    onChange={() => {
-                      audioManager.playButtonHum();
-                      const next = !bgMusicEnabled;
-                      setBgMusicEnabled(next);
-                      audioManager.setBgEnabled(next);
-                    }}
-                  />
-                </div>
-                <FluidVolumeSlider
-                  ariaLabel="Ambience volume"
-                  disabled={!bgMusicEnabled}
-                  value={bgMusicVolume}
-                  onLiveChange={(val) => audioManager.setBgVolume(val)}
-                  onCommit={(val) => setBgMusicVolume(val)}
-                />
-              </div>
+                  <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex' }}>
+                    <IconChevronRight size={14} />
+                  </span>
+                </button>
 
-              <div
-                style={{
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  padding: '5px 8px 5px 13px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="hig-grouped-row"
+                  onClick={handleStartOnboardingReplay}
+                >
                   <span
                     style={{
                       display: 'inline-flex',
@@ -8336,154 +8445,14 @@ function MainShelfApp() {
                       fontWeight: 600
                     }}
                   >
-                    <IconSpeaker size={16} high={sfxEnabled} />
-                    Effects
+                    <IconSparkles size={16} />
+                    Welcome Tour
                   </span>
-                  <HigSwitch
-                    checked={sfxEnabled}
-                    ariaLabel="Sound Effects"
-                    onChange={() => {
-                      audioManager.playButtonHum();
-                      const next = !sfxEnabled;
-                      setSfxEnabled(next);
-                      audioManager.setSfxEnabled(next);
-                    }}
-                  />
-                </div>
-                <FluidVolumeSlider
-                  ariaLabel="Sound effects volume"
-                  disabled={!sfxEnabled}
-                  value={sfxVolume}
-                  onLiveChange={(val) => audioManager.setSfxVolume(val)}
-                  onCommit={(val) => setSfxVolume(val)}
-                />
+                  <span style={{ color: 'var(--lg-label-2)', display: 'inline-flex' }}>
+                    <IconChevronRight size={14} />
+                  </span>
+                </button>
               </div>
-
-              {/* Single Button -> Notifications Popup */}
-              <button
-                className="hig-press"
-                onClick={() => {
-                  audioManager.playButtonHum();
-                  setIsSettingsOpen(false);
-                  setSettingsPopup('notifications');
-                }}
-                style={{
-                  width: '100%',
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  minHeight: 48,
-                  padding: '0 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  color: 'var(--lg-label)',
-                  cursor: 'pointer',
-                  textAlign: 'left'
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    fontSize: 14,
-                    fontWeight: 600
-                  }}
-                >
-                  <IconBell size={16} />
-                  Notifications
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {hasAnyEnabledPushReminder(notifPrefs, allBooks) && (
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        padding: '1px 7px',
-                        borderRadius: 999,
-                        background: 'rgba(132, 169, 140, 0.24)',
-                        color: 'var(--lg-accent-label)'
-                      }}
-                    >
-                      Push ON
-                    </span>
-                  )}
-                  <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
-                </div>
-              </button>
-
-              {/* Single Button -> Update / Backup / Restore Popup */}
-              <button
-                className="hig-press"
-                onClick={() => {
-                  audioManager.playButtonHum();
-                  setIsSettingsOpen(false);
-                  setSettingsPopup('data-update');
-                }}
-                style={{
-                  width: '100%',
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  minHeight: 48,
-                  padding: '0 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  color: 'var(--lg-label)',
-                  cursor: 'pointer',
-                  textAlign: 'left'
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    fontSize: 14,
-                    fontWeight: 600
-                  }}
-                >
-                  <IconSyncUpdate size={16} />
-                  Update &amp; Backup
-                </span>
-                <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
-              </button>
-
-              {/* Replay First-Time Welcome Tour */}
-              <button
-                className="hig-press"
-                onClick={handleStartOnboardingReplay}
-                style={{
-                  width: '100%',
-                  background: 'rgba(var(--lg-ink), 0.04)',
-                  border: '1px solid rgba(var(--lg-ink), 0.10)',
-                  borderRadius: 12,
-                  minHeight: 48,
-                  padding: '0 13px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  color: 'var(--lg-label)',
-                  cursor: 'pointer',
-                  textAlign: 'left'
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    fontSize: 14,
-                    fontWeight: 600
-                  }}
-                >
-                  <IconSparkles size={16} />
-                  Welcome Tour
-                </span>
-                <span style={{ fontSize: 15, color: 'var(--lg-label-2)', lineHeight: 1 }}>›</span>
-              </button>
               </div>
             </div>
           )}
@@ -8506,7 +8475,7 @@ function MainShelfApp() {
               boxShadow: isSettingsOpen
                 ? 'var(--lg-shadow-selected)'
                 : uiPillShadow,
-              transform: isSettingsOpen ? 'scale(1.05)' : 'scale(1.0)',
+              transform: isSettingsOpen ? 'scale(1.05) rotate(36deg)' : 'scale(1.0) rotate(0deg)',
               zIndex: 55
             }}
           >
@@ -8989,6 +8958,7 @@ function MainShelfApp() {
       <UserAccountModal
         isOpen={isAccountModalOpen}
         isLight={isLight}
+        isMobile={isMobile}
         uiPillBorder={uiPillBorder}
         authSnapshot={cloudAuth}
         initialTab={accountModalInitialTab}

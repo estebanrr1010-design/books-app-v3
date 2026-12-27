@@ -57,24 +57,24 @@ export function getHigThemeTokens(
       navGlassBg: isLowGlass ? 'rgba(247, 243, 236, 0.96)' : 'var(--lg-glass)',
       sheetGlassBg: 'var(--lg-glass-thick)',
       popoverGlassBg: 'var(--lg-glass-thick)',
-      cardBg: 'rgba(250, 246, 239, 0.92)',
-      groupedSectionBg: 'rgba(110, 95, 79, 0.065)',
-      groupedRowBg: 'rgba(255, 253, 249, 0.76)',
-      inputBg: 'rgba(110, 95, 79, 0.075)',
-      subtleFill: 'rgba(110, 95, 79, 0.08)',
+      cardBg: 'rgba(255, 255, 255, 0.94)',
+      groupedSectionBg: 'rgba(255, 255, 255, 0.78)',
+      groupedRowBg: 'rgba(255, 255, 255, 0.88)',
+      inputBg: 'rgba(38, 30, 22, 0.055)',
+      subtleFill: 'rgba(38, 30, 22, 0.065)',
       activeSegmentBg: isFestive ? '#1f422b' : '#ffffff',
-      activeSegmentText: isFestive ? '#f7f5f0' : '#1c1815',
+      activeSegmentText: isFestive ? '#f7f5f0' : '#191512',
 
-      glassBorder: isFestive ? '1px solid rgba(52, 102, 66, 0.26)' : 'var(--lg-border)',
+      glassBorder: isFestive ? '1px solid rgba(52, 102, 66, 0.24)' : 'var(--lg-border)',
       cardBorder: isFestive
-        ? '1px solid rgba(52, 102, 66, 0.24)'
-        : '1px solid rgba(98, 78, 56, 0.16)',
-      separator: 'rgba(92, 74, 54, 0.13)',
-      inputBorder: '1px solid rgba(98, 78, 56, 0.18)',
+        ? '1px solid rgba(52, 102, 66, 0.2)'
+        : '1px solid rgba(38, 30, 22, 0.09)',
+      separator: 'rgba(38, 30, 22, 0.09)',
+      inputBorder: '1px solid rgba(38, 30, 22, 0.13)',
 
-      labelPrimary: '#1c1815',
-      labelSecondary: '#635547',
-      labelTertiary: '#7d6e5e',
+      labelPrimary: '#191512',
+      labelSecondary: '#61564a',
+      labelTertiary: '#827567',
 
       accentPrimary: '#357a4b',
       accentPrimarySoft: 'rgba(53, 122, 75, 0.13)',
@@ -89,11 +89,10 @@ export function getHigThemeTokens(
       destructiveSoft: 'rgba(217, 56, 48, 0.12)',
       destructiveBorder: '1px solid rgba(217, 56, 48, 0.32)',
 
-      pillShadow:
-        '0 8px 24px rgba(42, 31, 20, 0.13), 0 1px 3px rgba(42, 31, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72)',
+      pillShadow: 'var(--lg-shadow)',
       sheetShadow: 'var(--lg-shadow-float)',
-      cardShadow: '0 8px 22px rgba(62, 46, 28, 0.07), 0 1px 2px rgba(62, 46, 28, 0.04)',
-      scrimBg: 'rgba(24, 19, 15, 0.42)'
+      cardShadow: '0 6px 20px rgba(38, 28, 18, 0.055), 0 1px 2px rgba(38, 28, 18, 0.03)',
+      scrimBg: 'rgba(24, 19, 15, 0.34)'
     };
   }
 

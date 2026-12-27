@@ -1,3 +1,5 @@
+import React, { useEffect, useRef, useState } from 'react';
+
 /**
  * Authentic Apple iOS / macOS Toggle Switch (44px min touch target height).
  * Animates 100% on the GPU compositor thread via `translate3d` (zero `left`/`width`
@@ -694,6 +696,597 @@ export function SplashBooksLogo({
             borderRadius: '20.2703% / 15%'
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   Additional Cohesive 1.9px SF-Symbols Vector Icons (Zero Emoji / Raw Text Slop)
+   ============================================================================ */
+
+export function IconXMark({ size = 16, strokeWidth = 2.25 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+export function IconInfo({ size = 21 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.05"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <line x1="12" y1="11.2" x2="12" y2="16.4" />
+      <circle cx="12" cy="7.6" r="0.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconChevronLeft({ size = 17 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="15 18 9 12 15 6" />
+    </svg>
+  );
+}
+
+export function IconChevronRight({ size = 17 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+export function IconChevronDown({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  );
+}
+
+export function IconCheck({ size = 15 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+export function IconFlame({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      stroke="none"
+      aria-hidden="true"
+    >
+      <path d="M12.6 2.2c.4 2.7-.8 4.6-2.2 6.2-1.5 1.7-2.8 3.3-2.8 5.8 0 2.9 2.2 5.3 5 5.6-1.2-.8-1.9-2.1-1.7-3.6.2-1.6 1.5-2.6 2.4-3.9.4 1.3 1.4 2.2 1.6 3.6.2 1.5-.4 3-1.6 3.9 3.1-.4 5.5-3 5.5-6.3 0-4.2-3.1-7.8-6.2-11.3Z" />
+    </svg>
+  );
+}
+
+export function IconBookClosed({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.95"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+    </svg>
+  );
+}
+
+/* ============================================================================
+   KineticCounter: Zero-JS-Timer GPU Slot-Roll Tabular Number Readout
+   Preserves exact innerText ("8", "1/8", "1,240") while rolling digits via ::before
+   ============================================================================ */
+
+export function KineticCounter({
+  value,
+  style
+}: {
+  value: number | string;
+  style?: React.CSSProperties;
+}) {
+  const str = String(value);
+  return (
+    <span className="kinetic-counter" style={style}>
+      {Array.from(str).map((ch, idx) => {
+        const code = ch.charCodeAt(0);
+        if (code >= 48 && code <= 57) {
+          const digit = code - 48;
+          return (
+            <span
+              key={`pos-${str.length - idx}`}
+              className="kinetic-digit"
+              style={{ '--d': digit } as React.CSSProperties}
+            >
+              <span className="kinetic-digit-sizer">{ch}</span>
+            </span>
+          );
+        }
+        return <span key={`sep-${idx}`}>{ch}</span>;
+      })}
+    </span>
+  );
+}
+
+/* ============================================================================
+   HigPullDownSelect: Tactile Apple iOS Pull-Down Menu Pill (Replaces raw <select>)
+   ============================================================================ */
+
+export interface HigSelectOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+export function HigPullDownSelect<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  isLight = false,
+  align = 'right'
+}: {
+  value: T;
+  options: Array<HigSelectOption<T>>;
+  onChange: (next: T) => void;
+  ariaLabel: string;
+  isLight?: boolean;
+  align?: 'left' | 'right';
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const currentOpt = options.find((o) => o.value === value) ?? options[0];
+
+  return (
+    <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="hig-press lg-fresnel"
+        style={{
+          height: 44,
+          padding: '0 13px',
+          borderRadius: 999,
+          background: isLight ? 'rgba(255, 255, 255, 0.86)' : 'var(--lg-gloss-pill)',
+          backdropFilter: 'var(--lg-backdrop)',
+          WebkitBackdropFilter: 'var(--lg-backdrop)',
+          border: 'var(--lg-border)',
+          boxShadow: isLight
+            ? '0 2px 10px rgba(38, 28, 18, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95)'
+            : 'var(--lg-shadow)',
+          color: 'var(--lg-label)',
+          fontSize: 13,
+          fontWeight: 600,
+          letterSpacing: '-0.01em',
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 7,
+          whiteSpace: 'nowrap'
+        }}
+      >
+        <span>{currentOpt?.label ?? value}</span>
+        <span
+          style={{
+            display: 'inline-flex',
+            color: 'var(--lg-label-2)',
+            transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
+            transition: 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)'
+          }}
+        >
+          <IconChevronDown size={13} />
+        </span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label={ariaLabel}
+          className="hig-popover-enter lg-fresnel"
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 7px)',
+            ...(align === 'right' ? { right: 0 } : { left: 0 }),
+            transformOrigin: align === 'right' ? '100% 0%' : '0% 0%',
+            minWidth: 176,
+            padding: 6,
+            borderRadius: 18,
+            background: 'var(--lg-sheet-surface)',
+            backdropFilter: 'var(--lg-backdrop-strong)',
+            WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+            border: 'var(--lg-border)',
+            boxShadow: 'var(--lg-shadow-float)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+            zIndex: 130
+          }}
+        >
+          {options.map((opt) => {
+            const selected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                style={{
+                  minHeight: 38,
+                  padding: '0 11px',
+                  borderRadius: 12,
+                  border: 'none',
+                  background: selected
+                    ? isLight
+                      ? 'rgba(53, 122, 75, 0.12)'
+                      : 'rgba(132, 169, 140, 0.2)'
+                    : 'transparent',
+                  color: selected ? 'var(--lg-accent-label)' : 'var(--lg-label)',
+                  fontSize: 13,
+                  fontWeight: selected ? 600 : 500,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  textAlign: 'left'
+                }}
+              >
+                <span>{opt.label}</span>
+                {selected && <IconCheck size={14} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+   HigSwipeSheet: 1:1 Gesture-Driven iOS 26 Floating Bottom Sheet (Mobile) &
+   Elevated Optical Sheet (Desktop) — Zero React Re-Renders During Drag!
+   ============================================================================ */
+
+export function HigSwipeSheet({
+  isMobile,
+  zIndex = 225,
+  maxWidth = 372,
+  maxHeightDesktop = '86vh',
+  uiPillBorder = 'var(--lg-border)',
+  scrimBg = 'var(--lg-scrim)',
+  ariaLabel,
+  onClose,
+  onFocusCapture,
+  children
+}: {
+  isMobile: boolean;
+  zIndex?: number;
+  maxWidth?: number;
+  maxHeightDesktop?: string;
+  uiPillBorder?: string;
+  scrimBg?: string;
+  ariaLabel?: string;
+  onClose: () => void;
+  onFocusCapture?: React.FocusEventHandler<HTMLDivElement>;
+  children: React.ReactNode;
+}) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startY: number;
+    lastY: number;
+    lastTs: number;
+    velocityY: number;
+  }>({
+    active: false,
+    startY: 0,
+    lastY: 0,
+    lastTs: 0,
+    velocityY: 0
+  });
+  const dismissTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
+    };
+  }, []);
+
+  const beginDrag = (clientY: number) => {
+    if (!isMobile || dismissTimerRef.current !== null) return;
+    const now = performance.now();
+    dragStateRef.current = {
+      active: true,
+      startY: clientY,
+      lastY: clientY,
+      lastTs: now,
+      velocityY: 0
+    };
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = 'none';
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = 'none';
+    }
+  };
+
+  const moveDrag = (clientY: number) => {
+    const st = dragStateRef.current;
+    if (!st.active || !sheetRef.current) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - st.lastTs);
+    const instVel = (clientY - st.lastY) / dt;
+    st.velocityY = st.velocityY * 0.4 + instVel * 0.6;
+    st.lastY = clientY;
+    st.lastTs = now;
+
+    const rawDy = clientY - st.startY;
+    // Rubber-band resistance when pulling upward; 1:1 tracking when pulling downward
+    const dy = rawDy < 0 ? rawDy * 0.16 : rawDy;
+    sheetRef.current.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0)`;
+    if (backdropRef.current) {
+      const fade = Math.max(0.2, 1 - Math.max(0, dy) / 320);
+      backdropRef.current.style.opacity = fade.toFixed(3);
+    }
+  };
+
+  const endDrag = () => {
+    const st = dragStateRef.current;
+    if (!st.active) return;
+    st.active = false;
+    const dy = st.lastY - st.startY;
+    const vy = st.velocityY;
+
+    if (dy > 88 || (dy > 30 && vy > 0.52)) {
+      if (sheetRef.current) {
+        sheetRef.current.style.transition =
+          'transform 0.21s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.19s ease';
+        sheetRef.current.style.transform = 'translate3d(0, 108%, 0)';
+        sheetRef.current.style.opacity = '0';
+      }
+      if (backdropRef.current) {
+        backdropRef.current.style.transition = 'opacity 0.2s ease';
+        backdropRef.current.style.opacity = '0';
+      }
+      dismissTimerRef.current = window.setTimeout(() => {
+        dismissTimerRef.current = null;
+        onClose();
+      }, 190);
+    } else {
+      if (sheetRef.current) {
+        sheetRef.current.style.transition = 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)';
+        sheetRef.current.style.transform = 'translate3d(0, 0, 0)';
+      }
+      if (backdropRef.current) {
+        backdropRef.current.style.transition = 'opacity 0.24s ease';
+        backdropRef.current.style.opacity = '1';
+      }
+    }
+  };
+
+  return (
+    <div
+      ref={backdropRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      className="hig-backdrop-enter"
+      onClick={onClose}
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex,
+        background: scrimBg,
+        backdropFilter: 'var(--lg-backdrop)',
+        WebkitBackdropFilter: 'var(--lg-backdrop)',
+        display: 'flex',
+        alignItems: isMobile ? 'flex-end' : 'center',
+        justifyContent: 'center',
+        padding: isMobile
+          ? 'calc(env(safe-area-inset-top, 0px) + 10px) 8px max(8px, calc(env(safe-area-inset-bottom, 0px) + var(--vv-bottom-offset, 0px) + 6px))'
+          : '20px',
+        boxSizing: 'border-box'
+      }}
+    >
+      <div
+        ref={sheetRef}
+        className={`${isMobile ? 'hig-bottom-sheet-enter' : 'lg-materialize'} lg-fresnel`}
+        onClick={(e) => e.stopPropagation()}
+        onFocusCapture={onFocusCapture}
+        onTouchStart={(e) => {
+          if (!isMobile || e.touches.length !== 1 || dragStateRef.current.active) return;
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest(
+              'button, input, select, textarea, a, label, [role="switch"], .seamless-glass-scroll'
+            )
+          ) {
+            return;
+          }
+          beginDrag(e.touches[0].clientY);
+        }}
+        onTouchMove={(e) => {
+          if (dragStateRef.current.active && e.touches.length === 1) {
+            moveDrag(e.touches[0].clientY);
+          }
+        }}
+        onTouchEnd={() => {
+          if (dragStateRef.current.active) endDrag();
+        }}
+        onTouchCancel={() => {
+          if (dragStateRef.current.active) endDrag();
+        }}
+        style={{
+          width: '100%',
+          maxWidth: isMobile ? 460 : maxWidth,
+          maxHeight: isMobile
+            ? 'calc(var(--vv-height, var(--app-height, 100dvh)) - env(safe-area-inset-top, 0px) - 22px)'
+            : maxHeightDesktop,
+          overflow: 'hidden',
+          background: 'var(--lg-sheet-surface)',
+          border: uiPillBorder,
+          borderRadius: isMobile ? 28 : 26,
+          boxShadow: 'var(--lg-shadow-float)',
+          color: 'var(--lg-label)',
+          display: 'flex',
+          flexDirection: 'column',
+          boxSizing: 'border-box'
+        }}
+      >
+        {isMobile && (
+          <div
+            data-sheet-grabber="1"
+            onTouchStart={(e) => {
+              if (e.touches.length === 1) beginDrag(e.touches[0].clientY);
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 1) moveDrag(e.touches[0].clientY);
+            }}
+            onTouchEnd={endDrag}
+            onTouchCancel={endDrag}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse') {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                beginDrag(e.clientY);
+              }
+            }}
+            onPointerMove={(e) => {
+              if (e.pointerType === 'mouse') moveDrag(e.clientY);
+            }}
+            onPointerUp={(e) => {
+              if (e.pointerType === 'mouse') endDrag();
+            }}
+            onPointerCancel={endDrag}
+            style={{
+              flexShrink: 0,
+              width: '100%',
+              padding: '9px 0 3px',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              cursor: 'grab',
+              touchAction: 'none'
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 38,
+                height: 4.5,
+                borderRadius: 999,
+                background: 'rgba(var(--lg-ink), 0.22)'
+              }}
+            />
+          </div>
+        )}
+        {children}
       </div>
     </div>
   );

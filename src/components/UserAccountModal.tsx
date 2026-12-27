@@ -8,7 +8,7 @@ import {
   type CloudSyncStats,
   type CloudUserProfile
 } from '../sync/cloudSyncManager';
-import { HigCloseButton } from './HigPrimitives';
+import { HigCloseButton, HigSwipeSheet } from './HigPrimitives';
 
 declare global {
   interface Window {
@@ -188,6 +188,7 @@ function formatRelativeSyncTime(ts: number | null): string {
 export function UserAccountModal({
   isOpen,
   isLight,
+  isMobile = false,
   uiPillBorder,
   authSnapshot,
   localCounts,
@@ -198,6 +199,7 @@ export function UserAccountModal({
 }: {
   isOpen: boolean;
   isLight: boolean;
+  isMobile?: boolean;
   uiPillBorder: string;
   authSnapshot: CloudAuthSnapshot;
   localCounts: { books: number; shelves: number; entries: number; sessions: number };
@@ -212,6 +214,7 @@ export function UserAccountModal({
     <UserAccountModalInner
       key={`${authSnapshot.user?.id || 'guest'}-${initialTab}`}
       isLight={isLight}
+      isMobile={isMobile}
       uiPillBorder={uiPillBorder}
       authSnapshot={authSnapshot}
       localCounts={localCounts}
@@ -225,6 +228,7 @@ export function UserAccountModal({
 
 function UserAccountModalInner({
   isLight,
+  isMobile,
   uiPillBorder,
   authSnapshot,
   localCounts,
@@ -234,6 +238,7 @@ function UserAccountModalInner({
   onClose
 }: {
   isLight: boolean;
+  isMobile: boolean;
   uiPillBorder: string;
   authSnapshot: CloudAuthSnapshot;
   localCounts: { books: number; shelves: number; entries: number; sessions: number };
@@ -432,8 +437,8 @@ function UserAccountModalInner({
 
   const cardStyle: React.CSSProperties = {
     flexShrink: 0,
-    background: 'rgba(var(--lg-ink), 0.045)',
-    border: '1px solid rgba(var(--lg-ink), 0.09)',
+    background: isLight ? 'rgba(255, 255, 255, 0.76)' : 'rgba(var(--lg-ink), 0.045)',
+    border: isLight ? '1px solid rgba(38, 30, 22, 0.085)' : '1px solid rgba(var(--lg-ink), 0.085)',
     borderRadius: 16,
     padding: '13px 14px',
     display: 'flex',
@@ -444,43 +449,14 @@ function UserAccountModalInner({
   const activeAvatarPreview = user ? user.avatarUrl : draftAvatar;
 
   return (
-    <div
-      className="hig-backdrop-enter"
-      onClick={onClose}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 135,
-        background: 'var(--lg-scrim)',
-        backdropFilter: 'var(--lg-backdrop)',
-        WebkitBackdropFilter: 'var(--lg-backdrop)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding:
-          'calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 14px)'
-      }}
+    <HigSwipeSheet
+      isMobile={isMobile}
+      zIndex={135}
+      maxWidth={368}
+      uiPillBorder={uiPillBorder}
+      ariaLabel="Account and Cloud Sync"
+      onClose={onClose}
     >
-      <div
-        className="lg-materialize"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 364,
-          maxHeight:
-            'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
-          overflow: 'hidden',
-          background: 'var(--lg-sheet-surface)',
-          border: uiPillBorder,
-          borderRadius: 24,
-          boxShadow: 'var(--lg-shadow-float)',
-          color: 'var(--lg-label)',
-          display: 'flex',
-          flexDirection: 'column'
-        }}
-      >
         {/* Pinned Non-Scrolling Modal Header */}
         <div
           style={{
@@ -1294,7 +1270,6 @@ function UserAccountModalInner({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </HigSwipeSheet>
   );
 }

@@ -203,111 +203,147 @@ select.hig-select-light {
   --lg-destructive: #ff8a80;
   --lg-destructive-rgb: 255, 99, 89;
 
-  /* Glass tints (luminosity layer sitting on top of the lensed backdrop) */
-  --lg-glass: rgba(34, 29, 25, 0.44);
+  /* Glass tints (clear-center radial luminosity lift — zero iOS-6 mid-pill horizontal crease!) */
+  --lg-glass: rgba(32, 27, 23, 0.46);
   --lg-gloss-pill:
-    linear-gradient(
-      180deg,
-      rgba(255, 250, 242, 0.25) 0%,
-      rgba(255, 248, 240, 0.08) 43%,
-      rgba(18, 14, 11, 0.14) 55%,
-      rgba(44, 37, 31, 0.56) 100%
+    radial-gradient(
+      135% 120% at 26% 10%,
+      rgba(255, 251, 244, 0.24) 0%,
+      rgba(255, 248, 240, 0.07) 48%,
+      rgba(255, 246, 236, 0.02) 100%
     ),
-    rgba(36, 30, 25, 0.46);
-  --lg-droplet-fill:
     linear-gradient(
       180deg,
-      rgba(255, 252, 246, 0.36) 0%,
-      rgba(255, 249, 240, 0.17) 50%,
-      rgba(255, 246, 234, 0.25) 100%
+      rgba(56, 48, 40, 0.42) 0%,
+      rgba(28, 23, 19, 0.46) 62%,
+      rgba(38, 31, 26, 0.54) 100%
+    );
+  --lg-droplet-fill:
+    radial-gradient(
+      130% 115% at 30% 12%,
+      rgba(255, 253, 248, 0.34) 0%,
+      rgba(255, 249, 240, 0.14) 58%,
+      rgba(255, 246, 234, 0.2) 100%
     );
   --lg-glass-clear: rgba(20, 16, 13, 0.22);
-  --lg-glass-thick: rgba(30, 26, 22, 0.72);
-  --lg-glass-solid: rgba(28, 24, 21, 0.97);
+  --lg-glass-thick: rgba(28, 24, 20, 0.76);
+  --lg-glass-solid: rgba(26, 22, 19, 0.97);
   --lg-selected: rgba(255, 249, 240, 0.22);
   --lg-selected-solid: rgba(255, 249, 240, 0.26);
-  --lg-scrim: rgba(8, 6, 5, 0.42);
+  --lg-scrim: rgba(8, 6, 5, 0.46);
 
-  --lg-border: 1px solid rgba(255, 255, 255, 0.22);
-  --lg-border-selected: 1px solid rgba(255, 255, 255, 0.46);
+  --lg-border: 1px solid rgba(255, 250, 242, 0.16);
+  --lg-border-selected: 1px solid rgba(255, 252, 245, 0.44);
 
-  /* Single-pass GPU backdrop blur kernels + opaque-frosted modal sheet surface */
-  --lg-backdrop: blur(20px) saturate(195%) brightness(1.06);
+  /* <=18px GPU backdrop blur kernels: faster mobile tile compositing + truer optical clarity */
+  --lg-backdrop: blur(16px) saturate(185%) brightness(1.06);
   --lg-backdrop-clear: blur(8px) saturate(160%);
-  --lg-backdrop-strong: blur(24px) saturate(200%);
-  --lg-sheet-surface: rgba(30, 26, 22, 0.95);
+  --lg-backdrop-strong: blur(18px) saturate(192%) brightness(1.05);
+  --lg-sheet-surface: rgba(27, 23, 20, 0.95);
 
-  --lg-rim-hi: rgba(255, 255, 255, 0.46);
-  --lg-rim-lo: rgba(255, 255, 255, 0.16);
-  --lg-drop: rgba(0, 0, 0, 0.42);
+  --lg-rim-hi: rgba(255, 252, 246, 0.5);
+  --lg-rim-lo: rgba(255, 248, 238, 0.14);
+  --lg-outer-ring: rgba(0, 0, 0, 0.36);
+  --lg-drop: rgba(0, 0, 0, 0.44);
+  --lg-fresnel-ring: conic-gradient(
+    from 315deg at 50% 50%,
+    rgba(255, 252, 244, 0.62) 0deg,
+    rgba(255, 248, 238, 0.22) 52deg,
+    rgba(255, 248, 238, 0.05) 95deg,
+    rgba(255, 248, 238, 0.2) 142deg,
+    rgba(255, 251, 242, 0.44) 180deg,
+    rgba(255, 248, 238, 0.16) 225deg,
+    rgba(255, 248, 238, 0.04) 272deg,
+    rgba(255, 249, 240, 0.26) 318deg,
+    rgba(255, 252, 244, 0.62) 360deg
+  );
 }
 
 :root[data-lg-theme='light'] {
-  --lg-ink: 40, 32, 24;
-  --lg-label: #1b1714;
-  --lg-label-2: rgba(27, 23, 20, 0.68);
-  --lg-label-3: rgba(27, 23, 20, 0.46);
-  --lg-label-inv: #fbf8f3;
-  --lg-accent-label: #1f5a33;
+  --lg-ink: 38, 30, 22;
+  --lg-label: #191512;
+  --lg-label-2: rgba(25, 21, 18, 0.66);
+  --lg-label-3: rgba(25, 21, 18, 0.45);
+  --lg-label-inv: #fbf9f5;
+  --lg-accent-label: #1d5831;
   --lg-warm-label: #7a4e0e;
   --lg-destructive: #c8312a;
   --lg-destructive-rgb: 214, 52, 44;
 
-  --lg-glass: rgba(255, 253, 249, 0.5);
+  --lg-glass: rgba(252, 250, 246, 0.62);
   --lg-gloss-pill:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.94) 0%,
-      rgba(248, 244, 237, 0.72) 46%,
-      rgba(236, 228, 216, 0.66) 56%,
-      rgba(250, 246, 240, 0.84) 100%
+    radial-gradient(
+      135% 120% at 26% 10%,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(255, 255, 255, 0.54) 50%,
+      rgba(245, 239, 230, 0.34) 100%
     ),
-    rgba(247, 243, 236, 0.66);
-  --lg-droplet-fill:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.98) 0%,
-      rgba(250, 247, 242, 0.86) 52%,
-      rgba(255, 255, 255, 0.94) 100%
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(247, 243, 237, 0.58) 65%,
+      rgba(241, 235, 226, 0.68) 100%
     );
-  --lg-glass-clear: rgba(250, 246, 240, 0.48);
-  --lg-glass-thick: rgba(250, 247, 242, 0.86);
-  --lg-glass-solid: rgba(250, 247, 242, 0.98);
-  --lg-selected: rgba(40, 32, 24, 0.1);
-  --lg-selected-solid: rgba(244, 239, 232, 0.92);
-  --lg-scrim: rgba(36, 28, 20, 0.22);
+  --lg-droplet-fill:
+    radial-gradient(
+      130% 115% at 30% 12%,
+      rgba(255, 255, 255, 0.99) 0%,
+      rgba(252, 249, 244, 0.88) 58%,
+      rgba(255, 255, 255, 0.95) 100%
+    );
+  --lg-glass-clear: rgba(252, 249, 244, 0.52);
+  --lg-glass-thick: rgba(252, 250, 246, 0.88);
+  --lg-glass-solid: rgba(252, 250, 246, 0.98);
+  --lg-selected: rgba(38, 30, 22, 0.085);
+  --lg-selected-solid: rgba(255, 255, 255, 0.94);
+  --lg-scrim: rgba(28, 22, 16, 0.24);
 
-  --lg-border: 1px solid rgba(40, 32, 24, 0.13);
-  --lg-border-selected: 1px solid rgba(40, 32, 24, 0.24);
+  /* iOS 26 dark-edge optical refraction contour for crisp legibility on pure #FFFFFF */
+  --lg-border: 1px solid rgba(38, 30, 22, 0.11);
+  --lg-border-selected: 1px solid rgba(38, 30, 22, 0.2);
 
-  --lg-backdrop: blur(20px) saturate(190%) brightness(1.04);
+  --lg-backdrop: blur(16px) saturate(180%) brightness(1.03);
   --lg-backdrop-clear: blur(8px) saturate(155%);
-  --lg-backdrop-strong: blur(24px) saturate(195%);
-  --lg-sheet-surface: rgba(252, 249, 244, 0.96);
+  --lg-backdrop-strong: blur(18px) saturate(185%) brightness(1.02);
+  --lg-sheet-surface: rgba(252, 250, 247, 0.96);
 
   --lg-rim-hi: rgba(255, 255, 255, 0.98);
-  --lg-rim-lo: rgba(255, 255, 255, 0.52);
-  --lg-drop: rgba(60, 44, 28, 0.2);
+  --lg-rim-lo: rgba(172, 154, 132, 0.22);
+  --lg-outer-ring: rgba(36, 28, 20, 0.06);
+  --lg-drop: rgba(44, 32, 20, 0.14);
+  --lg-fresnel-ring: conic-gradient(
+    from 315deg at 50% 50%,
+    rgba(255, 255, 255, 0.98) 0deg,
+    rgba(255, 255, 255, 0.6) 48deg,
+    rgba(96, 80, 62, 0.16) 92deg,
+    rgba(255, 255, 255, 0.56) 140deg,
+    rgba(255, 255, 255, 0.92) 180deg,
+    rgba(255, 255, 255, 0.5) 224deg,
+    rgba(96, 80, 62, 0.18) 270deg,
+    rgba(255, 255, 255, 0.68) 318deg,
+    rgba(255, 255, 255, 0.98) 360deg
+  );
 }
 
-/* Crisp static optical specular rim + drop shadow (zero per-frame box-shadow repaints) */
+/* Crisp 4-layer optical specular rim + dark-edge contour + elevation drop shadow */
 :root {
   --lg-shadow:
-    inset 0 1.35px 0.65px -0.25px var(--lg-rim-hi),
-    inset 0 -1px 1.2px -0.35px var(--lg-rim-lo),
-    inset 0 0 0 0.75px var(--lg-rim-lo),
-    0 10px 26px -6px var(--lg-drop),
+    inset 0 1.4px 0.75px -0.2px var(--lg-rim-hi),
+    inset 0 -1.1px 1.4px -0.3px var(--lg-rim-lo),
+    0 0 0 0.5px var(--lg-outer-ring),
+    0 10px 24px -6px var(--lg-drop),
     0 2px 6px -2px var(--lg-drop);
   --lg-shadow-float:
-    inset 0 1.4px 0.7px -0.25px var(--lg-rim-hi),
-    inset 0 0 0 0.75px var(--lg-rim-lo),
-    0 20px 44px -10px var(--lg-drop),
-    0 4px 12px -4px var(--lg-drop);
+    inset 0 1.45px 0.8px -0.2px var(--lg-rim-hi),
+    inset 0 -1px 1.4px -0.3px var(--lg-rim-lo),
+    0 0 0 0.5px var(--lg-outer-ring),
+    0 22px 46px -12px var(--lg-drop),
+    0 4px 12px -3px var(--lg-drop);
   --lg-shadow-selected:
-    inset 0 1.35px 0.65px -0.2px var(--lg-rim-hi),
-    inset 0 -1px 1px -0.3px var(--lg-rim-lo),
-    inset 0 0 0 1px var(--lg-rim-lo),
-    0 6px 16px -5px var(--lg-drop);
+    inset 0 1.4px 0.7px -0.15px var(--lg-rim-hi),
+    inset 0 -1px 1.2px -0.25px var(--lg-rim-lo),
+    0 0 0 0.5px var(--lg-outer-ring),
+    0 5px 14px -4px var(--lg-drop);
 
   /* Hardware-accelerated Core Animation cubic-bezier spring curves (120Hz render-server native) */
   --lg-spring: cubic-bezier(0.22, 1, 0.36, 1);
@@ -365,10 +401,9 @@ select.hig-select-light {
   }
 }
 
-/* Selection "droplet" that glides between segments.
+/* Selection "droplet" that glides & elastically stretches between segments.
    Border, rim highlight and fill are ONE box (border-box) moved by ONE GPU transform
-   with ONE non-overshooting curve, so the edge and the inside always travel
-   together and never spill outside the track. */
+   with ONE non-overshooting curve, while independent `scale` stretches horizontally on scrub/glide. */
 .lg-droplet {
   position: absolute;
   top: 4px;
@@ -385,15 +420,189 @@ select.hig-select-light {
   transition:
     transform 0.28s var(--lg-spring),
     width 0.28s var(--lg-spring),
+    scale 0.22s var(--lg-spring),
     background 0.22s ease;
-  will-change: transform, width;
+  will-change: transform, width, scale;
 }
 
-/* Scroll edge effect: lightweight GPU translucent fade under the floating glass nav
-   (avoids fixed masked backdrop-filter re-captures on every scroll pixel) */
+.lg-droplet.is-scrubbing {
+  scale: 1.05 0.94;
+  transition:
+    transform 0.06s linear,
+    width 0.16s var(--lg-spring),
+    scale 0.16s var(--lg-spring),
+    background 0.22s ease;
+}
+
+/* Anisotropic Conic Fresnel Specular Rim (120fps GPU mask-composite bevel — identical on iOS & Android!) */
+.lg-fresnel,
+.lg-glass-btn {
+  position: relative;
+}
+
+.lg-fresnel::after,
+.lg-glass-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.1px;
+  pointer-events: none;
+  background: var(--lg-fresnel-ring);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Apple iOS 26 Bottom Sheet Spring Entrance */
+@keyframes higBottomSheetUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 34px, 0) scale3d(0.985, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.hig-bottom-sheet-enter {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: higBottomSheetUp 0.28s var(--lg-spring) both;
+}
+
+/* Native iOS insetGrouped Section & Borderless Hairline Rows (eliminates nested boxes-in-boxes) */
+.hig-grouped-section {
+  flex-shrink: 0;
+  background: rgba(var(--lg-ink), 0.046);
+  border: 1px solid rgba(var(--lg-ink), 0.085);
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+:root[data-lg-theme='light'] .hig-grouped-section {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(38, 30, 22, 0.085);
+  box-shadow: 0 1px 3px rgba(38, 30, 22, 0.035);
+}
+
+.hig-grouped-row {
+  position: relative;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 12px 6px 13px;
+  background: transparent;
+  border: none;
+  color: var(--lg-label);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.hig-grouped-row + .hig-grouped-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 38px;
+  right: 0;
+  height: 1px;
+  background: rgba(var(--lg-ink), 0.08);
+  pointer-events: none;
+}
+
+.hig-grouped-row.no-icon-divider + .hig-grouped-row.no-icon-divider::before,
+.hig-grouped-row + .hig-grouped-row.no-icon-divider::before {
+  left: 13px;
+}
+
+button.hig-grouped-row {
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+button.hig-grouped-row:active:not(:disabled) {
+  background: rgba(var(--lg-ink), 0.075);
+}
+
+.hig-section-header {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lg-label-2);
+  padding: 2px 13px 4px;
+  letter-spacing: -0.005em;
+}
+
+/* Pure GPU-composited Kinetic Slot-Roll Digit Wheel (0 JS timers, exact innerText preserved!) */
+.kinetic-counter {
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2em;
+}
+
+.kinetic-digit {
+  position: relative;
+  display: inline-block;
+  height: 1.2em;
+  line-height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.kinetic-digit-sizer {
+  display: inline-block;
+  opacity: 0;
+  line-height: 1.2em;
+}
+
+.kinetic-digit::before {
+  content: '0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9';
+  white-space: pre;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  line-height: 1.2em;
+  transform: translate3d(0, calc(var(--d, 0) * -1.2em), 0);
+  transition: transform 0.36s var(--lg-spring);
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* iOS Control-Center Tactile Capsule Slider Swell */
+.lg-capsule-slider-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 4px 6px 0;
+  transition: transform 0.2s var(--lg-spring);
+}
+
+.lg-capsule-slider-wrap:active {
+  transform: scaleY(1.06);
+}
+
+/* Scroll edge effect: true progressive glass blur fade under the floating top Liquid Glass nav */
 .lg-scroll-edge {
-  -webkit-mask-image: linear-gradient(180deg, #000 38%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 38%, transparent 100%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  -webkit-mask-image: linear-gradient(180deg, #000 32%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 32%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
 }
 
 /* Navigation layer wrapper: MUST NOT carry will-change / transform / backface-visibility,
@@ -406,11 +615,13 @@ select.hig-select-light {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lg-materialize {
+  .lg-materialize,
+  .hig-bottom-sheet-enter {
     animation: none !important;
   }
   .lg-droplet,
   .lg-nav,
+  .kinetic-digit::before,
   .hig-switch-btn .hig-switch-knob {
     transition-duration: 0.01s !important;
   }

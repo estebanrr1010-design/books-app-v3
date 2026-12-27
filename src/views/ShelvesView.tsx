@@ -13,7 +13,8 @@ import {
   HigCloseButton,
   IconPencil,
   IconPlus,
-  IconTrash
+  IconTrash,
+  KineticCounter
 } from '../components/HigPrimitives';
 
 const QUICK_SHELF_PRESETS = ['Favorites', 'To Read', 'Classics', 'Sci-Fi & Fantasy', 'Archive'];
@@ -99,11 +100,11 @@ export function ShelvesView({
 
   const pageBg = isFestive
     ? isLight
-      ? 'radial-gradient(circle at 50% 0%, #ebf0e8 0%, #e7ded0 55%, #dcd0be 100%)'
-      : 'radial-gradient(circle at 50% 0%, #17231b 0%, #13100e 58%, #0d0b09 100%)'
+      ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
+      : 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
     : isLight
-    ? 'radial-gradient(circle at 50% 0%, #f2ece2 0%, #e7ddd0 65%, #ddd1c0 100%)'
-    : 'radial-gradient(circle at 50% 0%, #1b1614 0%, #120f0d 60%, #0d0b09 100%)';
+    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)'
+    : 'radial-gradient(circle at 50% 0%, #171311 0%, #110e0c 60%, #0e0b09 100%)';
 
   const handleSubmitCreate = async () => {
     const trimmed = newShelfName.trim();
@@ -151,7 +152,7 @@ export function ShelvesView({
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight ? 'rgba(240, 233, 222, 0.55)' : 'rgba(18, 15, 13, 0.55)',
+          background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -197,8 +198,10 @@ export function ShelvesView({
                   textOverflow: 'ellipsis'
                 }}
               >
-                {shelves.length} {shelves.length === 1 ? 'collection' : 'collections'} ·{' '}
-                {allBooks.length} {allBooks.length === 1 ? 'book' : 'books'}
+                <KineticCounter value={shelves.length} />{' '}
+                {shelves.length === 1 ? 'collection' : 'collections'} ·{' '}
+                <KineticCounter value={allBooks.length} />{' '}
+                {allBooks.length === 1 ? 'book' : 'books'}
                 {isMobile ? '' : ' total'}
               </div>
             </div>
@@ -210,7 +213,7 @@ export function ShelvesView({
               audioManager.playButtonHum();
               setIsCreating((v) => !v);
             }}
-            className="hig-press"
+            className="hig-press lg-fresnel"
             style={{
               minHeight: 44,
               flexShrink: 0,

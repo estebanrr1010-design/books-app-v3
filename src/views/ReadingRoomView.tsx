@@ -31,11 +31,14 @@ import { getHigThemeTokens } from '../styles/higTheme';
 import {
   AppLogoBadge,
   HigCloseButton,
+  HigPullDownSelect,
   IconBell,
   IconBookOpen,
   IconPlus,
   IconSearch,
-  IconShelf3D
+  IconShelf3D,
+  IconXMark,
+  KineticCounter
 } from '../components/HigPrimitives';
 
 export type SubViewMode = 'covers' | 'commonplace' | 'spectrum';
@@ -401,17 +404,16 @@ export function ReadingRoomView({
 
   const pageBg = isFestive
     ? isLight
-      ? 'radial-gradient(circle at 50% 0%, #ebf0e8 0%, #e7ded0 55%, #dcd0be 100%)'
-      : 'radial-gradient(circle at 50% 0%, #17231b 0%, #120f0d 58%, #0c0a09 100%)'
+      ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
+      : 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
     : isLight
-    ? 'radial-gradient(circle at 50% 0%, #f2ece2 0%, #e7ddd0 65%, #ddd1c0 100%)'
-    : 'radial-gradient(circle at 50% 0%, #191513 0%, #110e0c 60%, #0c0a09 100%)';
+    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)'
+    : 'radial-gradient(circle at 50% 0%, #171311 0%, #110e0c 60%, #0e0b09 100%)';
 
   const cardBg = hig.cardBg;
   const cardBorder = hig.cardBorder;
   const primaryText = hig.labelPrimary;
   const secondaryText = hig.labelSecondary;
-  const selectBg = isLight ? 'rgba(252, 249, 244, 0.92)' : 'rgba(30, 26, 23, 0.90)';
 
   return (
     <div
@@ -450,7 +452,7 @@ export function ReadingRoomView({
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight ? 'rgba(240, 233, 222, 0.55)' : 'rgba(18, 15, 13, 0.55)',
+          background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -503,14 +505,18 @@ export function ReadingRoomView({
                 }}
               >
                 <span>
-                  {books.length} {books.length === 1 ? 'book' : 'books'}
+                  <KineticCounter value={books.length} /> {books.length === 1 ? 'book' : 'books'}
                 </span>
                 <span style={{ opacity: 0.4 }}>·</span>
-                <span>{totalPages.toLocaleString()} pages</span>
+                <span>
+                  <KineticCounter value={totalPages.toLocaleString()} /> pages
+                </span>
                 {entries.length > 0 && (
                   <>
                     <span style={{ opacity: 0.4 }}>·</span>
-                    <span>{entries.length} saved</span>
+                    <span>
+                      <KineticCounter value={entries.length} /> saved
+                    </span>
                   </>
                 )}
               </div>
@@ -534,6 +540,7 @@ export function ReadingRoomView({
             ref={segBarRef}
             role="tablist"
             aria-label="Reading Room Views"
+            className="lg-fresnel"
             style={{
               position: 'relative',
               overflow: 'hidden',
@@ -541,8 +548,8 @@ export function ReadingRoomView({
               gap: 4,
               padding: 4,
               minHeight: 44,
-              background: isLight ? 'rgba(96, 80, 62, 0.085)' : 'rgba(255, 248, 240, 0.06)',
-              borderRadius: 13,
+              background: isLight ? 'rgba(38, 30, 22, 0.055)' : 'rgba(255, 248, 240, 0.06)',
+              borderRadius: 999,
               border: cardBorder,
               boxSizing: 'border-box'
             }}
@@ -554,7 +561,7 @@ export function ReadingRoomView({
                 style={{
                   width: segDroplet.w,
                   transform: `translate3d(${segDroplet.x}px, 0, 0)`,
-                  borderRadius: 9.5,
+                  borderRadius: 999,
                   background: hig.activeSegmentBg,
                   border:
                     isFestive
@@ -597,7 +604,7 @@ export function ReadingRoomView({
                     whiteSpace: 'nowrap',
                     minHeight: 36,
                     padding: isMobile ? '0 8px' : '0 16px',
-                    borderRadius: 9.5,
+                    borderRadius: 999,
                     border: '1px solid transparent',
                     position: 'relative',
                     zIndex: 1,
@@ -693,103 +700,73 @@ export function ReadingRoomView({
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: 14,
                     padding: 0
                   }}
                 >
-                  ✕
+                  <IconXMark size={13} />
                 </button>
               )}
             </div>
 
             {subView === 'covers' && (
               <>
-                <select
+                <HigPullDownSelect<FilterMode>
                   value={filterMode}
-                  onChange={(e) => {
+                  ariaLabel="Filter Collection"
+                  isLight={isLight}
+                  align={isMobile ? 'left' : 'right'}
+                  onChange={(next) => {
                     audioManager.playButtonHum();
-                    setFilterMode(e.target.value as FilterMode);
+                    setFilterMode(next);
                   }}
-                  title="Filter Collection"
-                  aria-label="Filter Collection"
-                  className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
-                  style={{
-                    height: 44,
-                    padding: '0 12px',
-                    borderRadius: 12,
-                    background: selectBg,
-                    border: cardBorder,
-                    color: primaryText,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    outline: 'none'
-                  }}
-                >
-                  <option value="all">All Books</option>
-                  <option value="with-pages">Saved Pages</option>
-                  <option value="reading">Reading</option>
-                  <option value="finished">Finished</option>
-                  <option value="favorite">Favorites</option>
-                  <option value="hardcover">Hardcovers</option>
-                </select>
+                  options={[
+                    { value: 'all', label: 'All Books' },
+                    { value: 'with-pages', label: 'Saved Pages' },
+                    { value: 'reading', label: 'Reading' },
+                    { value: 'finished', label: 'Finished' },
+                    { value: 'favorite', label: 'Favorites' },
+                    { value: 'hardcover', label: 'Hardcovers' }
+                  ]}
+                />
 
-                <select
+                <HigPullDownSelect<SortMode>
                   value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
-                  title="Sort Order"
-                  aria-label="Sort Order"
-                  className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
-                  style={{
-                    height: 44,
-                    padding: '0 12px',
-                    borderRadius: 12,
-                    background: selectBg,
-                    border: cardBorder,
-                    color: primaryText,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    outline: 'none'
+                  ariaLabel="Sort Order"
+                  isLight={isLight}
+                  align="right"
+                  onChange={(next) => {
+                    audioManager.playButtonHum();
+                    setSortMode(next);
                   }}
-                >
-                  <option value="recent">Recent</option>
-                  <option value="rating">Rating</option>
-                  <option value="pages">Pages</option>
-                  <option value="title">A–Z</option>
-                  <option value="shelf">Shelf</option>
-                </select>
+                  options={[
+                    { value: 'recent', label: 'Recent' },
+                    { value: 'rating', label: 'Rating' },
+                    { value: 'pages', label: 'Pages' },
+                    { value: 'title', label: 'A–Z' },
+                    { value: 'shelf', label: 'Shelf' }
+                  ]}
+                />
               </>
             )}
 
             {subView === 'spectrum' && (
-              <select
+              <HigPullDownSelect<SpectrumSort>
                 value={spectrumSort}
-                onChange={(e) => {
+                ariaLabel="Sort Spine Spectrum"
+                isLight={isLight}
+                align="right"
+                onChange={(next) => {
                   audioManager.playButtonHum();
-                  setSpectrumSort(e.target.value as SpectrumSort);
+                  setSpectrumSort(next);
                 }}
-                aria-label="Sort Spine Spectrum"
-                className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
-                style={{
-                  height: 44,
-                  padding: '0 12px',
-                  borderRadius: 12,
-                  background: selectBg,
-                  border: cardBorder,
-                  color: primaryText,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  outline: 'none'
-                }}
-              >
-                <option value="color">By Color</option>
-                <option value="time">By Reading Time</option>
-                <option value="height">By Height</option>
-                <option value="pages">By Thickness</option>
-                <option value="rating">By Rating</option>
-              </select>
+                options={[
+                  { value: 'color', label: 'By Color' },
+                  { value: 'time', label: 'By Reading Time' },
+                  { value: 'height', label: 'By Height' },
+                  { value: 'pages', label: 'By Thickness' },
+                  { value: 'rating', label: 'By Rating' }
+                ]}
+              />
             )}
           </div>
         </div>

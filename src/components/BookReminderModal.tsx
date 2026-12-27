@@ -9,6 +9,7 @@ import {
 } from '../notifications/notificationManager';
 import {
   HigCloseButton,
+  HigSwipeSheet,
   HigSwitch,
   IconBell,
   IconTrash
@@ -200,40 +201,21 @@ function BookReminderModalInner({
   const previewBody = note.trim() || 'Time for your reading session.';
 
   return (
-    <div
-      className="hig-backdrop-enter"
-      onClick={onClose}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 250,
-        background: 'var(--lg-scrim)',
-        backdropFilter: 'var(--lg-backdrop)',
-        WebkitBackdropFilter: 'var(--lg-backdrop)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding:
-          'calc(env(safe-area-inset-top, 0px) + 14px) 14px calc(env(safe-area-inset-bottom, 0px) + 14px)'
-      }}
+    <HigSwipeSheet
+      isMobile={isMobile}
+      zIndex={250}
+      maxWidth={366}
+      uiPillBorder={uiPillBorder}
+      ariaLabel={existingRule ? 'Edit Book Reminder' : 'Remind to Read'}
+      onClose={onClose}
     >
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
-        className="lg-materialize"
         style={{
           width: '100%',
-          maxWidth: 362,
-          maxHeight:
-            'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 28px)',
+          flex: '1 1 auto',
+          minHeight: 0,
           overflow: 'hidden',
-          background: 'var(--lg-sheet-surface)',
-          border: uiPillBorder,
-          borderRadius: 24,
-          boxShadow: 'var(--lg-shadow-float)',
-          color: 'var(--lg-label)',
           display: 'flex',
           flexDirection: 'column'
         }}
@@ -245,7 +227,7 @@ function BookReminderModalInner({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: isMobile ? '15px 16px 11px' : '17px 20px 12px',
+            padding: isMobile ? '8px 16px 11px' : '17px 20px 12px',
             borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
           }}
         >
@@ -920,6 +902,6 @@ function BookReminderModalInner({
           </div>
         </div>
       </form>
-    </div>
+    </HigSwipeSheet>
   );
 }
