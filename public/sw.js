@@ -1,5 +1,5 @@
 const SHELL_CACHE_PREFIX = 'books-app-v3-shell-';
-const SHELL_CACHE = 'books-app-v3-shell-v34';
+const SHELL_CACHE = 'books-app-v3-shell-v35';
 const AUDIO_CACHE = 'books-app-v3-audio-v1';
 
 self.addEventListener('install', () => {

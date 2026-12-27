@@ -24,6 +24,7 @@ html, body {
   overscroll-behavior: none;
   background-color: #0e0b09;
   font-family: var(--font-ui);
+  transition: background-color 0.45s var(--hig-ease);
 }
 
 #root {
@@ -36,6 +37,7 @@ html, body {
   overflow: hidden;
   background-color: #0e0b09;
   font-family: var(--font-ui);
+  transition: background-color 0.45s var(--hig-ease);
 }
 
 button, input, select, textarea {
@@ -76,8 +78,10 @@ summary {
   transition:
     scale 0.18s var(--hig-spring),
     transform 0.2s var(--hig-spring),
-    background-color 0.18s ease,
-    border-color 0.18s ease !important;
+    background-color 0.42s var(--hig-ease),
+    border-color 0.42s var(--hig-ease),
+    color 0.38s var(--hig-ease),
+    box-shadow 0.42s var(--hig-ease) !important;
 }
 
 .lg-glass-btn:active:not(:disabled) {
@@ -90,7 +94,10 @@ summary {
   -webkit-backface-visibility: hidden;
   transition:
     scale 0.18s var(--hig-spring),
-    border-color 0.2s var(--hig-ease);
+    background-color 0.44s var(--hig-ease),
+    border-color 0.44s var(--hig-ease),
+    color 0.38s var(--hig-ease),
+    box-shadow 0.44s var(--hig-ease);
 }
 
 .hig-card-press:active {
@@ -482,6 +489,10 @@ select.hig-select-light {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition:
+    background-color 0.42s var(--hig-ease),
+    border-color 0.42s var(--hig-ease),
+    box-shadow 0.42s var(--hig-ease);
 }
 
 :root[data-lg-theme='light'] .hig-grouped-section {
@@ -594,6 +605,78 @@ button.hig-grouped-row:active:not(:disabled) {
   -webkit-backdrop-filter: blur(14px) saturate(165%);
   -webkit-mask-image: linear-gradient(180deg, #000 32%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 32%, rgba(0, 0, 0, 0.55) 68%, transparent 100%);
+  transition: background-color 0.45s var(--hig-ease);
+}
+
+/* Smooth Dark / Light Crossfade System for Reading Room & Shelves Tabs */
+.hig-tab-page {
+  transition:
+    background-color 0.46s var(--hig-ease),
+    color 0.4s var(--hig-ease);
+}
+
+.hig-tab-page > .hig-tab-backdrop-layer,
+.hig-tab-backdrop-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: opacity;
+  transition: opacity 0.46s var(--hig-ease);
+}
+
+.hig-tab-page div:not(.hig-tab-backdrop-layer),
+.hig-tab-page section,
+.hig-tab-page article,
+.hig-tab-page header,
+.hig-tab-page h1,
+.hig-tab-page h2,
+.hig-tab-page h3,
+.hig-tab-page p,
+.hig-tab-page span:not(.lg-droplet):not(.kinetic-digit):not(.hig-switch-knob),
+.hig-tab-page input,
+.hig-tab-page select,
+.hig-tab-page textarea,
+.hig-tab-page svg,
+.hig-tab-page path {
+  transition:
+    background-color 0.44s var(--hig-ease),
+    border-color 0.44s var(--hig-ease),
+    color 0.38s var(--hig-ease),
+    box-shadow 0.44s var(--hig-ease),
+    stroke 0.38s var(--hig-ease),
+    fill 0.38s var(--hig-ease);
+}
+
+.hig-tab-page .hig-press {
+  transition:
+    scale 0.16s var(--hig-spring),
+    background-color 0.42s var(--hig-ease),
+    border-color 0.42s var(--hig-ease),
+    color 0.38s var(--hig-ease),
+    box-shadow 0.42s var(--hig-ease),
+    opacity 0.16s var(--hig-ease);
+}
+
+.lg-fresnel {
+  transition:
+    background-color 0.42s var(--hig-ease),
+    border-color 0.42s var(--hig-ease),
+    color 0.38s var(--hig-ease),
+    box-shadow 0.42s var(--hig-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hig-tab-page,
+  .hig-tab-backdrop-layer,
+  .hig-tab-page div,
+  .hig-tab-page span,
+  .lg-scroll-edge,
+  .lg-fresnel {
+    transition: none !important;
+  }
 }
 
 /* Navigation layer wrapper: MUST NOT carry will-change / transform / backface-visibility,

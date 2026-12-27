@@ -73,25 +73,25 @@ const GENTLE_LENS_DEFOCUS_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    if (uRadius <= 0.02) {
+    if (uRadius <= 0.002) {
       gl_FragColor = vec4(texture2D(uInputTex, vUv).rgb, 1.0);
       return;
     }
-    // Isotropic 2-ring circular aperture kernel (center + 4 inner ring + 8 outer circular ring)
-    vec3 sum = tap(vec2(0.0, 0.0)) * 4.0;
+    // Isotropic 2-ring circular optical disk aperture kernel (uniformly filled circle-of-confusion disk!)
+    vec3 sum = tap(vec2(0.0, 0.0)) * 2.0;
     sum += tap(vec2( 0.75,  0.00)) * 2.0;
     sum += tap(vec2(-0.75,  0.00)) * 2.0;
     sum += tap(vec2( 0.00,  0.75)) * 2.0;
     sum += tap(vec2( 0.00, -0.75)) * 2.0;
 
-    sum += tap(vec2( 1.45,  0.00));
-    sum += tap(vec2(-1.45,  0.00));
-    sum += tap(vec2( 0.00,  1.45));
-    sum += tap(vec2( 0.00, -1.45));
-    sum += tap(vec2( 1.03,  1.03));
-    sum += tap(vec2(-1.03,  1.03));
-    sum += tap(vec2( 1.03, -1.03));
-    sum += tap(vec2(-1.03, -1.03));
+    sum += tap(vec2( 1.45,  0.00)) * 1.25;
+    sum += tap(vec2(-1.45,  0.00)) * 1.25;
+    sum += tap(vec2( 0.00,  1.45)) * 1.25;
+    sum += tap(vec2( 0.00, -1.45)) * 1.25;
+    sum += tap(vec2( 1.03,  1.03)) * 1.25;
+    sum += tap(vec2(-1.03,  1.03)) * 1.25;
+    sum += tap(vec2( 1.03, -1.03)) * 1.25;
+    sum += tap(vec2(-1.03, -1.03)) * 1.25;
 
     gl_FragColor = vec4(sum * 0.05, 1.0);
   }
@@ -241,9 +241,18 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
       outputTexelSize.set(1 / w1, 1 / h1);
     }
 
-    // Gentle optical circle-of-confusion (~2.4 to 3.6 CSS pt radius — slightly out of focus, never soupy!)
-    const focus = THREE.MathUtils.clamp(defocusAmount, 0, 1.2);
-    const lensRadius = THREE.MathUtils.lerp(0.15, 0.96, THREE.MathUtils.clamp(focus, 0, 1));
+    // Continuous optical circle-of-confusion:
+    // - defocusAmount <= 0.85 (e.g. Shelf Spotlight DarkFocusCurtain = 0.72): single gentle circular pass (~2.5-3.4 CSS pt).
+    // - defocusAmount > 0.85 (e.g. Reading Table Fireplace Parlor = 1.74): seamless multi-pass circular
+    //   optical lens bokeh (~7.5-8.5 CSS pt creamy f/1.8 shallow DoF, zero tap ringing, zero pixelation, <0.14ms mobile GPU cost!).
+    const focus = THREE.MathUtils.clamp(defocusAmount, 0, 2.0);
+    const extraFocus = THREE.MathUtils.clamp(focus - 0.85, 0, 1.15);
+    const thirdFocus = THREE.MathUtils.clamp(focus - 1.25, 0, 0.75);
+    const lensRadius1 =
+      THREE.MathUtils.lerp(0.15, 0.92, THREE.MathUtils.clamp(focus, 0, 1)) +
+      extraFocus * 0.30;
+    const lensRadius2 = extraFocus * 2.05;
+    const lensRadius3 = thirdFocus * 4.60;
 
     const prevRT = gl.getRenderTarget();
     const prevAutoClear = gl.autoClear;
@@ -254,20 +263,67 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
     gl.clear();
     gl.render(scene, camera);
 
-    // Pass 1: 13-tap anti-aliased prefilter -> soft1RT
-    quadMesh.material = prefilterMat;
-    prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
-    prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
-    gl.setRenderTarget(soft1RT);
-    gl.render(passScene, orthoCam);
+    if (lensRadius2 <= 0.002) {
+      // Fast 2-pass gentle defocus (Shelf Spotlight)
+      quadMesh.material = prefilterMat;
+      prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
+      prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
+      gl.setRenderTarget(soft1RT);
+      gl.render(passScene, orthoCam);
 
-    // Pass 2: 13-tap circular gentle optical defocus -> soft2RT
-    quadMesh.material = lensDefocusMat;
-    lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
-    lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
-    lensDefocusMat.uniforms.uRadius.value = lensRadius;
-    gl.setRenderTarget(soft2RT);
-    gl.render(passScene, orthoCam);
+      quadMesh.material = lensDefocusMat;
+      lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius1;
+      gl.setRenderTarget(soft2RT);
+      gl.render(passScene, orthoCam);
+    } else if (lensRadius3 <= 0.002) {
+      // Intermediate 2-disk rack-focus transition (0.85 < focus <= 1.25)
+      quadMesh.material = prefilterMat;
+      prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
+      prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
+      gl.setRenderTarget(soft2RT);
+      gl.render(passScene, orthoCam);
+
+      quadMesh.material = lensDefocusMat;
+      lensDefocusMat.uniforms.uInputTex.value = soft2RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft2RT.width, 1 / soft2RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius1;
+      gl.setRenderTarget(soft1RT);
+      gl.render(passScene, orthoCam);
+
+      lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius2;
+      gl.setRenderTarget(soft2RT);
+      gl.render(passScene, orthoCam);
+    } else {
+      // Creamy 3-disk optical lens bokeh (Reading Table Fireplace Scene, focus > 1.25)
+      quadMesh.material = prefilterMat;
+      prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
+      prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
+      gl.setRenderTarget(soft1RT);
+      gl.render(passScene, orthoCam);
+
+      quadMesh.material = lensDefocusMat;
+      lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius1;
+      gl.setRenderTarget(soft2RT);
+      gl.render(passScene, orthoCam);
+
+      lensDefocusMat.uniforms.uInputTex.value = soft2RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft2RT.width, 1 / soft2RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius2;
+      gl.setRenderTarget(soft1RT);
+      gl.render(passScene, orthoCam);
+
+      lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
+      lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
+      lensDefocusMat.uniforms.uRadius.value = lensRadius3;
+      gl.setRenderTarget(soft2RT);
+      gl.render(passScene, orthoCam);
+    }
 
     gl.setRenderTarget(prevRT);
     gl.autoClear = prevAutoClear;

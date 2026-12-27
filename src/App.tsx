@@ -196,7 +196,16 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.1';
+const APP_BUILD_VERSION = 'v3.5.2';
+
+const USER_SETTING_KEYS = {
+  theme: 'books_v3_theme',
+  lampMood: 'books_v3_lamp_mood',
+  relaxedRows: 'books_v3_relaxed_rows',
+  chronoMode: 'books_v3_chrono_mode',
+  timerGoalSeconds: 'books_v3_timer_goal_sec',
+  placementMode: 'books_v3_placement_mode'
+} as const;
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -1257,12 +1266,23 @@ function MainShelfApp() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window === 'undefined') return 'dark';
     try {
-      return localStorage.getItem('books_v3_theme') === 'light' ? 'light' : 'dark';
+      return localStorage.getItem(USER_SETTING_KEYS.theme) === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
     }
   });
-  const [lampMood, setLampMood] = useState<LampMood>('warm');
+  const [lampMood, setLampMood] = useState<LampMood>(() => {
+    if (typeof window === 'undefined') return 'warm';
+    try {
+      const saved = localStorage.getItem(USER_SETTING_KEYS.lampMood);
+      if (saved === 'warm' || saved === 'bright' || saved === 'candle') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'warm';
+  });
   const [hasHtmlInitialLoader] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.getElementById('initial-loader'))
   );
@@ -1304,7 +1324,28 @@ function MainShelfApp() {
   const [isFestiveSkin, setIsFestiveSkin] = useState<boolean>(() =>
     readInitialFestiveSkinEnabled()
   );
-  const [relaxedRows, setRelaxedRows] = useState<Record<number, boolean>>({});
+  const [relaxedRows, setRelaxedRows] = useState<Record<number, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = localStorage.getItem(USER_SETTING_KEYS.relaxedRows);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const clean: Record<number, boolean> = {};
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            const idx = Number(k);
+            if (Number.isInteger(idx) && idx >= 0 && typeof v === 'boolean') {
+              clean[idx] = v;
+            }
+          }
+          return clean;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
   const [bootOpeningMode] = useState<BootOpeningMode>(() => resolveBootOpeningMode());
   const bootStartsInLampRitual = bootOpeningMode === 'daily-cord-ritual';
   const themeProgressRef = useRef<number>(
@@ -1372,14 +1413,10 @@ function MainShelfApp() {
     return () => window.clearTimeout(timer);
   }, [loadingFadeOut]);
 
-  // Pre-allocate AudioContext & procedural buffers during post-splash idle time so the first touch on the brass cord is <0.1ms!
+  // Keep SoundSystem's active Night/Day soundscape synced immediately at boot and across theme toggles
   useEffect(() => {
-    if (isLoading) return;
-    const timer = window.setTimeout(() => {
-      audioManager.init();
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [isLoading]);
+    audioManager.setTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     const onVis = () => setIsDocHidden(document.hidden);
@@ -1402,8 +1439,28 @@ function MainShelfApp() {
   // 3D Reading Table Timer / Stopwatch Choreography State
   const [tableSession, setTableSession] = useState<ReadingTableSessionSpec | null>(null);
   const [tableStage, setTableStage] = useState<ReadingTableStage>('idle');
-  const [chronoMode, setChronoMode] = useState<ChronometerMode>('timer');
-  const [timerGoalSeconds, setTimerGoalSeconds] = useState<number>(25 * 60);
+  const [chronoMode, setChronoMode] = useState<ChronometerMode>(() => {
+    if (typeof window === 'undefined') return 'timer';
+    try {
+      return localStorage.getItem(USER_SETTING_KEYS.chronoMode) === 'stopwatch'
+        ? 'stopwatch'
+        : 'timer';
+    } catch {
+      return 'timer';
+    }
+  });
+  const [timerGoalSeconds, setTimerGoalSeconds] = useState<number>(() => {
+    if (typeof window === 'undefined') return 25 * 60;
+    try {
+      const saved = Number(localStorage.getItem(USER_SETTING_KEYS.timerGoalSeconds));
+      if (Number.isFinite(saved) && saved >= 60 && saved <= 12 * 3600) {
+        return Math.round(saved);
+      }
+    } catch {
+      // ignore
+    }
+    return 25 * 60;
+  });
   const [isPickingTimerDuration, setIsPickingTimerDuration] = useState<boolean>(false);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [isChronoRunning, setIsChronoRunning] = useState<boolean>(false);
@@ -2013,7 +2070,14 @@ function MainShelfApp() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBook, setEditingBook] = useState<SavedBook | null>(null);
   const [hoveredPlacement, setHoveredPlacement] = useState<{ row: number; slot: number } | null>(null);
-  const [placementMode, setPlacementMode] = useState<'glide' | 'dpad'>('glide');
+  const [placementMode, setPlacementMode] = useState<'glide' | 'dpad'>(() => {
+    if (typeof window === 'undefined') return 'glide';
+    try {
+      return localStorage.getItem(USER_SETTING_KEYS.placementMode) === 'dpad' ? 'dpad' : 'glide';
+    } catch {
+      return 'glide';
+    }
+  });
   const [isDraggingShelf, setIsDraggingShelf] = useState(false);
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -2071,10 +2135,59 @@ function MainShelfApp() {
   const onboardingDraftBookIdRef = useRef<number | null>(null);
   const [isGraphicsExpanded, setIsGraphicsExpanded] = useState(false);
   const [settingsPopup, setSettingsPopup] = useState<'notifications' | 'data-update' | null>(null);
-  const [bgMusicEnabled, setBgMusicEnabled] = useState(true);
-  const [bgMusicVolume, setBgMusicVolume] = useState(0.55);
-  const [sfxEnabled, setSfxEnabled] = useState(true);
-  const [sfxVolume, setSfxVolume] = useState(0.75);
+  const [bgMusicEnabled, setBgMusicEnabled] = useState<boolean>(
+    () => audioManager.getPreferences().bgEnabled
+  );
+  const [bgMusicVolume, setBgMusicVolume] = useState<number>(
+    () => audioManager.getPreferences().bgVolume
+  );
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(
+    () => audioManager.getPreferences().sfxEnabled
+  );
+  const [sfxVolume, setSfxVolume] = useState<number>(
+    () => audioManager.getPreferences().sfxVolume
+  );
+
+  // Persist user preferences in localStorage whenever modified so refreshes/reopens restore exact state
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETTING_KEYS.lampMood, lampMood);
+    } catch {
+      // ignore
+    }
+  }, [lampMood]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETTING_KEYS.relaxedRows, JSON.stringify(relaxedRows));
+    } catch {
+      // ignore
+    }
+  }, [relaxedRows]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETTING_KEYS.chronoMode, chronoMode);
+    } catch {
+      // ignore
+    }
+  }, [chronoMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETTING_KEYS.timerGoalSeconds, String(timerGoalSeconds));
+    } catch {
+      // ignore
+    }
+  }, [timerGoalSeconds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_SETTING_KEYS.placementMode, placementMode);
+    } catch {
+      // ignore
+    }
+  }, [placementMode]);
   const [dataSyncStatus, setDataSyncStatus] = useState<string | null>(null);
   const [isForceUpdating, setIsForceUpdating] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
@@ -2408,6 +2521,15 @@ function MainShelfApp() {
         prefs: {
           theme,
           bookTiltEnabled,
+          isFestiveSkin,
+          graphicsPref,
+          bgMusicEnabled,
+          bgMusicVolume,
+          sfxEnabled,
+          sfxVolume,
+          chronoMode,
+          timerGoalSeconds,
+          placementMode,
           activeShelfId,
           bookReminders: notifPrefs.bookReminders || []
         },
@@ -2457,7 +2579,21 @@ function MainShelfApp() {
     } catch {
       setDataSyncStatus('Could not export backup');
     }
-  }, [theme, bookTiltEnabled, activeShelfId, notifPrefs.bookReminders]);
+  }, [
+    theme,
+    bookTiltEnabled,
+    isFestiveSkin,
+    graphicsPref,
+    bgMusicEnabled,
+    bgMusicVolume,
+    sfxEnabled,
+    sfxVolume,
+    chronoMode,
+    timerGoalSeconds,
+    placementMode,
+    activeShelfId,
+    notifPrefs.bookReminders
+  ]);
 
   const handleImportShelfBackup = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2532,6 +2668,61 @@ function MainShelfApp() {
         if (restoredPrefs?.theme === 'light' || restoredPrefs?.theme === 'dark') {
           setTheme(restoredPrefs.theme);
           audioManager.setTheme(restoredPrefs.theme);
+          try {
+            localStorage.setItem(USER_SETTING_KEYS.theme, restoredPrefs.theme);
+          } catch {
+            // ignore
+          }
+        }
+        if (typeof restoredPrefs?.isFestiveSkin === 'boolean') {
+          setIsFestiveSkin(restoredPrefs.isFestiveSkin);
+          persistFestiveSkinEnabled(restoredPrefs.isFestiveSkin);
+        }
+        if (
+          restoredPrefs?.graphicsPref === 'auto' ||
+          restoredPrefs?.graphicsPref === 'low' ||
+          restoredPrefs?.graphicsPref === 'balanced' ||
+          restoredPrefs?.graphicsPref === 'high'
+        ) {
+          setGraphicsPref(restoredPrefs.graphicsPref);
+          saveGraphicsPreference(restoredPrefs.graphicsPref);
+        }
+        if (typeof restoredPrefs?.bgMusicEnabled === 'boolean') {
+          setBgMusicEnabled(restoredPrefs.bgMusicEnabled);
+          audioManager.setBgEnabled(restoredPrefs.bgMusicEnabled);
+        }
+        if (
+          typeof restoredPrefs?.bgMusicVolume === 'number' &&
+          Number.isFinite(restoredPrefs.bgMusicVolume)
+        ) {
+          const v = Math.max(0, Math.min(1, restoredPrefs.bgMusicVolume));
+          setBgMusicVolume(v);
+          audioManager.setBgVolume(v);
+        }
+        if (typeof restoredPrefs?.sfxEnabled === 'boolean') {
+          setSfxEnabled(restoredPrefs.sfxEnabled);
+          audioManager.setSfxEnabled(restoredPrefs.sfxEnabled);
+        }
+        if (
+          typeof restoredPrefs?.sfxVolume === 'number' &&
+          Number.isFinite(restoredPrefs.sfxVolume)
+        ) {
+          const v = Math.max(0, Math.min(1, restoredPrefs.sfxVolume));
+          setSfxVolume(v);
+          audioManager.setSfxVolume(v);
+        }
+        if (restoredPrefs?.chronoMode === 'timer' || restoredPrefs?.chronoMode === 'stopwatch') {
+          setChronoMode(restoredPrefs.chronoMode);
+        }
+        if (
+          typeof restoredPrefs?.timerGoalSeconds === 'number' &&
+          Number.isFinite(restoredPrefs.timerGoalSeconds) &&
+          restoredPrefs.timerGoalSeconds >= 60
+        ) {
+          setTimerGoalSeconds(Math.round(restoredPrefs.timerGoalSeconds));
+        }
+        if (restoredPrefs?.placementMode === 'glide' || restoredPrefs?.placementMode === 'dpad') {
+          setPlacementMode(restoredPrefs.placementMode);
         }
         if (Array.isArray(restoredPrefs?.bookReminders)) {
           const restoredRules = sanitizeBookReminderRules(restoredPrefs.bookReminders);
@@ -2615,7 +2806,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v34');
+          const shellCache = await window.caches.open('books-app-v3-shell-v35');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -8161,6 +8352,11 @@ function MainShelfApp() {
               audioManager.playButtonHum();
               setTheme((prev) => {
                 const nextTheme = prev === 'dark' ? 'light' : 'dark';
+                try {
+                  localStorage.setItem(USER_SETTING_KEYS.theme, nextTheme);
+                } catch {
+                  // ignore
+                }
                 audioManager.setTheme(nextTheme);
                 return nextTheme;
               });

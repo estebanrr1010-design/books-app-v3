@@ -1,4 +1,5 @@
 import './index.css'
+import './audio/SoundSystem'
 import { installLiquidGlassEngine } from './styles/liquidGlass'
 
 installLiquidGlassEngine()

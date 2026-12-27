@@ -2064,7 +2064,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         return;
       }
 
-      const defocusAmount = THREE.MathUtils.clamp(dofBlurProgressRef.current, 0, 1.0);
+      const defocusAmount = THREE.MathUtils.clamp(dofBlurProgressRef.current, 0, 2.0);
       const entryBlend = smoothstepRange(0.02, 0.24, defocusAmount);
       const activeTier = quality?.tier ?? 'high';
 
@@ -2152,7 +2152,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
           dofPipeline.warmupCam.lookAt(0, tableTopY + 0.5, TABLE_CENTER_Z + 4.0);
           dofPipeline.warmupCam.updateMatrixWorld();
 
-          // Warm both the 3D scene shaders and the 5-stage optical bokeh pyramid shaders in one tiny pass!
+          // Warm both the 3D scene shaders and the optical bokeh pyramid shaders in one tiny pass!
           dofPipeline.pyramid.renderSceneToBokeh(
             state.gl,
             state.scene,
@@ -2160,7 +2160,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
             size.width,
             size.height,
             quality?.tier ?? 'high',
-            1.0
+            1.74
           );
           if (dofQuadMeshRef.current) dofQuadMeshRef.current.visible = true;
 
@@ -2359,9 +2359,9 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Subtle, natural rack-focus (u = 0.08 -> 0.34) so background is gently, slightly out of focus,
+      // Smooth rack-focus (u = 0.08 -> 0.42) into a noticeably softer out-of-focus fireplace study background,
       // with tight true-FOV frustum culling so shelf and parlor aren't rendered simultaneously across the whole flight!
-      const arrivalTableBlur = smoothstepRange(0.08, 0.34, u) * 0.68;
+      const arrivalTableBlur = smoothstepRange(0.08, 0.42, u) * 1.54;
       camera.getWorldDirection(camForwardScratch);
       const canSeeMainShelf = camForwardScratch.z < 0.38;
       const canSeeParlor = camForwardScratch.z > -0.38;
@@ -2456,8 +2456,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Keep background behind & around the table slightly out of focus during Timer / Stopwatch choice (shelf culled behind camera)!
-      applyBackdropDofAfterCamera(camBlend < 0.998, 0.64, false, true);
+      // Keep background behind & around the table softly out of focus during Timer / Stopwatch choice (shelf culled behind camera)!
+      applyBackdropDofAfterCamera(camBlend < 0.998, 1.58, false, true);
       return;
     }
 
@@ -2494,8 +2494,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Keep the cozy curved parlor behind the table gently, slightly out of focus during active reading (shelf culled behind camera)!
-      applyBackdropDofAfterCamera(camBlend < 0.998, 0.72, false, true);
+      // Keep the cozy curved fireplace parlor noticeably out of focus behind the crisp foreground open book & chronometer!
+      applyBackdropDofAfterCamera(camBlend < 0.998, 1.74, false, true);
       return;
     }
 
@@ -2526,7 +2526,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         curLookTargetRef.current.lerpVectors(stageStartLookRef.current, camGoalLook, closeBlend);
         lookMat.lookAt(camera.position, curLookTargetRef.current, VEC_LOCAL_X_TO_UP);
         camera.quaternion.setFromRotationMatrix(lookMat);
-        applyBackdropDofAfterCamera(true, 0.64, false, true);
+        applyBackdropDofAfterCamera(true, 1.54, false, true);
         return;
       }
 
@@ -2595,8 +2595,8 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
         controlsRef.current.target.copy(curLookTargetRef.current);
       }
 
-      // Maintain gentle slight out-of-focus look while departing the table, pulling focus smoothly back onto the shelf near arrival!
-      const departTableBlur = (1 - smoothstepRange(0.68, 0.94, u)) * 0.68;
+      // Maintain soft out-of-focus look while departing the table, pulling focus smoothly back onto the shelf near arrival!
+      const departTableBlur = (1 - smoothstepRange(0.64, 0.94, u)) * 1.54;
       camera.getWorldDirection(camForwardScratch);
       const canSeeMainShelf = camForwardScratch.z < 0.38;
       const canSeeParlor = camForwardScratch.z > -0.38;

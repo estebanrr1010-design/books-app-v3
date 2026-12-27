@@ -1,16 +1,85 @@
 /**
- * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.1)
+ * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.2)
  * ------------------------------------------------------------------------------
  * - 100% real copyright-free (CC0 1.0 Universal & Public Domain) studio acoustic
  *   recordings and physical book/wood/lamp/hearth Foley mastered into ./audio/.
  * - Sample-accurate circular-guarded infinite stereo loops for Night Piano
  *   (Erik Satie: Gymnopédie No. 1), Morning Oak Study (Robert Schumann: Träumerei +
  *   distant sunny birdsong), and Reading Table Fireplace Hearth.
- * - Full iOS Silent-Switch (AVAudioSessionCategoryPlayback) unlock on first user
- *   gesture via navigator.audioSession + foreground silent HTMLAudioElement bridge
- *   so iPhones with Silent Mode (🔕) play music & Foley immediately without needing
- *   a timer to start first.
+ * - Persists user Ambience & Sound Effects toggles and volumes in localStorage
+ *   across refreshes and reopens.
+ * - Eager t=0ms boot initialization & autoplay attempt (where permitted by OS/browser)
+ *   with synchronized splash-screen whoosh & tactile book-impact click choreography,
+ *   plus instant fallback iOS Silent-Switch (AVAudioSessionCategoryPlayback) unlock
+ *   on the very first touch anywhere on screen.
  */
+
+export const AUDIO_STORAGE_KEYS = {
+  bgEnabled: 'books_v3_bg_music_enabled',
+  bgVolume: 'books_v3_bg_music_volume',
+  sfxEnabled: 'books_v3_sfx_enabled',
+  sfxVolume: 'books_v3_sfx_volume',
+  theme: 'books_v3_theme'
+} as const;
+
+export interface PersistedAudioPreferences {
+  bgEnabled: boolean;
+  bgVolume: number;
+  sfxEnabled: boolean;
+  sfxVolume: number;
+  theme: 'dark' | 'light';
+}
+
+function readPersistedAudioPreferences(): PersistedAudioPreferences {
+  if (typeof window === 'undefined') {
+    return {
+      bgEnabled: true,
+      bgVolume: 0.55,
+      sfxEnabled: true,
+      sfxVolume: 0.75,
+      theme: 'dark'
+    };
+  }
+  try {
+    const rawBgOn = localStorage.getItem(AUDIO_STORAGE_KEYS.bgEnabled);
+    const rawBgVol = localStorage.getItem(AUDIO_STORAGE_KEYS.bgVolume);
+    const rawSfxOn = localStorage.getItem(AUDIO_STORAGE_KEYS.sfxEnabled);
+    const rawSfxVol = localStorage.getItem(AUDIO_STORAGE_KEYS.sfxVolume);
+    const rawTheme = localStorage.getItem(AUDIO_STORAGE_KEYS.theme);
+
+    const parsedBgVol = rawBgVol !== null ? Number.parseFloat(rawBgVol) : Number.NaN;
+    const parsedSfxVol = rawSfxVol !== null ? Number.parseFloat(rawSfxVol) : Number.NaN;
+
+    return {
+      bgEnabled: rawBgOn === null ? true : rawBgOn !== '0' && rawBgOn !== 'false',
+      bgVolume: Number.isFinite(parsedBgVol)
+        ? Math.max(0, Math.min(1, parsedBgVol))
+        : 0.55,
+      sfxEnabled: rawSfxOn === null ? true : rawSfxOn !== '0' && rawSfxOn !== 'false',
+      sfxVolume: Number.isFinite(parsedSfxVol)
+        ? Math.max(0, Math.min(1, parsedSfxVol))
+        : 0.75,
+      theme: rawTheme === 'light' ? 'light' : 'dark'
+    };
+  } catch {
+    return {
+      bgEnabled: true,
+      bgVolume: 0.55,
+      sfxEnabled: true,
+      sfxVolume: 0.75,
+      theme: 'dark'
+    };
+  }
+}
+
+function writePersistedAudioValue(key: string, value: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
 
 type SfxKey =
   | 'uiTap1'
@@ -185,9 +254,198 @@ export class SoundSystem {
 
   private ambientRustleTimer: number | null = null;
   private deferredPreloadTimers: number[] = [];
+  private splashTimers: number[] = [];
+  private splashScheduled = false;
+  private splashCuesPlayed = 0;
 
   constructor() {
+    const initial = readPersistedAudioPreferences();
+    this.bgEnabled = initial.bgEnabled;
+    this.bgVolume = initial.bgVolume;
+    this.sfxEnabled = initial.sfxEnabled;
+    this.sfxVolume = initial.sfxVolume;
+    this.currentTheme = initial.theme;
+
     this.installFirstGestureUnlock();
+    this.bootEagerlyAndScheduleSplash();
+  }
+
+  public getPreferences(): PersistedAudioPreferences {
+    return {
+      bgEnabled: this.bgEnabled,
+      bgVolume: this.bgVolume,
+      sfxEnabled: this.sfxEnabled,
+      sfxVolume: this.sfxVolume,
+      theme: this.currentTheme
+    };
+  }
+
+  public getAudioDiagnostics() {
+    return {
+      ctxState: this.ctx?.state ?? 'uninitialized',
+      isInitialized: this.isInitialized,
+      isGestureUnlocked: this.isGestureUnlocked,
+      iosPlaybackBridgeUnlocked: this.iosPlaybackBridgeUnlocked,
+      bgEnabled: this.bgEnabled,
+      bgVolume: this.bgVolume,
+      sfxEnabled: this.sfxEnabled,
+      sfxVolume: this.sfxVolume,
+      theme: this.currentTheme,
+      splashCuesPlayed: this.splashCuesPlayed,
+      activeLoops: Array.from(this.activeLoopSources.keys())
+    };
+  }
+
+  /**
+   * Boots AudioContext + splash SFX decode at t=0ms (instead of waiting for splash teardown),
+   * attempts un-touched autoplay wherever permitted by the browser/OS, and schedules the
+   * synchronized whoosh + tactile book-impact click choreography anchored to __SHELF_SPLASH_START__.
+   */
+  private bootEagerlyAndScheduleSplash() {
+    if (typeof window === 'undefined') return;
+
+    this.init();
+    this.tryEagerAutoplay();
+    this.scheduleSplashAnimationAudio();
+
+    const retryAutoplay = () => {
+      if (!this.ctx || this.ctx.state !== 'running') {
+        this.tryEagerAutoplay();
+      }
+    };
+
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', retryAutoplay, { once: true });
+    }
+    window.addEventListener('load', retryAutoplay, { once: true });
+    window.addEventListener('pageshow', retryAutoplay);
+    window.addEventListener('focus', retryAutoplay);
+  }
+
+  private tryEagerAutoplay() {
+    if (typeof window === 'undefined') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    this.syncNavigatorAudioSessionCategory();
+
+    const wantsAudio =
+      (this.bgEnabled && this.bgVolume > 0.005) ||
+      (this.sfxEnabled && this.sfxVolume > 0.005);
+    if (!wantsAudio) return;
+
+    if (!this.isInitialized) {
+      this.init();
+    }
+
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {
+        // Browser policy requires first gesture; capture listeners will unlock on first touch
+      });
+    }
+
+    if (typeof document !== 'undefined' && document.body && !this.iosPlaybackBridgeUnlocked) {
+      const bridgeEl = this.ensureIOSBridgeAudioElement();
+      if (bridgeEl && bridgeEl.paused) {
+        const p = bridgeEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            this.iosPlaybackBridgeUnlocked = true;
+            if (this.ctx && this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(() => {});
+            }
+          }).catch(() => {
+            // Autoplay blocked until gesture; silent fallback
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * Synchronizes real physical Foley sounds directly to the CSS keyframes of #initial-loader:
+   * - 1105ms: Middle book tips past its +10.2° wind-up apex (27% = 1140ms) and sweeps rapidly
+   *   left toward -42.5° (52% = 1455ms) -> silky physical book-air whoosh!
+   * - 1370ms: Exact impact timestamp where initSplashNudgeLeft & initSplashNudgeRight trigger
+   *   (animation-delay: 1.37s) -> crisp book-edge click + warm hardcover clack!
+   * - 1755ms: Elastic rebound settle (-23.5° -> -30° resting icon pose) -> subtle settle micro-click!
+   */
+  private scheduleSplashAnimationAudio() {
+    if (this.splashScheduled || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const loaderEl = document.getElementById('initial-loader');
+    if (!loaderEl) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    this.splashScheduled = true;
+
+    const rawStart = (window as unknown as { __SHELF_SPLASH_START__?: number })
+      .__SHELF_SPLASH_START__;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const splashStartMs =
+      typeof rawStart === 'number' && Number.isFinite(rawStart) ? rawStart : nowMs;
+    const elapsedMs = Math.max(0, nowMs - splashStartMs);
+
+    const isSplashStillVisible = () => {
+      const el = document.getElementById('initial-loader');
+      if (!el) return false;
+      if (el.classList.contains('is-fading-out')) return false;
+      if (el.style.display === 'none') return false;
+      return true;
+    };
+
+    const scheduleAt = (targetMs: number, fireCue: () => void) => {
+      const delayMs = targetMs - elapsedMs;
+      if (delayMs < -45) return;
+      const tid = window.setTimeout(() => {
+        if (!isSplashStillVisible()) return;
+        if (!this.sfxEnabled || this.sfxVolume <= 0.005) return;
+        const curNow = typeof performance !== 'undefined' ? performance.now() : targetMs;
+        // Never fire stale cues late if tab was backgrounded or suspended
+        if (curNow - splashStartMs > targetMs + 160) return;
+
+        this.tryEagerAutoplay();
+        if (!this.ctx || this.ctx.state !== 'running') return;
+        fireCue();
+      }, Math.max(0, Math.round(delayMs)));
+      this.splashTimers.push(tid);
+    };
+
+    // Cue 1 (1105ms): Fast tilt sweep whoosh (+10.2° -> -42.5°)
+    scheduleAt(1105, () => {
+      this.splashCuesPlayed += 1;
+      this.playImmediateLoadedSfx('bookWhoosh1', {
+        gain: 0.78,
+        rate: 1.04
+      });
+    });
+
+    // Cue 2 (1370ms): Crisp book-on-book collision click & chain-reaction nudge!
+    scheduleAt(1370, () => {
+      this.splashCuesPlayed += 1;
+      this.playImmediateLoadedSfx('spineTick1', {
+        gain: 0.82,
+        rate: 1.03
+      });
+      this.playImmediateLoadedSfx('uiTap1', {
+        gain: 0.44,
+        rate: 1.06
+      });
+      this.playImmediateLoadedSfx('bookThump1', {
+        gain: 0.42,
+        rate: 1.24,
+        highpassHz: 115
+      });
+    });
+
+    // Cue 3 (1755ms): Subtle elastic rebound settle micro-click into -30° icon pose
+    scheduleAt(1755, () => {
+      this.splashCuesPlayed += 1;
+      this.playImmediateLoadedSfx('spineTick2', {
+        gain: 0.25,
+        rate: 1.14
+      });
+    });
   }
 
   private installFirstGestureUnlock() {
@@ -229,7 +487,7 @@ export class SoundSystem {
   }
 
   private ensureIOSBridgeAudioElement(): HTMLAudioElement | null {
-    if (typeof document === 'undefined') return null;
+    if (typeof document === 'undefined' || !document.body) return null;
     if (this.iosBridgeAudioEl) return this.iosBridgeAudioEl;
 
     const el = document.createElement('audio');
@@ -305,7 +563,11 @@ export class SoundSystem {
         (this.sfxEnabled && this.sfxVolume > 0.005));
     if (!wantsAudio && !el.paused) {
       el.pause();
-    } else if (wantsAudio && this.isGestureUnlocked && el.paused) {
+    } else if (
+      wantsAudio &&
+      (this.isGestureUnlocked || this.iosPlaybackBridgeUnlocked) &&
+      el.paused
+    ) {
       el.play().catch(() => {});
     }
   }
@@ -361,29 +623,64 @@ export class SoundSystem {
 
       this.isInitialized = true;
 
-      // 1. Preload all compact Foley SFX immediately (~140 KB total) so tactile cues have 0ms lag
-      this.preloadAllSfx();
+      // 1. Prioritize the 22 KB splash Foley buffers first (<25ms decode, zero contention!)
+      const splashPriorityKeys: SfxKey[] = [
+        'bookWhoosh1',
+        'spineTick1',
+        'spineTick2',
+        'uiTap1',
+        'bookThump1'
+      ];
+      for (const k of splashPriorityKeys) {
+        void this.loadSfxBuffer(k);
+      }
 
-      // 2. Load & start the currently active theme's music/study soundscape first
-      const primaryLoop: LoopKey = this.currentTheme === 'light' ? 'morningStudy' : 'nightPiano';
+      // 2. Preload remaining compact Foley SFX (~120 KB total) right behind splash buffers
+      this.deferredPreloadTimers.push(
+        window.setTimeout(() => {
+          this.preloadAllSfx();
+        }, 90)
+      );
+
+      // 3. Load & start the currently active theme's music/study soundscape right after splash SFX kick off
       const secondaryLoop: LoopKey = this.currentTheme === 'light' ? 'nightPiano' : 'morningStudy';
-      void this.ensureLoopPlaying(primaryLoop);
+      this.deferredPreloadTimers.push(
+        window.setTimeout(() => {
+          const curPrimary: LoopKey =
+            this.currentTheme === 'light' ? 'morningStudy' : 'nightPiano';
+          void this.ensureLoopPlaying(curPrimary);
+        }, 160)
+      );
 
-      // 3. Stagger secondary theme & fireplace preloads gently in idle time (zero network contention)
+      // Ensure active music loop starts immediately whenever AudioContext transitions to 'running'
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx && this.ctx.state === 'running') {
+          const activeLoop: LoopKey =
+            this.currentTheme === 'light' ? 'morningStudy' : 'nightPiano';
+          if (!this.activeLoopSources.has(activeLoop)) {
+            void this.ensureLoopPlaying(activeLoop);
+          }
+          if (this.fireplaceActive && !this.activeLoopSources.has('fireplace')) {
+            void this.ensureLoopPlaying('fireplace');
+          }
+        }
+      });
+
+      // 4. Stagger secondary theme & fireplace preloads gently in idle time (zero network contention)
       this.deferredPreloadTimers.push(
         window.setTimeout(() => {
           void this.loadLoopBuffer(secondaryLoop);
-        }, 1600),
+        }, 2200),
         window.setTimeout(() => {
           void this.loadLoopBuffer('fireplace');
-        }, 3200)
+        }, 3600)
       );
 
       if (this.fireplaceActive) {
         void this.ensureLoopPlaying('fireplace');
       }
 
-      // 4. Subtle, rare distant library page-rustle nuance (~every 30s) for living study atmosphere
+      // 5. Subtle, rare distant library page-rustle nuance (~every 30s) for living study atmosphere
       this.ambientRustleTimer = window.setInterval(() => {
         this.playSubtleAmbientStudyRustle();
       }, 31000);
@@ -397,7 +694,6 @@ export class SoundSystem {
           } else if (
             !document.hidden &&
             this.ctx.state === 'suspended' &&
-            this.isGestureUnlocked &&
             (this.bgEnabled || this.sfxEnabled)
           ) {
             this.ctx.resume().catch(() => {});
@@ -523,6 +819,83 @@ export class SoundSystem {
     }
   }
 
+  /**
+   * Plays a preloaded SFX cue only if AudioContext is currently running (never queues late splash sounds!).
+   */
+  private playImmediateLoadedSfx(
+    key: SfxKey,
+    options?: {
+      gain?: number;
+      rate?: number;
+      lowpassHz?: number;
+      highpassHz?: number;
+    }
+  ) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.sfxMasterGain) return;
+    if (!this.sfxEnabled || this.sfxVolume <= 0.005) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    const cached = this.sfxBuffers.get(key);
+    if (!cached) return;
+    this.triggerDecodedBuffer(cached, options);
+  }
+
+  private triggerDecodedBuffer(
+    buf: AudioBuffer,
+    options?: {
+      gain?: number;
+      rate?: number;
+      lowpassHz?: number;
+      highpassHz?: number;
+      delaySec?: number;
+    }
+  ) {
+    if (!this.ctx || !this.sfxMasterGain) return;
+    const startAt = this.ctx.currentTime + (options?.delaySec ?? 0);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(options?.rate ?? 1.0, startAt);
+
+    const gainNode = this.ctx.createGain();
+    gainNode.gain.setValueAtTime(options?.gain ?? 1.0, startAt);
+
+    let lastNode: AudioNode = src;
+    const ownedFilters: BiquadFilterNode[] = [];
+
+    if (options?.highpassHz) {
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(options.highpassHz, startAt);
+      lastNode.connect(hp);
+      lastNode = hp;
+      ownedFilters.push(hp);
+    }
+
+    if (options?.lowpassHz) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(options.lowpassHz, startAt);
+      lastNode.connect(lp);
+      lastNode = lp;
+      ownedFilters.push(lp);
+    }
+
+    lastNode.connect(gainNode);
+    gainNode.connect(this.sfxMasterGain);
+
+    src.onended = () => {
+      src.disconnect();
+      for (const f of ownedFilters) f.disconnect();
+      gainNode.disconnect();
+    };
+
+    try {
+      src.start(startAt);
+    } catch {
+      // ignore if context closed
+    }
+  }
+
   private triggerSfx(
     key: SfxKey,
     options?: {
@@ -536,60 +909,13 @@ export class SoundSystem {
     this.resume();
     if (!this.canPlaySfx() || !this.ctx || !this.sfxMasterGain) return;
 
-    const playDecoded = (buf: AudioBuffer) => {
-      if (!this.ctx || !this.sfxMasterGain) return;
-      const startAt = this.ctx.currentTime + (options?.delaySec ?? 0);
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.setValueAtTime(options?.rate ?? 1.0, startAt);
-
-      const gainNode = this.ctx.createGain();
-      gainNode.gain.setValueAtTime(options?.gain ?? 1.0, startAt);
-
-      let lastNode: AudioNode = src;
-      const ownedFilters: BiquadFilterNode[] = [];
-
-      if (options?.highpassHz) {
-        const hp = this.ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.setValueAtTime(options.highpassHz, startAt);
-        lastNode.connect(hp);
-        lastNode = hp;
-        ownedFilters.push(hp);
-      }
-
-      if (options?.lowpassHz) {
-        const lp = this.ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(options.lowpassHz, startAt);
-        lastNode.connect(lp);
-        lastNode = lp;
-        ownedFilters.push(lp);
-      }
-
-      lastNode.connect(gainNode);
-      gainNode.connect(this.sfxMasterGain);
-
-      src.onended = () => {
-        src.disconnect();
-        for (const f of ownedFilters) f.disconnect();
-        gainNode.disconnect();
-      };
-
-      try {
-        src.start(startAt);
-      } catch {
-        // ignore if context closed
-      }
-    };
-
     const cached = this.sfxBuffers.get(key);
     if (cached) {
-      playDecoded(cached);
+      this.triggerDecodedBuffer(cached, options);
     } else {
       void this.loadSfxBuffer(key).then((loaded) => {
         if (loaded && this.canPlaySfx()) {
-          playDecoded(loaded);
+          this.triggerDecodedBuffer(loaded, options);
         }
       });
     }
@@ -657,12 +983,20 @@ export class SoundSystem {
   }
 
   public setTheme(theme: 'dark' | 'light') {
+    const changed = this.currentTheme !== theme;
     this.currentTheme = theme;
+    writePersistedAudioValue(AUDIO_STORAGE_KEYS.theme, theme);
     if (this.isInitialized) {
       void this.ensureLoopPlaying(theme === 'light' ? 'morningStudy' : 'nightPiano');
     }
     if (!this.ctx || !this.darkGain || !this.lightGain) return;
     const now = this.ctx.currentTime;
+
+    if (!changed) {
+      this.darkGain.gain.setValueAtTime(theme === 'dark' ? 1.0 : 0.0, now);
+      this.lightGain.gain.setValueAtTime(theme === 'light' ? 1.0 : 0.0, now);
+      return;
+    }
 
     // Smooth 1.1s musical crossfade between Candlelit Piano (Night) & Morning Study (Day)
     this.darkGain.gain.cancelScheduledValues(now);
@@ -676,6 +1010,7 @@ export class SoundSystem {
 
   public setBgEnabled(enabled: boolean) {
     this.bgEnabled = enabled;
+    writePersistedAudioValue(AUDIO_STORAGE_KEYS.bgEnabled, enabled ? '1' : '0');
     this.syncIOSBridgePauseState();
     this.resume();
     if (!this.ctx || !this.bgMasterGain) return;
@@ -689,19 +1024,22 @@ export class SoundSystem {
   }
 
   public setBgVolume(vol: number) {
-    this.bgVolume = vol;
+    const clamped = Math.max(0, Math.min(1, vol));
+    this.bgVolume = clamped;
+    writePersistedAudioValue(AUDIO_STORAGE_KEYS.bgVolume, clamped.toFixed(3));
     this.resume();
     if (!this.ctx || !this.bgMasterGain) return;
     const now = this.ctx.currentTime;
     if (this.bgEnabled) {
       this.bgMasterGain.gain.cancelScheduledValues(now);
       this.bgMasterGain.gain.setValueAtTime(this.bgMasterGain.gain.value, now);
-      this.bgMasterGain.gain.linearRampToValueAtTime(this.toPerceptualGain(vol), now + 0.05);
+      this.bgMasterGain.gain.linearRampToValueAtTime(this.toPerceptualGain(clamped), now + 0.05);
     }
   }
 
   public setSfxEnabled(enabled: boolean) {
     this.sfxEnabled = enabled;
+    writePersistedAudioValue(AUDIO_STORAGE_KEYS.sfxEnabled, enabled ? '1' : '0');
     this.syncIOSBridgePauseState();
     this.resume();
     if (!this.ctx || !this.sfxMasterGain) return;
@@ -715,14 +1053,16 @@ export class SoundSystem {
   }
 
   public setSfxVolume(vol: number) {
-    this.sfxVolume = vol;
+    const clamped = Math.max(0, Math.min(1, vol));
+    this.sfxVolume = clamped;
+    writePersistedAudioValue(AUDIO_STORAGE_KEYS.sfxVolume, clamped.toFixed(3));
     this.resume();
     if (!this.ctx || !this.sfxMasterGain) return;
     const now = this.ctx.currentTime;
     if (this.sfxEnabled) {
       this.sfxMasterGain.gain.cancelScheduledValues(now);
       this.sfxMasterGain.gain.setValueAtTime(this.sfxMasterGain.gain.value, now);
-      this.sfxMasterGain.gain.linearRampToValueAtTime(this.toPerceptualGain(vol), now + 0.05);
+      this.sfxMasterGain.gain.linearRampToValueAtTime(this.toPerceptualGain(clamped), now + 0.05);
     }
   }
 
@@ -849,7 +1189,15 @@ export class SoundSystem {
       window.clearTimeout(id);
     }
     this.deferredPreloadTimers = [];
+    for (const id of this.splashTimers) {
+      window.clearTimeout(id);
+    }
+    this.splashTimers = [];
   }
 }
 
 export const audioManager = new SoundSystem();
+
+if (typeof window !== 'undefined') {
+  (window as unknown as { __SHELF_AUDIO__?: SoundSystem }).__SHELF_AUDIO__ = audioManager;
+}

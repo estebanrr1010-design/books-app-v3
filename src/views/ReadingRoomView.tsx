@@ -402,13 +402,13 @@ export function ReadingRoomView({
   const activeSpectrumBook =
     spectrumBooks.find((b) => b.id === selectedSpectrumId) || spectrumBooks[0] || null;
 
-  const pageBg = isFestive
-    ? isLight
-      ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
-      : 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
-    : isLight
-    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)'
+  const darkPageGradient = isFestive
+    ? 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
     : 'radial-gradient(circle at 50% 0%, #171311 0%, #110e0c 60%, #0e0b09 100%)';
+  const lightPageGradient = isFestive
+    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
+    : 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)';
+  const pageBaseColor = isLight ? (isFestive ? '#f2f5f0' : '#f5f1ea') : '#0e0b09';
 
   const cardBg = hig.cardBg;
   const cardBorder = hig.cardBorder;
@@ -417,12 +417,12 @@ export function ReadingRoomView({
 
   return (
     <div
-      className="seamless-glass-scroll"
+      className="seamless-glass-scroll hig-tab-page"
       onScroll={handleContentScroll}
       style={{
         position: 'absolute',
         inset: 0,
-        background: pageBg,
+        backgroundColor: pageBaseColor,
         overflowY: 'auto',
         overflowX: 'hidden',
         WebkitOverflowScrolling: 'touch',
@@ -441,6 +441,24 @@ export function ReadingRoomView({
         touchAction: 'pan-y'
       }}
     >
+      {/* Dual GPU-composited radial backdrops for velvety Dark <-> Light crossfade */}
+      <div
+        aria-hidden="true"
+        className="hig-tab-backdrop-layer"
+        style={{
+          background: darkPageGradient,
+          opacity: isLight ? 0 : 1
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="hig-tab-backdrop-layer"
+        style={{
+          background: lightPageGradient,
+          opacity: isLight ? 1 : 0
+        }}
+      />
+
       {isFestive && <FestiveTabBackdrop isLight={isLight} />}
 
       {/* Scroll Edge Effect: soft progressive blur under the floating glass nav */}
@@ -452,7 +470,7 @@ export function ReadingRoomView({
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
+          backgroundColor: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -1238,9 +1256,9 @@ export function ReadingRoomView({
                   position: 'relative',
                   height: 14,
                   margin: '0 -20px',
-                  background: isLight
-                    ? 'linear-gradient(180deg, #d7c1a5 0%, #bfa483 100%)'
-                    : 'linear-gradient(180deg, #3a2a1f 0%, #241912 100%)',
+                  backgroundColor: isLight ? '#cbb394' : '#2f2118',
+                  backgroundImage:
+                    'linear-gradient(180deg, rgba(255, 250, 242, 0.14) 0%, rgba(0, 0, 0, 0.16) 100%)',
                   borderRadius: '0 0 22px 22px'
                 }}
               >

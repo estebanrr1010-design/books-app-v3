@@ -98,13 +98,13 @@ export function ShelvesView({
     return map;
   }, [shelves, allBooks]);
 
-  const pageBg = isFestive
-    ? isLight
-      ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
-      : 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
-    : isLight
-    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)'
+  const darkPageGradient = isFestive
+    ? 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
     : 'radial-gradient(circle at 50% 0%, #171311 0%, #110e0c 60%, #0e0b09 100%)';
+  const lightPageGradient = isFestive
+    ? 'radial-gradient(circle at 50% 0%, #ffffff 0%, #f7f9f6 55%, #f0f3ee 100%)'
+    : 'radial-gradient(circle at 50% 0%, #ffffff 0%, #faf8f5 62%, #f4f0e9 100%)';
+  const pageBaseColor = isLight ? (isFestive ? '#f2f5f0' : '#f5f1ea') : '#0e0b09';
 
   const handleSubmitCreate = async () => {
     const trimmed = newShelfName.trim();
@@ -117,12 +117,12 @@ export function ShelvesView({
 
   return (
     <div
-      className="seamless-glass-scroll"
+      className="seamless-glass-scroll hig-tab-page"
       onScroll={handleContentScroll}
       style={{
         position: 'absolute',
         inset: 0,
-        background: pageBg,
+        backgroundColor: pageBaseColor,
         overflowY: 'auto',
         overflowX: 'hidden',
         WebkitOverflowScrolling: 'touch',
@@ -141,6 +141,24 @@ export function ShelvesView({
         touchAction: 'pan-y'
       }}
     >
+      {/* Dual GPU-composited radial backdrops for velvety Dark <-> Light crossfade */}
+      <div
+        aria-hidden="true"
+        className="hig-tab-backdrop-layer"
+        style={{
+          background: darkPageGradient,
+          opacity: isLight ? 0 : 1
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="hig-tab-backdrop-layer"
+        style={{
+          background: lightPageGradient,
+          opacity: isLight ? 1 : 0
+        }}
+      />
+
       {isFestive && <FestiveTabBackdrop isLight={isLight} />}
 
       {/* Scroll Edge Effect: soft progressive blur under the floating glass nav */}
@@ -152,7 +170,7 @@ export function ShelvesView({
           left: 0,
           right: 0,
           height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
-          background: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
+          backgroundColor: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
           pointerEvents: 'none',
           zIndex: 35
         }}
@@ -620,9 +638,11 @@ export function ShelvesView({
                 <div
                   style={{
                     position: 'relative',
-                    background: isLight
-                      ? 'linear-gradient(180deg, rgba(172, 142, 108, 0.18) 0%, rgba(152, 120, 88, 0.30) 100%)'
-                      : 'linear-gradient(180deg, rgba(64, 45, 32, 0.48) 0%, rgba(46, 32, 22, 0.72) 100%)',
+                    backgroundColor: isLight
+                      ? 'rgba(162, 130, 96, 0.24)'
+                      : 'rgba(54, 38, 26, 0.62)',
+                    backgroundImage:
+                      'linear-gradient(180deg, rgba(255, 248, 238, 0.06) 0%, rgba(0, 0, 0, 0.14) 100%)',
                     borderRadius: 14,
                     padding: '14px 12px 0',
                     border: isLight

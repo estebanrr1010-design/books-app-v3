@@ -170,7 +170,8 @@ export function AppLogoBadge({
         background: 'linear-gradient(180deg, #fbfbf9 0%, #f0efe9 100%)',
         boxShadow: isLight
           ? 'inset 0 1.2px 0.8px #ffffff, inset 0 -1px 1px rgba(255, 255, 255, 0.88), 0 1.5px 4px rgba(40, 30, 20, 0.16), 0 0 0 0.75px rgba(96, 80, 62, 0.16)'
-          : 'inset 0 1.2px 0.8px #ffffff, inset 0 -1px 1px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.44), 0 0 0 0.75px rgba(255, 248, 240, 0.22)'
+          : 'inset 0 1.2px 0.8px #ffffff, inset 0 -1px 1px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.44), 0 0 0 0.75px rgba(255, 248, 240, 0.22)',
+        transition: 'box-shadow 0.42s cubic-bezier(0.32, 0.72, 0, 1)'
       }}
     >
       <span
