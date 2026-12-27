@@ -5,7 +5,8 @@ import {
   useLayoutEffect,
   useRef,
   type PointerEvent,
-  type UIEvent
+  type UIEvent,
+  type WheelEvent
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { BookPageEntry, BookReadingSession, ReadingStatus, SavedBook } from '../db';
@@ -30,11 +31,12 @@ import {
   HigSwipeSheet,
   IconBell,
   IconBookOpen,
+  IconChevronLeft,
+  IconChevronRight,
   IconPlus,
   IconSearch,
   IconShelf3D,
-  IconXMark,
-  KineticCounter
+  IconXMark
 } from '../components/HigPrimitives';
 
 export type SubViewMode = 'covers' | 'commonplace' | 'spectrum';
@@ -61,9 +63,10 @@ function modIndex(n: number, m: number): number {
   return ((n % m) + m) % m;
 }
 
-function smoothstep01(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
+function cosineMorph01(absD: number): number {
+  if (absD >= 1) return 0;
+  if (absD <= 0) return 1;
+  return 0.5 * (1 + Math.cos(absD * Math.PI));
 }
 
 function formatCompactSessionDate(dateKey: string): string {
@@ -148,8 +151,17 @@ function computeCurrentMondayWeek(sessions: BookReadingSession[]) {
   });
 }
 
-const SPECTRUM_VIRTUAL_SLOTS = [-4, -3, -2, -1, 0, 1, 2, 3, 4] as const;
+const SPECTRUM_WINDOW_OFFSETS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6] as const;
 const SCRUBBER_TICK_INDICES = Array.from({ length: 49 }, (_, i) => i - 24);
+
+interface VirtualBookNode {
+  root: HTMLDivElement;
+  spine: HTMLDivElement | null;
+  cover: HTMLDivElement | null;
+  lastW: number;
+  lastH: number;
+  lastZ: number;
+}
 
 function SpectrumInfiniteTab({
   books,
@@ -161,6 +173,8 @@ function SpectrumInfiniteTab({
   isMobile,
   isFestive,
   hig,
+  bottomDockHost,
+  bottomControlInset,
   streakStats,
   notifPrefs,
   pushStatusMsg,
@@ -182,6 +196,8 @@ function SpectrumInfiniteTab({
   isMobile: boolean;
   isFestive: boolean;
   hig: HigThemeTokens;
+  bottomDockHost: HTMLDivElement | null;
+  bottomControlInset: string;
   streakStats?: ReadingStreakStats;
   notifPrefs?: NotificationPrefs;
   pushStatusMsg?: string;
@@ -200,18 +216,23 @@ function SpectrumInfiniteTab({
     return found >= 0 ? found : 0;
   }, [books, initialBookId]);
 
-  const [anchorIdx, setAnchorIdx] = useState<number>(initialIndex);
+  const [windowCenter, setWindowCenter] = useState<number>(initialIndex);
+  const [activeWorld, setActiveWorld] = useState<number>(initialIndex);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
   const [isRhythmSheetOpen, setIsRhythmSheetOpen] = useState<boolean>(false);
   const [localPageMap, setLocalPageMap] = useState<Record<number, number>>({});
 
-  // Continuous 60/120fps physics refs (mutated inside rAF & pointer handlers — zero per-frame React re-renders!)
+  // Continuous 60/120fps physics refs (world-index keyed — zero slot-swap teleportation or layout thrashing!)
   const currentPosRef = useRef<number>(initialIndex);
   const targetPosRef = useRef<number>(initialIndex);
+  const dragTargetPosRef = useRef<number>(initialIndex);
   const velocityRef = useRef<number>(0);
-  const anchorRef = useRef<number>(initialIndex);
+  const windowCenterRef = useRef<number>(initialIndex);
+  const activeWorldRef = useRef<number>(initialIndex);
+  const syncVisualsRef = useRef<(() => void) | null>(null);
   const dragRef = useRef<{
     active: boolean;
+    pointerId: number;
     startX: number;
     startPos: number;
     lastX: number;
@@ -220,22 +241,17 @@ function SpectrumInfiniteTab({
     movedPx: number;
   }>({
     active: false,
+    pointerId: -1,
     startX: 0,
     startPos: 0,
     lastX: 0,
     lastTime: 0,
-    pxPerBook: 50,
+    pxPerBook: 54,
     movedPx: 0
   });
 
-  const slotElsRef = useRef<Array<HTMLDivElement | null>>([]);
-  const slotSpineElsRef = useRef<Array<HTMLDivElement | null>>([]);
-  const slotCoverElsRef = useRef<Array<HTMLDivElement | null>>([]);
+  const virtualNodesRef = useRef<Map<number, VirtualBookNode>>(new Map());
   const ticksTrackRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    anchorRef.current = anchorIdx;
-  }, [anchorIdx]);
 
   useEffect(() => {
     if (!isRhythmSheetOpen) return;
@@ -246,121 +262,260 @@ function SpectrumInfiniteTab({
     return () => window.removeEventListener('keydown', onKey);
   }, [isRhythmSheetOpen]);
 
-  const activeSlots = useMemo(
-    () => (books.length <= 1 ? ([0] as const) : SPECTRUM_VIRTUAL_SLOTS),
-    [books.length]
+  const virtualWorldIndices = useMemo(
+    () =>
+      books.length <= 1
+        ? [0]
+        : SPECTRUM_WINDOW_OFFSETS.map((offset) => windowCenter + offset),
+    [books.length, windowCenter]
   );
 
-  // Compute compact proportional spine dimensions for each book
+  const coverW = isMobile ? 82 : 98;
+  const coverH = isMobile ? 124 : 148;
+
+  // Enlarged proportional spine dimensions for each book
   const bookMetrics = useMemo(() => {
-    const scale = isMobile ? 0.92 : 1.08;
+    const scale = isMobile ? 0.94 : 1.1;
     return books.map((b) => {
       const dim = getBookDimensions(b);
-      const sw = Math.max(15, Math.min(28, Math.round(dim.thickness * 62 * scale)));
-      const sh = Math.max(70, Math.min(96, Math.round(dim.height * 38 * scale)));
+      const sw = Math.max(18, Math.min(31, Math.round(dim.thickness * 70 * scale)));
+      const sh = Math.max(86, Math.min(114, Math.round(dim.height * 44 * scale)));
       return { sw, sh };
     });
   }, [books, isMobile]);
 
+  // Synchronously position any newly mounted far-edge virtual book nodes before paint
+  useLayoutEffect(() => {
+    syncVisualsRef.current?.();
+  }, [virtualWorldIndices, bookMetrics, coverW, coverH]);
+
   useEffect(() => {
     let rafId = 0;
-    const coverW = isMobile ? 66 : 80;
-    const coverH = isMobile ? 100 : 120;
-    const spineStride = isMobile ? 25.5 : 30;
+    let lastTs = performance.now();
     const singleBook = books.length <= 1;
+    const totalCount = Math.max(1, books.length);
+    const baseGap = isMobile ? 5.5 : 6.5;
+    const centerExtraGap = isMobile ? 4.5 : 5.5;
+    const xMap = new Map<number, number>();
+    const morphMap = new Map<number, number>();
 
-    const tick = () => {
-      if (singleBook) {
-        currentPosRef.current = 0;
-        targetPosRef.current = 0;
-        velocityRef.current = 0;
-      } else if (!dragRef.current.active) {
-        const force = (targetPosRef.current - currentPosRef.current) * 0.16;
-        velocityRef.current = (velocityRef.current + force) * 0.74;
-        currentPosRef.current += velocityRef.current;
-        if (
-          Math.abs(targetPosRef.current - currentPosRef.current) < 0.0008 &&
-          Math.abs(velocityRef.current) < 0.0008
-        ) {
-          currentPosRef.current = targetPosRef.current;
-          velocityRef.current = 0;
-        }
-      }
+    const applyVisualTransforms = () => {
+      const pos = singleBook ? 0 : currentPosRef.current;
 
-      const nearestWorld = Math.round(currentPosRef.current);
-      if (nearestWorld !== anchorRef.current && books.length > 1) {
-        anchorRef.current = nearestWorld;
-        audioManager.playSpineTick();
-        setAnchorIdx(nearestWorld);
-        setIsQuickAddOpen(false);
-      }
-
+      // Update bottom scroller ruler ticks via pure GPU translate3d (3 ticks * 8px = 24px per book)
       if (ticksTrackRef.current) {
-        const tickOffset = -((currentPosRef.current * 21) % 21);
+        const tickOffset = -(((pos * 24) % 24 + 24) % 24);
         ticksTrackRef.current.style.transform = `translate3d(${tickOffset.toFixed(2)}px, 0, 0)`;
       }
 
-      const slots = books.length <= 1 ? [0] : SPECTRUM_VIRTUAL_SLOTS;
-      for (let s = 0; s < slots.length; s++) {
-        const el = slotElsRef.current[s];
-        if (!el) continue;
-        const k = slots[s];
-        const bIdx = modIndex(anchorRef.current + k, Math.max(1, books.length));
-        const bm = bookMetrics[bIdx] || { sw: 20, sh: 82 };
+      if (singleBook) {
+        const node = virtualNodesRef.current.get(0);
+        if (node) {
+          if (node.lastW !== coverW) {
+            node.root.style.width = `${coverW}px`;
+            node.lastW = coverW;
+          }
+          if (node.lastH !== coverH) {
+            node.root.style.height = `${coverH}px`;
+            node.lastH = coverH;
+          }
+          node.root.style.transform = `translate3d(${(-coverW * 0.5).toFixed(2)}px, ${(-coverH * 0.5).toFixed(2)}px, 0)`;
+          node.root.style.borderRadius = '3px 8px 8px 3px';
+          node.root.style.opacity = '1';
+          node.root.style.pointerEvents = 'auto';
+          node.root.style.zIndex = '50';
+          if (node.spine) node.spine.style.opacity = '0';
+          if (node.cover) {
+            node.cover.style.opacity = '1';
+            node.cover.style.transform = 'scale3d(1, 1, 1)';
+          }
+        }
+        return;
+      }
 
-        const d = singleBook ? 0 : anchorRef.current + k - currentPosRef.current;
+      // Compute C1-continuous cumulative half-span positions across the active virtual range.
+      // Because cosineMorph01(frac) + cosineMorph01(1 - frac) === 1 identically, the combined width
+      // of the two center-transitioning books is invariant and flanking spines move at 100% constant speed!
+      const i0 = Math.floor(pos);
+      const frac = pos - i0;
+      const minI = Math.min(i0 - 7, windowCenterRef.current - 7);
+      const maxI = Math.max(i0 + 8, windowCenterRef.current + 7);
+
+      xMap.clear();
+      morphMap.clear();
+
+      const spanOf = (worldIdx: number): number => {
+        const bIdx = modIndex(worldIdx, totalCount);
+        const bm = bookMetrics[bIdx] || { sw: 22, sh: 96 };
+        const m = cosineMorph01(Math.abs(worldIdx - pos));
+        morphMap.set(worldIdx, m);
+        const w = m <= 0.0004 ? bm.sw : bm.sw + (coverW - bm.sw) * m;
+        const g = baseGap + centerExtraGap * m;
+        return w + g;
+      };
+
+      const span0 = spanOf(i0);
+      const span1 = spanOf(i0 + 1);
+      const dist01 = 0.5 * (span0 + span1);
+      const x0 = -frac * dist01;
+      xMap.set(i0, x0);
+      xMap.set(i0 + 1, x0 + dist01);
+
+      let prevSpanR = span1;
+      let prevXR = x0 + dist01;
+      for (let i = i0 + 2; i <= maxI; i++) {
+        const sp = spanOf(i);
+        prevXR += 0.5 * (prevSpanR + sp);
+        xMap.set(i, prevXR);
+        prevSpanR = sp;
+      }
+
+      let prevSpanL = span0;
+      let prevXL = x0;
+      for (let i = i0 - 1; i >= minI; i--) {
+        const sp = spanOf(i);
+        prevXL -= 0.5 * (prevSpanL + sp);
+        xMap.set(i, prevXL);
+        prevSpanL = sp;
+      }
+
+      for (const [worldIdx, node] of virtualNodesRef.current) {
+        const d = worldIdx - pos;
         const absD = Math.abs(d);
-
-        if (absD > 4.25) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+        if (absD > 5.35) {
+          node.root.style.opacity = '0';
+          node.root.style.pointerEvents = 'none';
           continue;
         }
 
-        const morph = smoothstep01(0.85, 0.0, absD);
-        const w = bm.sw + (coverW - bm.sw) * morph;
-        const h = bm.sh + (coverH - bm.sh) * morph;
+        const bIdx = modIndex(worldIdx, totalCount);
+        const bm = bookMetrics[bIdx] || { sw: 22, sh: 96 };
+        const morph = morphMap.get(worldIdx) ?? cosineMorph01(absD);
+        const isPureSpine = morph <= 0.0004;
 
-        const sign = d < 0 ? -1 : 1;
-        const extraSpread = smoothstep01(0.0, 0.85, absD) * (coverW * 0.5 + (isMobile ? 7.5 : 9.5));
-        const x = d === 0 ? 0 : sign * (extraSpread + Math.max(0, absD - 0.85) * spineStride);
-        const yLift = -2 * morph;
-        const depthScale = 1 - Math.min(0.22, Math.max(0, absD - 0.8) * 0.065);
-        const edgeFade = 1 - smoothstep01(2.65, 4.15, absD);
+        const w = isPureSpine ? bm.sw : bm.sw + (coverW - bm.sw) * morph;
+        const h = isPureSpine ? bm.sh : bm.sh + (coverH - bm.sh) * morph;
 
-        el.style.width = `${w.toFixed(1)}px`;
-        el.style.height = `${h.toFixed(1)}px`;
-        el.style.transform = `translate3d(calc(-50% + ${x.toFixed(2)}px), calc(-50% + ${yLift.toFixed(2)}px), 0) scale(${depthScale.toFixed(3)})`;
-        el.style.borderRadius = morph > 0.45 ? '3px 7px 7px 3px' : '3px 3px 2px 2px';
-        el.style.zIndex = String(Math.round(50 - absD * 10));
-        el.style.opacity = edgeFade.toFixed(3);
-        el.style.pointerEvents = edgeFade > 0.15 ? 'auto' : 'none';
-        el.style.boxShadow =
-          morph > 0.35
-            ? `-4px 8px 16px rgba(0,0,0,${(0.22 + 0.18 * morph).toFixed(2)}), 3px 1.5px 0 rgba(239,230,213,${morph.toFixed(2)})`
-            : '0 4px 10px rgba(0,0,0,0.20)';
+        // Flanking spines have constant integer bm.sw x bm.sh -> zero width/height layout writes!
+        if (Math.abs(w - node.lastW) > 0.04) {
+          node.root.style.width = isPureSpine ? `${bm.sw}px` : `${w.toFixed(2)}px`;
+          node.lastW = w;
+        }
+        if (Math.abs(h - node.lastH) > 0.04) {
+          node.root.style.height = isPureSpine ? `${bm.sh}px` : `${h.toFixed(2)}px`;
+          node.lastH = h;
+        }
 
-        const spineEl = slotSpineElsRef.current[s];
-        const coverEl = slotCoverElsRef.current[s];
-        if (spineEl) spineEl.style.opacity = (1 - morph).toFixed(3);
-        if (coverEl) coverEl.style.opacity = morph.toFixed(3);
+        const x = xMap.get(worldIdx) ?? d * (bm.sw + baseGap);
+        const yLift = isPureSpine ? 0 : -2.5 * morph;
+        const tx = x - w * 0.5;
+        const ty = yLift - h * 0.5;
+        const depthScale = 1 - Math.min(0.16, Math.max(0, absD - 1.0) * 0.042);
+        const edgeFade = absD <= 3.7 ? 1 : Math.max(0, 1 - (absD - 3.7) / 1.55);
+        const z = Math.round(60 - absD * 10);
+
+        if (z !== node.lastZ) {
+          node.root.style.zIndex = String(z);
+          node.lastZ = z;
+        }
+        node.root.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${depthScale.toFixed(3)})`;
+        node.root.style.borderRadius = morph > 0.45 ? '3px 8px 8px 3px' : '3px 3px 2px 2px';
+        node.root.style.opacity = edgeFade >= 0.999 ? '1' : edgeFade.toFixed(3);
+        node.root.style.pointerEvents = edgeFade > 0.18 ? 'auto' : 'none';
+
+        if (node.spine) {
+          node.spine.style.opacity = isPureSpine ? '1' : (1 - morph).toFixed(3);
+        }
+        if (node.cover) {
+          if (isPureSpine) {
+            node.cover.style.opacity = '0';
+          } else {
+            node.cover.style.opacity = morph.toFixed(3);
+            node.cover.style.transform = `scale3d(${(w / coverW).toFixed(4)}, ${(h / coverH).toFixed(4)}, 1)`;
+          }
+        }
+      }
+    };
+
+    syncVisualsRef.current = applyVisualTransforms;
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      if (singleBook) {
+        currentPosRef.current = 0;
+        targetPosRef.current = 0;
+        dragTargetPosRef.current = 0;
+        velocityRef.current = 0;
+      } else if (dragRef.current.active) {
+        // Tight frame-rate-independent finger tracking filters 1px touch digitizer staircase jitter
+        const alpha = 1 - Math.exp(-dtSec * 46);
+        currentPosRef.current += (dragTargetPosRef.current - currentPosRef.current) * alpha;
+      } else {
+        // Closed-form analytical critically-damped spring (zeta = 1.0, omega = 16.5 -> zero overshoot!)
+        const omega = 16.5;
+        const xDiff = currentPosRef.current - targetPosRef.current;
+        if (Math.abs(xDiff) < 0.0006 && Math.abs(velocityRef.current) < 0.004) {
+          currentPosRef.current = targetPosRef.current;
+          velocityRef.current = 0;
+        } else {
+          const expTerm = Math.exp(-omega * dtSec);
+          const temp = (velocityRef.current + omega * xDiff) * dtSec;
+          currentPosRef.current = targetPosRef.current + (xDiff + temp) * expTerm;
+          velocityRef.current = (velocityRef.current - temp * omega) * expTerm;
+        }
       }
 
+      if (!singleBook) {
+        // Shift the 13-slot virtual window smoothly in the background when pos moves >= 1 book
+        if (Math.abs(currentPosRef.current - windowCenterRef.current) >= 1.0) {
+          const nextWin = Math.round(currentPosRef.current);
+          windowCenterRef.current = nextWin;
+          setWindowCenter(nextWin);
+        }
+
+        // Hysteresis deadzone (0.57) prevents midpoint tick/re-render chatter when scrubbing slowly across 0.5
+        const distFromActive = Math.abs(currentPosRef.current - activeWorldRef.current);
+        const settledAtTarget =
+          !dragRef.current.active &&
+          Math.abs(currentPosRef.current - targetPosRef.current) < 0.08;
+        const nearestWorld = Math.round(currentPosRef.current);
+
+        if (
+          nearestWorld !== activeWorldRef.current &&
+          (distFromActive > 0.57 || settledAtTarget)
+        ) {
+          activeWorldRef.current = nearestWorld;
+          audioManager.playSpineTick();
+          setActiveWorld(nearestWorld);
+          setIsQuickAddOpen(false);
+        }
+      }
+
+      applyVisualTransforms();
       rafId = window.requestAnimationFrame(tick);
     };
 
+    applyVisualTransforms();
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [books.length, bookMetrics, isMobile]);
+    return () => {
+      syncVisualsRef.current = null;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [books.length, bookMetrics, isMobile, coverW, coverH]);
 
   const beginScrubPointer = (
     e: PointerEvent<HTMLDivElement>,
     pxPerBook: number
   ) => {
     if (books.length <= 1) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest('button')) return;
+    dragTargetPosRef.current = currentPosRef.current;
     dragRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startPos: currentPosRef.current,
       lastX: e.clientX,
@@ -378,26 +533,43 @@ function SpectrumInfiniteTab({
 
   const moveScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
     const st = dragRef.current;
-    if (!st.active) return;
+    if (!st.active || st.pointerId !== e.pointerId) return;
     const dx = e.clientX - st.startX;
     st.movedPx = Math.max(st.movedPx, Math.abs(dx));
     const now = performance.now();
-    const dt = Math.max(8, now - st.lastTime);
-    const stepDx = e.clientX - st.lastX;
-    velocityRef.current = (-stepDx / st.pxPerBook) * (16 / dt) * 0.45;
-    currentPosRef.current = st.startPos - dx / st.pxPerBook;
+    const dtSec = Math.max(0.004, (now - st.lastTime) / 1000);
+    const instVel = -(e.clientX - st.lastX) / st.pxPerBook / dtSec;
+    const clampedVel = Math.max(-10, Math.min(10, instVel));
+    velocityRef.current = velocityRef.current * 0.55 + clampedVel * 0.45;
+    dragTargetPosRef.current = st.startPos - dx / st.pxPerBook;
     st.lastX = e.clientX;
     st.lastTime = now;
   };
 
-  const endScrubPointer = () => {
+  const endScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
     const st = dragRef.current;
-    if (!st.active) return;
+    if (!st.active || st.pointerId !== e.pointerId) return;
     st.active = false;
-    targetPosRef.current = Math.round(currentPosRef.current + velocityRef.current * 3.2);
+    st.pointerId = -1;
+    // Decay velocity if finger paused before lifting
+    const idleMs = performance.now() - st.lastTime;
+    const releaseVel = idleMs > 65 ? 0 : velocityRef.current;
+    targetPosRef.current = Math.round(dragTargetPosRef.current + releaseVel * 0.16);
   };
 
-  const activeBookIndex = modIndex(anchorIdx, Math.max(1, books.length));
+  const handleHorizontalWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (books.length <= 1) return;
+    const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(raw) < 1) return;
+    const deltaBooks = Math.max(-1.5, Math.min(1.5, raw / 90));
+    targetPosRef.current = Math.round((targetPosRef.current + deltaBooks) * 4) / 4;
+    window.clearTimeout((handleHorizontalWheel as unknown as { _t?: number })._t);
+    (handleHorizontalWheel as unknown as { _t?: number })._t = window.setTimeout(() => {
+      targetPosRef.current = Math.round(targetPosRef.current);
+    }, 110);
+  };
+
+  const activeBookIndex = modIndex(activeWorld, Math.max(1, books.length));
   const activeBook = books[activeBookIndex] || books[0];
 
   const last14Days = useMemo(() => {
@@ -454,11 +626,6 @@ function SpectrumInfiniteTab({
   const cardBorder = hig.cardBorder;
   const primaryText = hig.labelPrimary;
   const secondaryText = hig.labelSecondary;
-  const edgeFadeColor = isLight
-    ? isFestive
-      ? 'rgba(242, 245, 240, 0.94)'
-      : 'rgba(245, 241, 234, 0.94)'
-    : 'rgba(14, 11, 9, 0.94)';
   const ringTrackColor = isLight ? 'rgba(92, 76, 58, 0.15)' : 'rgba(255, 248, 240, 0.14)';
 
   const totalBookPages = Math.max(1, activeBook.pageCount || 300);
@@ -599,89 +766,103 @@ function SpectrumInfiniteTab({
           </button>
         )}
 
-        {/* Smaller Infinite Spine-to-Cover Carousel Viewport */}
+        {/* Enlarged Infinite Spine-to-Cover Carousel Viewport (Zero-Jitter GPU Track) */}
         <div
-          onPointerDown={(e) => beginScrubPointer(e, isMobile ? 48 : 56)}
+          onPointerDown={(e) => beginScrubPointer(e, isMobile ? 54 : 64)}
           onPointerMove={moveScrubPointer}
           onPointerUp={endScrubPointer}
           onPointerCancel={endScrubPointer}
+          onWheel={handleHorizontalWheel}
           style={{
             position: 'relative',
             width: '100%',
-            height: isMobile ? 108 : 132,
+            height: isMobile ? 132 : 162,
             overflow: 'hidden',
             touchAction: 'pan-y',
             cursor: books.length > 1 ? 'grab' : 'default',
-            userSelect: 'none'
+            userSelect: 'none',
+            WebkitMaskImage:
+              'linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%)',
+            maskImage:
+              'linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%)'
           }}
         >
           <div
-            aria-hidden="true"
+            data-spectrum-gpu="1"
             style={{
               position: 'absolute',
-              inset: '0 auto 0 0',
-              width: isMobile ? 28 : 44,
-              background: `linear-gradient(90deg, ${edgeFadeColor}, transparent)`,
-              zIndex: 20,
-              pointerEvents: 'none'
+              inset: 0,
+              contain: 'layout style'
             }}
-          />
-          <div
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              inset: '0 0 0 auto',
-              width: isMobile ? 44 : 56,
-              background: `linear-gradient(270deg, ${edgeFadeColor}, transparent)`,
-              zIndex: 20,
-              pointerEvents: 'none'
-            }}
-          />
-
-          <div style={{ position: 'absolute', inset: 0 }}>
-            {activeSlots.map((k, sIdx) => {
-              const bIdx = modIndex(anchorIdx + k, Math.max(1, books.length));
+          >
+            {virtualWorldIndices.map((worldIdx) => {
+              const bIdx = modIndex(worldIdx, Math.max(1, books.length));
               const slotBook = books[bIdx];
               if (!slotBook) return null;
+              const bm = bookMetrics[bIdx] || { sw: 22, sh: 96 };
               const bg = slotBook.extractedColor || slotBook.color || '#3d3028';
               const foil = getFoilColors(bg, slotBook.foilStyle || 'auto');
 
               return (
                 <div
-                  key={`slot-${k}`}
+                  key={`vbook-${worldIdx}`}
                   ref={(el) => {
-                    slotElsRef.current[sIdx] = el;
+                    if (el) {
+                      const prev = virtualNodesRef.current.get(worldIdx);
+                      if (!prev || prev.root !== el) {
+                        virtualNodesRef.current.set(worldIdx, {
+                          root: el,
+                          spine: el.querySelector<HTMLDivElement>('[data-vbook-spine="1"]'),
+                          cover: el.querySelector<HTMLDivElement>('[data-vbook-cover="1"]'),
+                          lastW: bm.sw,
+                          lastH: bm.sh,
+                          lastZ: -1
+                        });
+                      }
+                    } else {
+                      virtualNodesRef.current.delete(worldIdx);
+                    }
                   }}
                   onClick={() => {
                     if (dragRef.current.movedPx > 6) return;
-                    if (k === 0) return;
-                    targetPosRef.current = anchorRef.current + k;
+                    if (books.length <= 1) return;
+                    if (Math.abs(worldIdx - currentPosRef.current) < 0.15) return;
+                    targetPosRef.current = worldIdx;
                   }}
                   style={{
                     position: 'absolute',
                     top: '50%',
                     left: '50%',
+                    width: bm.sw,
+                    height: bm.sh,
+                    opacity: 0,
                     overflow: 'hidden',
                     transformOrigin: '50% 50%',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
                     border: `1px solid ${foil.border}`,
+                    boxShadow: '0 6px 14px rgba(0, 0, 0, 0.28)',
                     cursor: books.length > 1 ? 'pointer' : 'default',
-                    willChange: 'transform, width, height, opacity'
+                    willChange: 'transform, opacity'
                   }}
                 >
-                  {/* Flanking Vertical Spine Layer */}
+                  {/* Flanking Vertical Spine Layer (Fixed natural spine box -> zero vertical text reflow!) */}
                   <div
-                    ref={(el) => {
-                      slotSpineElsRef.current[sIdx] = el;
-                    }}
+                    data-vbook-spine="1"
                     style={{
                       position: 'absolute',
-                      inset: 0,
+                      top: '50%',
+                      left: '50%',
+                      width: bm.sw,
+                      height: bm.sh,
+                      transform: 'translate3d(-50%, -50%, 0)',
                       background: slotBook.spineUrl
                         ? `url(${slotBook.spineUrl}) center / 100% 100% no-repeat`
                         : `linear-gradient(90deg, rgba(0,0,0,0.36) 0%, rgba(255,255,255,0.12) 22%, transparent 52%, rgba(0,0,0,0.40) 100%), ${bg}`,
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center'
+                      justifyContent: 'center',
+                      pointerEvents: 'none'
                     }}
                   >
                     {!slotBook.spineUrl && (
@@ -691,9 +872,9 @@ function SpectrumInfiniteTab({
                           textOrientation: 'mixed',
                           color: foil.text,
                           fontWeight: 600,
-                          fontSize: 9.5,
+                          fontSize: isMobile ? 10 : 11,
                           letterSpacing: '0.04em',
-                          maxHeight: '84%',
+                          maxHeight: Math.max(36, bm.sh - 16),
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
@@ -705,15 +886,19 @@ function SpectrumInfiniteTab({
                     )}
                   </div>
 
-                  {/* Center Unfolded Front Cover Layer */}
+                  {/* Center Unfolded Front Cover Layer (Fixed coverW x coverH scaled purely on GPU!) */}
                   <div
-                    ref={(el) => {
-                      slotCoverElsRef.current[sIdx] = el;
-                    }}
+                    data-vbook-cover="1"
                     style={{
                       position: 'absolute',
-                      inset: 0,
-                      pointerEvents: 'none'
+                      top: 0,
+                      left: 0,
+                      width: coverW,
+                      height: coverH,
+                      opacity: 0,
+                      transformOrigin: '0 0',
+                      pointerEvents: 'none',
+                      willChange: 'transform, opacity'
                     }}
                   >
                     <BookCoverImg
@@ -757,7 +942,7 @@ function SpectrumInfiniteTab({
         >
           <div
             style={{
-              fontSize: isMobile ? 14.5 : 16,
+              fontSize: isMobile ? 15 : 16.5,
               fontWeight: 700,
               letterSpacing: '-0.015em',
               color: primaryText,
@@ -786,7 +971,7 @@ function SpectrumInfiniteTab({
               style={{
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: isMobile ? 210 : 320,
+                maxWidth: isMobile ? 215 : 320,
                 fontWeight: 500
               }}
             >
@@ -808,178 +993,6 @@ function SpectrumInfiniteTab({
               {statusLabel}
             </span>
           </div>
-        </div>
-
-        {/* Wider Smooth Scroller Pill Directly Under the Books */}
-        <div
-          onPointerDown={(e) => beginScrubPointer(e, 28)}
-          onPointerMove={moveScrubPointer}
-          onPointerUp={endScrubPointer}
-          onPointerCancel={endScrubPointer}
-          style={{
-            width: isMobile ? 'min(268px, 82%)' : 304,
-            height: 28,
-            borderRadius: 999,
-            padding: '0 6px',
-            background: cardBg,
-            border: cardBorder,
-            boxShadow: hig.cardShadow,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            position: 'relative',
-            overflow: 'hidden',
-            touchAction: 'none',
-            cursor: books.length > 1 ? 'ew-resize' : 'default',
-            userSelect: 'none',
-            boxSizing: 'border-box'
-          }}
-        >
-          <button
-            type="button"
-            disabled={books.length <= 1}
-            aria-label="Previous book"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (books.length <= 1) return;
-              targetPosRef.current = Math.round(targetPosRef.current) - 1;
-            }}
-            style={{
-              width: 24,
-              height: 24,
-              padding: 0,
-              borderRadius: '50%',
-              border: 'none',
-              background: 'transparent',
-              color: secondaryText,
-              fontSize: 15,
-              fontWeight: 700,
-              lineHeight: 1,
-              cursor: books.length > 1 ? 'pointer' : 'default',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              zIndex: 20
-            }}
-          >
-            ‹
-          </button>
-
-          <div
-            style={{
-              position: 'relative',
-              flex: 1,
-              height: '100%',
-              overflow: 'hidden',
-              display: 'flex',
-              alignItems: 'center'
-            }}
-          >
-            <div
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                inset: '0 auto 0 0',
-                width: 16,
-                background: `linear-gradient(90deg, ${edgeFadeColor}, transparent)`,
-                zIndex: 10,
-                pointerEvents: 'none'
-              }}
-            />
-            <div
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                inset: '0 0 0 auto',
-                width: 16,
-                background: `linear-gradient(270deg, ${edgeFadeColor}, transparent)`,
-                zIndex: 10,
-                pointerEvents: 'none'
-              }}
-            />
-            <div
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                left: '50%',
-                top: '50%',
-                transform: 'translate(-50%, -50%)',
-                width: 2,
-                height: 12,
-                borderRadius: 999,
-                background: hig.accentPrimary,
-                zIndex: 15,
-                pointerEvents: 'none'
-              }}
-            />
-            <div
-              ref={ticksTrackRef}
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: '50%',
-                pointerEvents: 'none',
-                willChange: 'transform'
-              }}
-            >
-              {SCRUBBER_TICK_INDICES.map((ti) => {
-                const major = modIndex(ti, 3) === 0;
-                return (
-                  <span
-                    key={ti}
-                    style={{
-                      position: 'absolute',
-                      left: ti * 7,
-                      top: '50%',
-                      transform: 'translate(-50%, -50%)',
-                      width: major ? 1.5 : 1.1,
-                      height: major ? 9 : 5.5,
-                      borderRadius: 999,
-                      background: major
-                        ? isLight
-                          ? 'rgba(60, 46, 32, 0.34)'
-                          : 'rgba(255, 248, 240, 0.34)'
-                        : ringTrackColor
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={books.length <= 1}
-            aria-label="Next book"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (books.length <= 1) return;
-              targetPosRef.current = Math.round(targetPosRef.current) + 1;
-            }}
-            style={{
-              width: 24,
-              height: 24,
-              padding: 0,
-              borderRadius: '50%',
-              border: 'none',
-              background: 'transparent',
-              color: secondaryText,
-              fontSize: 15,
-              fontWeight: 700,
-              lineHeight: 1,
-              cursor: books.length > 1 ? 'pointer' : 'default',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              zIndex: 20
-            }}
-          >
-            ›
-          </button>
         </div>
       </div>
 
@@ -1528,6 +1541,174 @@ function SpectrumInfiniteTab({
           )}
         </div>
       </div>
+
+      {/* BOTTOM LIQUID GLASS BOOK SCROLLER TAB — Anchored below the relevant info card right between the Light/Dark Mode & Settings buttons! */}
+      {bottomDockHost &&
+        createPortal(
+          <div
+            data-spectrum-scroller-dock="1"
+            onPointerDown={(e) => beginScrubPointer(e, 32)}
+            onPointerMove={moveScrubPointer}
+            onPointerUp={endScrubPointer}
+            onPointerCancel={endScrubPointer}
+            onWheel={handleHorizontalWheel}
+            className="lg-fresnel"
+            style={{
+              position: 'absolute',
+              left: '50%',
+              bottom: bottomControlInset,
+              transform: 'translateX(-50%)',
+              width: isMobile ? 'min(242px, calc(100% - 160px))' : 316,
+              height: 52,
+              borderRadius: 999,
+              padding: '0 7px',
+              background: 'var(--lg-gloss-pill)',
+              backdropFilter: 'var(--lg-backdrop-strong)',
+              WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
+              border: 'var(--lg-border)',
+              boxShadow: isLight
+                ? '0 8px 24px rgba(44, 32, 20, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.84)'
+                : '0 10px 28px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 252, 246, 0.24)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              overflow: 'hidden',
+              touchAction: 'none',
+              cursor: books.length > 1 ? 'ew-resize' : 'default',
+              userSelect: 'none',
+              boxSizing: 'border-box',
+              zIndex: 40
+            }}
+          >
+            <button
+              type="button"
+              disabled={books.length <= 1}
+              aria-label="Previous book"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (books.length <= 1) return;
+                targetPosRef.current = Math.round(targetPosRef.current) - 1;
+              }}
+              className="hig-press"
+              style={{
+                width: 36,
+                height: 36,
+                padding: 0,
+                borderRadius: '50%',
+                border: 'none',
+                background: 'transparent',
+                color: primaryText,
+                opacity: books.length > 1 ? 0.92 : 0.35,
+                cursor: books.length > 1 ? 'pointer' : 'default',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                zIndex: 20
+              }}
+            >
+              <IconChevronLeft size={17} />
+            </button>
+
+            <div
+              style={{
+                position: 'relative',
+                flex: 1,
+                height: '100%',
+                overflow: 'hidden',
+                display: 'flex',
+                alignItems: 'center',
+                WebkitMaskImage:
+                  'linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%)',
+                maskImage:
+                  'linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%)'
+              }}
+            >
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 2.5,
+                  height: 20,
+                  borderRadius: 999,
+                  background: hig.accentPrimary,
+                  zIndex: 15,
+                  pointerEvents: 'none'
+                }}
+              />
+              <div
+                ref={ticksTrackRef}
+                data-spectrum-gpu="1"
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: '50%',
+                  pointerEvents: 'none',
+                  willChange: 'transform'
+                }}
+              >
+                {SCRUBBER_TICK_INDICES.map((ti) => {
+                  const major = modIndex(ti, 3) === 0;
+                  return (
+                    <span
+                      key={ti}
+                      style={{
+                        position: 'absolute',
+                        left: ti * 8,
+                        top: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        width: major ? 1.7 : 1.25,
+                        height: major ? 15 : 8.5,
+                        borderRadius: 999,
+                        background: major
+                          ? isLight
+                            ? 'rgba(54, 42, 30, 0.42)'
+                            : 'rgba(255, 248, 240, 0.42)'
+                          : ringTrackColor
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={books.length <= 1}
+              aria-label="Next book"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (books.length <= 1) return;
+                targetPosRef.current = Math.round(targetPosRef.current) + 1;
+              }}
+              className="hig-press"
+              style={{
+                width: 36,
+                height: 36,
+                padding: 0,
+                borderRadius: '50%',
+                border: 'none',
+                background: 'transparent',
+                color: primaryText,
+                opacity: books.length > 1 ? 0.92 : 0.35,
+                cursor: books.length > 1 ? 'pointer' : 'default',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                zIndex: 20
+              }}
+            >
+              <IconChevronRight size={17} />
+            </button>
+          </div>,
+          bottomDockHost
+        )}
 
       {/* FULL-SCREEN EXPANDED READING RHYTHM & WEEKLY GOAL SHEET (Covers whole screen like User Settings!) */}
       {isRhythmSheetOpen &&
@@ -2079,7 +2260,8 @@ export function ReadingRoomView({
   onAddManualReadingTime,
   onUpdateBookCurrentPage,
   onAddBookClick,
-  onScrollCompactChange
+  onScrollCompactChange,
+  bottomControlInset = '34px'
 }: {
   books: SavedBook[];
   entries: BookPageEntry[];
@@ -2106,7 +2288,9 @@ export function ReadingRoomView({
   onUpdateBookCurrentPage?: (bookId: number, currentPage: number) => void;
   onAddBookClick: () => void;
   onScrollCompactChange?: (compact: boolean) => void;
+  bottomControlInset?: string;
 }) {
+  const [bottomDockHost, setBottomDockHost] = useState<HTMLDivElement | null>(null);
   const lastScrollTopRef = useRef(0);
   const isCompactRef = useRef(false);
   const handleContentScroll = (e: UIEvent<HTMLDivElement>) => {
@@ -2220,11 +2404,6 @@ export function ReadingRoomView({
     }
     return map;
   }, [books]);
-
-  const totalPages = useMemo(
-    () => books.reduce((sum, b) => sum + (b.pageCount || 300), 0),
-    [books]
-  );
 
   const filteredSortedBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -2345,32 +2524,42 @@ export function ReadingRoomView({
 
   return (
     <div
-      className="seamless-glass-scroll hig-tab-page"
-      onScroll={handleContentScroll}
+      ref={setBottomDockHost}
       style={{
         position: 'absolute',
         inset: 0,
-        backgroundColor: pageBaseColor,
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        WebkitOverflowScrolling: 'touch',
-        paddingTop: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 76px)' : 92,
-        paddingBottom: isMobile
-          ? subView === 'spectrum'
-            ? 'calc(env(safe-area-inset-bottom, 12px) + 64px)'
-            : 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
-          : 64,
-        paddingLeft: isMobile
-          ? 'max(16px, calc(env(safe-area-inset-left, 0px) + 16px))'
-          : 40,
-        paddingRight: isMobile
-          ? 'max(16px, calc(env(safe-area-inset-right, 0px) + 16px))'
-          : 40,
         zIndex: 25,
-        boxSizing: 'border-box',
-        touchAction: 'pan-y'
+        overflow: 'hidden'
       }}
     >
+      <div
+        className="seamless-glass-scroll hig-tab-page"
+        onScroll={handleContentScroll}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          backgroundColor: pageBaseColor,
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          WebkitOverflowScrolling: 'touch',
+          paddingTop: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 65px)' : 80,
+          paddingBottom: isMobile
+            ? subView === 'spectrum'
+              ? 'calc(env(safe-area-inset-bottom, 16px) + 78px)'
+              : 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
+            : subView === 'spectrum'
+            ? 100
+            : 64,
+          paddingLeft: isMobile
+            ? 'max(16px, calc(env(safe-area-inset-left, 0px) + 16px))'
+            : 40,
+          paddingRight: isMobile
+            ? 'max(16px, calc(env(safe-area-inset-right, 0px) + 16px))'
+            : 40,
+          boxSizing: 'border-box',
+          touchAction: 'pan-y'
+        }}
+      >
       {/* Dual GPU-composited radial backdrops for velvety Dark <-> Light crossfade */}
       <div
         aria-hidden="true"
@@ -2399,7 +2588,7 @@ export function ReadingRoomView({
           top: 0,
           left: 0,
           right: 0,
-          height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 68px)' : 80,
+          height: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 62px)' : 74,
           backgroundColor: isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(14, 11, 9, 0.72)',
           pointerEvents: 'none',
           zIndex: 35
@@ -2407,7 +2596,7 @@ export function ReadingRoomView({
       />
 
       <div style={{ maxWidth: 1180, margin: '0 auto', position: 'relative', zIndex: 2 }}>
-        {/* Apple HIG Large Title Header + Inline Summary (No App Logo Badge beside title) */}
+        {/* Apple HIG Large Title Header (Clean title only — no book/page/saved count line below, lifting segmented tabs higher) */}
         <div
           style={{
             display: 'flex',
@@ -2415,59 +2604,27 @@ export function ReadingRoomView({
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: 12,
-            marginBottom: subView === 'spectrum' && isMobile ? 11 : 20
+            marginBottom: isMobile ? 10 : 14
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                <h1
-                  style={{
-                    margin: 0,
-                    fontSize: isMobile ? 26 : 32,
-                    lineHeight: 1.15,
-                    color: primaryText,
-                    fontWeight: 700,
-                    letterSpacing: '-0.022em'
-                  }}
-                >
-                  Reading Room
-                </h1>
-                {shelfName && (
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: secondaryText }}>
-                    · {shelfName}
-                  </span>
-                )}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  fontSize: 13,
-                  color: secondaryText,
-                  fontWeight: 500,
-                  fontVariantNumeric: 'tabular-nums',
-                  marginTop: 2
-                }}
-              >
-                <span>
-                  <KineticCounter value={books.length} /> {books.length === 1 ? 'book' : 'books'}
-                </span>
-                <span style={{ opacity: 0.4 }}>·</span>
-                <span>
-                  <KineticCounter value={totalPages.toLocaleString()} /> pages
-                </span>
-                {entries.length > 0 && (
-                  <>
-                    <span style={{ opacity: 0.4 }}>·</span>
-                    <span>
-                      <KineticCounter value={entries.length} /> saved
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: isMobile ? 26 : 32,
+                lineHeight: 1.12,
+                color: primaryText,
+                fontWeight: 700,
+                letterSpacing: '-0.022em'
+              }}
+            >
+              Reading Room
+            </h1>
+            {shelfName && (
+              <span style={{ fontSize: 13.5, fontWeight: 600, color: secondaryText }}>
+                · {shelfName}
+              </span>
+            )}
           </div>
         </div>
 
@@ -2479,7 +2636,7 @@ export function ReadingRoomView({
             justifyContent: 'space-between',
             alignItems: isMobile ? 'stretch' : 'center',
             gap: 12,
-            marginBottom: subView === 'spectrum' ? (isMobile ? 10 : 16) : 22
+            marginBottom: subView === 'spectrum' ? (isMobile ? 7 : 14) : isMobile ? 15 : 20
           }}
         >
           {/* Apple iOS Segmented Control (44pt outer height) */}
@@ -3031,7 +3188,7 @@ export function ReadingRoomView({
           </div>
         )}
 
-        {/* 2. SPINE SPECTRUM (Infinite Spine-to-Cover Carousel + Under-Book Scroller + Spectrum Streak Circle + Single-Screen Stats) */}
+        {/* 2. SPINE SPECTRUM (Enlarged Zero-Jitter Carousel + Single-Screen Info Card + Bottom Scroller Between Corner Buttons) */}
         {books.length > 0 && subView === 'spectrum' && (
           <SpectrumInfiniteTab
             key={`spectrum-${spectrumFocusNonce}`}
@@ -3044,6 +3201,8 @@ export function ReadingRoomView({
             isMobile={isMobile}
             isFestive={isFestive}
             hig={hig}
+            bottomDockHost={bottomDockHost}
+            bottomControlInset={bottomControlInset}
             streakStats={streakStats}
             notifPrefs={notifPrefs}
             pushStatusMsg={pushStatusMsg}
@@ -3383,6 +3542,7 @@ export function ReadingRoomView({
             </div>,
             document.body
           )}
+      </div>
       </div>
     </div>
   );

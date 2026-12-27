@@ -660,6 +660,14 @@ button.hig-grouped-row:active:not(:disabled) {
     opacity 0.16s var(--hig-ease);
 }
 
+/* Exempt 60/120fps rAF-driven Spectrum carousel & scroller tracks from 0.44s theme transitions */
+.hig-tab-page [data-spectrum-gpu='1'],
+.hig-tab-page [data-spectrum-gpu='1'] *,
+[data-spectrum-gpu='1'],
+[data-spectrum-gpu='1'] * {
+  transition: none !important;
+}
+
 .lg-fresnel {
   transition:
     background-color 0.42s var(--hig-ease),

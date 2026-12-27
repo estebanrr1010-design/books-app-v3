@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.7';
+const APP_BUILD_VERSION = 'v3.5.8';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -5925,6 +5925,7 @@ function MainShelfApp() {
           onAddManualReadingTime={handleAddManualReadingTime}
           onUpdateBookCurrentPage={handleUpdateBookCurrentPage}
           onAddBookClick={() => setIsModalOpen(true)}
+          bottomControlInset={isMobile ? mobileBottomInset(16) : '34px'}
         />
       )}
 
