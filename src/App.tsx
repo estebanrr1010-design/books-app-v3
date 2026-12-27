@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.1';
+const APP_BUILD_VERSION = 'v3.6.2';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -3800,6 +3800,7 @@ function MainShelfApp() {
       author: payload.author,
       isbn: payload.isbn,
       pageCount: payload.pageCount,
+      ...(payload.currentPage !== undefined ? { currentPage: payload.currentPage } : {}),
       format: payload.format,
       readingStatus: payload.readingStatus,
       rating: payload.rating,

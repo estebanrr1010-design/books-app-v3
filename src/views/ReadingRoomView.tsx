@@ -213,13 +213,13 @@ function SpectrumBookInfoCardContent({
   onToggleQuickAdd,
   isLight,
   isMobile,
+  isShortMobile,
   isFestive,
   hig,
   onInspectOnShelf,
   onOpenBookReader,
   onStartBookTimer,
-  onAddManualReadingTime,
-  onPageChange
+  onAddManualReadingTime
 }: {
   book: SavedBook;
   stats: BookReadingStatsSummary;
@@ -230,13 +230,13 @@ function SpectrumBookInfoCardContent({
   onToggleQuickAdd: (open: boolean) => void;
   isLight: boolean;
   isMobile: boolean;
+  isShortMobile: boolean;
   isFestive: boolean;
   hig: HigThemeTokens;
   onInspectOnShelf: (bookId: number) => void;
   onOpenBookReader: (bookId: number, entryIndex?: number) => void;
   onStartBookTimer: (bookId: number) => void;
   onAddManualReadingTime: (bookId: number, durationMinutes: number, dateKey: string) => void;
-  onPageChange: (bookId: number, nextPage: number) => void;
 }) {
   const cardBorder = hig.cardBorder;
   const primaryText = hig.labelPrimary;
@@ -250,7 +250,7 @@ function SpectrumBookInfoCardContent({
 
   let paceEtaText = `~${formatDurationHuman(totalBookPages * 66)} est.`;
   let paceEtaColor = secondaryText;
-  let paceRateText = 'Slide to bookmark current page';
+  let paceRateText = '0 pages logged';
   if (clampedPage >= totalBookPages) {
     paceEtaText = 'Completed';
     paceEtaColor = hig.accentWarm;
@@ -285,18 +285,18 @@ function SpectrumBookInfoCardContent({
           flexDirection: 'column',
           alignItems: 'center',
           textAlign: 'center',
-          paddingBottom: isMobile ? 5.5 : 8,
+          paddingBottom: isMobile ? (isShortMobile ? 3.5 : 4.5) : 6.5,
           borderBottom: cardBorder
         }}
       >
         <div
           style={{
             width: '100%',
-            fontSize: isMobile ? 14.5 : 16.5,
+            fontSize: isMobile ? (isShortMobile ? 13 : 13.8) : 15.5,
             fontWeight: 700,
             letterSpacing: '-0.015em',
             color: primaryText,
-            lineHeight: 1.22,
+            lineHeight: 1.2,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis'
@@ -307,11 +307,11 @@ function SpectrumBookInfoCardContent({
         <div
           style={{
             width: '100%',
-            fontSize: isMobile ? 11.5 : 12.5,
+            fontSize: isMobile ? (isShortMobile ? 10.5 : 11) : 12,
             fontWeight: 500,
             color: secondaryText,
-            marginTop: 1.5,
-            lineHeight: 1.22,
+            marginTop: 1,
+            lineHeight: 1.2,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis'
@@ -321,19 +321,19 @@ function SpectrumBookInfoCardContent({
         </div>
         <div
           style={{
-            marginTop: 4,
+            marginTop: isMobile ? 3 : 4,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 7,
-            fontSize: 11,
+            gap: 6,
+            fontSize: 10.5,
             lineHeight: 1
           }}
         >
           <span
             style={{
               fontWeight: 600,
-              padding: '2.5px 8px',
+              padding: '2px 7.5px',
               borderRadius: 999,
               background:
                 statusKey === 'reading'
@@ -361,7 +361,7 @@ function SpectrumBookInfoCardContent({
               display: 'inline-flex',
               alignItems: 'center',
               gap: 1,
-              fontSize: 12,
+              fontSize: 11.5,
               letterSpacing: '0.02em'
             }}
           >
@@ -383,7 +383,7 @@ function SpectrumBookInfoCardContent({
               aria-label="Favorite"
               style={{
                 color: '#e86f8c',
-                fontSize: 12.5,
+                fontSize: 12,
                 lineHeight: 1,
                 marginLeft: -1
               }}
@@ -397,8 +397,8 @@ function SpectrumBookInfoCardContent({
       {/* 1. Concise Single-Row 4-Stat Strip (Total · Days · Avg · Last Read) */}
       <div
         style={{
-          borderRadius: 14,
-          padding: isMobile ? '6px 4px' : '9px 8px',
+          borderRadius: 12,
+          padding: isMobile ? (isShortMobile ? '4px 3px' : '4.5px 4px') : '7.5px 8px',
           background: subBoxBg,
           border: cardBorder,
           display: 'grid',
@@ -428,7 +428,7 @@ function SpectrumBookInfoCardContent({
           >
             <div
               style={{
-                fontSize: isMobile ? 13 : 14.5,
+                fontSize: isMobile ? 12 : 13.5,
                 fontWeight: 700,
                 color: primaryText,
                 fontVariantNumeric: 'tabular-nums',
@@ -439,21 +439,21 @@ function SpectrumBookInfoCardContent({
             >
               {col.val}
             </div>
-            <div style={{ fontSize: 10.5, color: secondaryText, marginTop: 2 }}>{col.lbl}</div>
+            <div style={{ fontSize: 9.5, color: secondaryText, marginTop: 1 }}>{col.lbl}</div>
           </div>
         ))}
       </div>
 
-      {/* 2. Interactive Page Bookmark + Live Reading Pace & Est. Time Left */}
+      {/* 2. Read-Only Page Completion Bar + Live Reading Pace & Est. Time Left (Editable via Edit Book or Timer/Stopwatch page prompt) */}
       <div
         style={{
-          borderRadius: 14,
-          padding: isMobile ? '7px 10px' : '10px 14px',
+          borderRadius: 12,
+          padding: isMobile ? (isShortMobile ? '5px 8.5px' : '5.5px 9.5px') : '8.5px 12px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 4.5
+          gap: 3.5
         }}
       >
         <div
@@ -462,7 +462,7 @@ function SpectrumBookInfoCardContent({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            fontSize: 12
+            fontSize: 11.5
           }}
         >
           <span style={{ color: primaryText, fontWeight: 600 }}>
@@ -481,43 +481,22 @@ function SpectrumBookInfoCardContent({
           </span>
         </div>
 
-        <div style={{ position: 'relative', height: 14, display: 'flex', alignItems: 'center' }}>
+        <div
+          data-spectrum-page-progress="1"
+          style={{
+            width: '100%',
+            height: 4.5,
+            borderRadius: 999,
+            background: ringTrackColor,
+            overflow: 'hidden'
+          }}
+        >
           <div
             style={{
-              width: '100%',
-              height: 5,
+              width: `${pagePct}%`,
+              height: '100%',
               borderRadius: 999,
-              background: ringTrackColor,
-              overflow: 'hidden'
-            }}
-          >
-            <div
-              style={{
-                width: `${pagePct}%`,
-                height: '100%',
-                borderRadius: 999,
-                background: clampedPage >= totalBookPages ? hig.accentWarm : hig.accentPrimary
-              }}
-            />
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={totalBookPages}
-            value={clampedPage}
-            aria-label="Bookmark current page"
-            onPointerDown={(e) => e.stopPropagation()}
-            onChange={(e) => {
-              if (book.id === undefined) return;
-              onPageChange(book.id, Number(e.target.value) || 0);
-            }}
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              margin: 0,
-              opacity: 0,
-              cursor: 'pointer'
+              background: clampedPage >= totalBookPages ? hig.accentWarm : hig.accentPrimary
             }}
           />
         </div>
@@ -527,7 +506,7 @@ function SpectrumBookInfoCardContent({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            fontSize: 10.5
+            fontSize: 10
           }}
         >
           <span style={{ color: secondaryText, fontVariantNumeric: 'tabular-nums' }}>
@@ -548,8 +527,8 @@ function SpectrumBookInfoCardContent({
       {/* 3. Automatic Session Depth & Peak Reading Window Row */}
       <div
         style={{
-          borderRadius: 15,
-          padding: isMobile ? '6.5px 4px' : '9px 8px',
+          borderRadius: 12,
+          padding: isMobile ? (isShortMobile ? '4px 3px' : '4.5px 4px') : '7.5px 8px',
           background: subBoxBg,
           border: cardBorder,
           display: 'grid',
@@ -582,7 +561,7 @@ function SpectrumBookInfoCardContent({
           >
             <div
               style={{
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: 700,
                 color:
                   col.lbl === 'Saved' && savedEntriesCount > 0
@@ -596,7 +575,7 @@ function SpectrumBookInfoCardContent({
             >
               {col.val}
             </div>
-            <div style={{ fontSize: 10, color: secondaryText, marginTop: 1.5 }}>{col.lbl}</div>
+            <div style={{ fontSize: 9.5, color: secondaryText, marginTop: 1 }}>{col.lbl}</div>
           </div>
         ))}
       </div>
@@ -604,13 +583,13 @@ function SpectrumBookInfoCardContent({
       {/* 4. Last 14 Days Circular Dots + Non-Overflowing Recent Sessions Grid */}
       <div
         style={{
-          borderRadius: 14,
-          padding: isMobile ? '7px 10px' : '10px 14px',
+          borderRadius: 12,
+          padding: isMobile ? (isShortMobile ? '5px 8.5px' : '5.5px 9.5px') : '8.5px 12px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 5
+          gap: 3.5
         }}
       >
         <div
@@ -618,7 +597,7 @@ function SpectrumBookInfoCardContent({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            fontSize: 11.5
+            fontSize: 11
           }}
         >
           <span style={{ fontWeight: 600, color: primaryText }}>Last 14 Days</span>
@@ -654,8 +633,8 @@ function SpectrumBookInfoCardContent({
                 key={day.key}
                 title={`${day.label}: ${sec > 0 ? formatDurationHuman(sec) : 'No session'}`}
                 style={{
-                  width: isMobile ? 15 : 17,
-                  height: isMobile ? 15 : 17,
+                  width: isMobile ? (isShortMobile ? 12.5 : 13.5) : 16,
+                  height: isMobile ? (isShortMobile ? 12.5 : 13.5) : 16,
                   borderRadius: '50%',
                   background: fill,
                   border:
@@ -685,11 +664,11 @@ function SpectrumBookInfoCardContent({
               <div
                 key={sess.id}
                 style={{
-                  padding: '3.5px 6px',
+                  padding: '2.5px 5px',
                   borderRadius: 999,
                   background: hig.subtleFill,
                   border: cardBorder,
-                  fontSize: 10.5,
+                  fontSize: 10,
                   fontWeight: 600,
                   fontVariantNumeric: 'tabular-nums',
                   color: primaryText,
@@ -707,7 +686,7 @@ function SpectrumBookInfoCardContent({
             ))}
           </div>
         ) : (
-          <div style={{ fontSize: 11, color: secondaryText, paddingTop: 1 }}>
+          <div style={{ fontSize: 10.5, color: secondaryText, paddingTop: 0 }}>
             No sessions logged yet
           </div>
         )}
@@ -719,14 +698,14 @@ function SpectrumBookInfoCardContent({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 7
+          gap: 6
         }}
       >
         {isQuickAddOpen && book.id !== undefined ? (
           <>
             <span
               style={{
-                fontSize: 11.5,
+                fontSize: 11,
                 fontWeight: 600,
                 color: secondaryText,
                 whiteSpace: 'nowrap'
@@ -738,7 +717,7 @@ function SpectrumBookInfoCardContent({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 5,
+                gap: 4,
                 flex: 1,
                 justifyContent: 'flex-end'
               }}
@@ -753,13 +732,13 @@ function SpectrumBookInfoCardContent({
                   }}
                   className="hig-press"
                   style={{
-                    height: 36,
-                    padding: '0 10px',
-                    borderRadius: 10,
+                    height: isMobile ? (isShortMobile ? 31 : 33) : 36,
+                    padding: '0 9px',
+                    borderRadius: 9,
                     border: hig.accentPrimaryBorder,
                     background: hig.accentPrimarySoft,
                     color: hig.accentPrimaryText,
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: 700,
                     cursor: 'pointer'
                   }}
@@ -773,8 +752,8 @@ function SpectrumBookInfoCardContent({
                 onClick={() => onToggleQuickAdd(false)}
                 className="hig-press"
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: isMobile ? (isShortMobile ? 31 : 33) : 36,
+                  height: isMobile ? (isShortMobile ? 31 : 33) : 36,
                   padding: 0,
                   borderRadius: 10,
                   border: cardBorder,
@@ -798,9 +777,9 @@ function SpectrumBookInfoCardContent({
               className="hig-press"
               style={{
                 flex: 1,
-                height: isMobile ? 38 : 42,
-                padding: '0 14px',
-                borderRadius: 12,
+                height: isMobile ? (isShortMobile ? 32 : 34) : 39,
+                padding: '0 12px',
+                borderRadius: 10.5,
                 border: isFestive
                   ? '1px solid rgba(223, 180, 106, 0.52)'
                   : isLight
@@ -814,19 +793,19 @@ function SpectrumBookInfoCardContent({
                   ? '#1c1815'
                   : hig.accentPrimarySoft,
                 color: isLight ? '#faf6ef' : hig.accentPrimaryText,
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: 600,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 6,
+                gap: 5.5,
                 whiteSpace: 'nowrap'
               }}
             >
               <svg
-                width="14"
-                height="14"
+                width="13.5"
+                height="13.5"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -851,13 +830,13 @@ function SpectrumBookInfoCardContent({
               }}
               className="hig-press"
               style={{
-                height: isMobile ? 38 : 42,
-                padding: '0 13px',
-                borderRadius: 12,
+                height: isMobile ? (isShortMobile ? 32 : 34) : 39,
+                padding: '0 11px',
+                borderRadius: 10.5,
                 border: cardBorder,
                 background: hig.subtleFill,
                 color: primaryText,
-                fontSize: 12.5,
+                fontSize: 11.5,
                 fontWeight: 600,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap'
@@ -874,11 +853,11 @@ function SpectrumBookInfoCardContent({
                 aria-label="Open Saved Pages"
                 className="hig-press"
                 style={{
-                  width: isMobile ? 38 : 42,
-                  height: isMobile ? 38 : 42,
+                  width: isMobile ? (isShortMobile ? 32 : 34) : 39,
+                  height: isMobile ? (isShortMobile ? 32 : 34) : 39,
                   padding: 0,
                   flexShrink: 0,
-                  borderRadius: 12,
+                  borderRadius: 10.5,
                   border: hig.accentPrimaryBorder,
                   background: hig.accentPrimarySoft,
                   color: hig.accentPrimaryText,
@@ -888,7 +867,7 @@ function SpectrumBookInfoCardContent({
                   justifyContent: 'center'
                 }}
               >
-                <IconBookOpen size={15} />
+                <IconBookOpen size={14} />
               </button>
             )}
 
@@ -899,11 +878,11 @@ function SpectrumBookInfoCardContent({
               aria-label="Locate on 3D Shelf"
               className="hig-press"
               style={{
-                width: isMobile ? 38 : 42,
-                height: isMobile ? 38 : 42,
+                width: isMobile ? (isShortMobile ? 32 : 34) : 39,
+                height: isMobile ? (isShortMobile ? 32 : 34) : 39,
                 padding: 0,
                 flexShrink: 0,
-                borderRadius: 12,
+                borderRadius: 10.5,
                 border: cardBorder,
                 background: hig.subtleFill,
                 color: primaryText,
@@ -913,7 +892,7 @@ function SpectrumBookInfoCardContent({
                 justifyContent: 'center'
               }}
             >
-              <IconShelf3D size={15} />
+              <IconShelf3D size={14} />
             </button>
           </>
         )}
@@ -930,6 +909,8 @@ function SpectrumInfiniteTab({
   initialBookId,
   isLight,
   isMobile,
+  viewportWidth,
+  viewportHeight,
   isFestive,
   hig,
   bottomDockHost,
@@ -943,8 +924,7 @@ function SpectrumInfiniteTab({
   onInspectOnShelf,
   onOpenBookReader,
   onStartBookTimer,
-  onAddManualReadingTime,
-  onUpdateBookCurrentPage
+  onAddManualReadingTime
 }: {
   books: SavedBook[];
   entriesByBook: Map<number, BookPageEntry[]>;
@@ -953,6 +933,8 @@ function SpectrumInfiniteTab({
   initialBookId: number | null;
   isLight: boolean;
   isMobile: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
   isFestive: boolean;
   hig: HigThemeTokens;
   bottomDockHost: HTMLDivElement | null;
@@ -967,7 +949,6 @@ function SpectrumInfiniteTab({
   onOpenBookReader: (bookId: number, entryIndex?: number) => void;
   onStartBookTimer: (bookId: number) => void;
   onAddManualReadingTime: (bookId: number, durationMinutes: number, dateKey: string) => void;
-  onUpdateBookCurrentPage?: (bookId: number, currentPage: number) => void;
 }) {
   const initialIndex = useMemo(() => {
     if (initialBookId === null) return 0;
@@ -979,7 +960,6 @@ function SpectrumInfiniteTab({
   const [activeWorld, setActiveWorld] = useState<number>(initialIndex);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
   const [isRhythmSheetOpen, setIsRhythmSheetOpen] = useState<boolean>(false);
-  const [localPageMap, setLocalPageMap] = useState<Record<number, number>>({});
 
   const currentPosRef = useRef<number>(initialIndex);
   const targetPosRef = useRef<number>(initialIndex);
@@ -1058,22 +1038,49 @@ function SpectrumInfiniteTab({
     [books.length, windowCenter]
   );
 
-  const coverW = isMobile ? 84 : 98;
-  const coverH = isMobile ? 126 : 146;
+  const aspectRatio = viewportHeight / Math.max(1, viewportWidth);
+  const isShortMobile = isMobile && (viewportHeight < 790 || aspectRatio < 1.98);
+  const isUltraShortMobile = isMobile && (viewportHeight < 715 || aspectRatio < 1.84);
 
-  // Proportional 3D spine thickness (20..28px) for each book volume
+  // Dynamically scale book size & stage height on phones with smaller aspect ratios / shorter viewports
+  const mobileBookScale = useMemo(() => {
+    if (!isMobile) return 1;
+    const hScale = Math.max(0.76, Math.min(1.0, (viewportHeight - 635) / (805 - 635)));
+    const aScale = Math.max(0.76, Math.min(1.0, (aspectRatio - 1.72) / (2.06 - 1.72)));
+    const wScale = Math.max(0.84, Math.min(1.0, viewportWidth / 390));
+    return Math.min(hScale, aScale, wScale);
+  }, [isMobile, viewportHeight, viewportWidth, aspectRatio]);
+
+  const coverW = isMobile ? Math.round(76 * mobileBookScale) : 92;
+  const coverH = isMobile ? Math.round(114 * mobileBookScale) : 138;
+  const bookStageH = isMobile ? Math.round(126 * mobileBookScale) : 158;
+  const mobileWidthFactor = isMobile
+    ? Math.max(0.82, Math.min(1.02, (viewportWidth / 390) * 0.9 + mobileBookScale * 0.1))
+    : 1;
+
+  // Proportional 3D spine thickness (16..27px) scaled smoothly with book size
   const bookSpineThicknesses = useMemo(() => {
-    const scale = isMobile ? 0.96 : 1.08;
+    const scale = isMobile ? 0.9 * mobileBookScale : 1.04;
     return books.map((b) => {
       const dim = getBookDimensions(b);
-      return Math.max(20, Math.min(28, Math.round(dim.thickness * 68 * scale)));
+      return Math.max(
+        isMobile ? Math.round(19 * mobileBookScale) : 20,
+        Math.min(isMobile ? Math.round(26 * mobileBookScale) : 27, Math.round(dim.thickness * 68 * scale))
+      );
     });
-  }, [books, isMobile]);
+  }, [books, isMobile, mobileBookScale]);
 
   useLayoutEffect(() => {
     isLightRef.current = isLight;
     syncVisualsRef.current?.();
-  }, [virtualBookWorldIndices, virtualCardWorldIndices, isLight, isMobile]);
+  }, [
+    virtualBookWorldIndices,
+    virtualCardWorldIndices,
+    isLight,
+    isMobile,
+    mobileBookScale,
+    mobileWidthFactor
+  ]);
 
   useEffect(() => {
     let rafId = 0;
@@ -1129,13 +1136,13 @@ function SpectrumInfiniteTab({
         line.setAttribute('opacity', '1');
       }
 
-      // 2. Update 3D Rotating Radial Books (Smaller & steeper radial arc on non-center books so they clear the top-right streak ring!)
+      // 2. Update 3D Rotating Radial Books (Cornerless open air stage, dynamically scaled for smaller aspect-ratio phones!)
       for (const [worldIdx, node] of virtualBooksRef.current) {
         const d = singleBook ? 0 : worldIdx - pos;
         const absD = Math.abs(d);
 
         // Keep opacity=1 on .book-3d so W3C CSS Transforms never flattens preserve-3d!
-        if (absD > 3.55) {
+        if (absD > 3.25) {
           node.root.style.visibility = 'hidden';
           node.root.style.pointerEvents = 'none';
           continue;
@@ -1144,25 +1151,26 @@ function SpectrumInfiniteTab({
         node.root.style.pointerEvents = 'auto';
 
         const turnMorph = singleBook ? 0 : turnMorph01(absD);
-        const theta = Math.max(-1.38, Math.min(1.38, d * 0.44));
+        const theta = Math.max(-1.34, Math.min(1.34, d * 0.43));
         const sign = d < 0 ? -1 : d > 0 ? 1 : 0;
 
-        // Progressive shrink away from center (1.00 -> 0.84 -> 0.75 -> 0.66) + steeper radial arch drop
+        // Progressive shrink away from center (1.00 -> 0.84 -> 0.75 -> 0.66) + gentle radial arch
         const bookScale =
           1 - 0.16 * turnMorph - Math.min(0.19, Math.max(0, absD - 1) * 0.088);
         const centerClearance =
-          Math.sin(Math.min(1, absD) * (Math.PI / 2)) * (isMobile ? 27 : 33);
-        const radialRadiusX = isMobile ? 152 : 192;
-        const radialDipY = isMobile ? 56 : 66;
+          Math.sin(Math.min(1, absD) * (Math.PI / 2)) *
+          (isMobile ? 24 * mobileWidthFactor : 31);
+        const radialRadiusX = isMobile ? 140 * mobileWidthFactor : 182;
+        const radialDipY = isMobile ? 38 * mobileBookScale : 52;
 
         const x =
           radialRadiusX * Math.sin(theta) +
-          Math.max(0, absD - 2.3) * 26 * sign +
+          Math.max(0, absD - 2.3) * 23 * mobileWidthFactor * sign +
           sign * centerClearance * 0.55;
-        const y = (isMobile ? -7 : -9) + (1 - Math.cos(theta)) * radialDipY;
-        const z = -turnMorph * 24 - (1 - Math.cos(theta)) * 88;
+        const y = (isMobile ? -4 * mobileBookScale : -6) + (1 - Math.cos(theta)) * radialDipY;
+        const z = -turnMorph * 22 - (1 - Math.cos(theta)) * 82;
         const rotY = 65 * turnMorph;
-        const rotZ = Math.max(-19, Math.min(19, d * 6.2));
+        const rotZ = Math.max(-17, Math.min(17, d * 5.8));
         const zOrder = Math.round(100 - absD * 22);
 
         if (zOrder !== node.lastZ) {
@@ -1215,7 +1223,7 @@ function SpectrumInfiniteTab({
       const tuckRamp = smoothStep01(frac);
       const backSlot = 3; // 4-card vertical stack (slots 0, 1, 2, 3)
 
-      const slotY = isMobile ? 6.0 : 7.0;
+      const slotY = isMobile ? (isUltraShortMobile ? 4.0 : 4.8) : 5.8;
       const slotScale = 0.032;
       const pullX = pullSide * deckW * 0.452;
       const pullY = -8;
@@ -1389,7 +1397,7 @@ function SpectrumInfiniteTab({
       syncVisualsRef.current = null;
       window.cancelAnimationFrame(rafId);
     };
-  }, [books.length, isMobile]);
+  }, [books.length, isMobile, isUltraShortMobile, mobileBookScale, mobileWidthFactor]);
 
   const resolveTappedBookWorld = (
     targetEl: HTMLElement | null,
@@ -1682,18 +1690,17 @@ function SpectrumInfiniteTab({
       style={{
         display: 'flex',
         flexDirection: 'column',
-        paddingTop: isMobile ? 11 : 14,
-        gap: isMobile ? 10 : 14
+        paddingTop: isMobile ? (isUltraShortMobile ? 1 : isShortMobile ? 3 : 5) : 10,
+        gap: isMobile ? (isUltraShortMobile ? 3 : isShortMobile ? 5 : 6) : 10
       }}
     >
-      {/* UPPER 3D RADIAL ROTATING BOOKCARDS STAGE (Visible 3D Spines on all non-center books, smaller & more radial to clear the streak ring!) */}
+      {/* UPPER 3D RADIAL ROTATING BOOKCARDS STAGE (Open-air cornerless full-bleed stage — zero visible box or corner clipping!) */}
       <div
         style={{
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          gap: isMobile ? 5 : 8
+          alignItems: 'center'
         }}
       >
         {streakStats && notifPrefs && (
@@ -1709,10 +1716,10 @@ function SpectrumInfiniteTab({
             style={{
               position: 'absolute',
               right: 0,
-              top: -4,
+              top: -2,
               zIndex: 30,
-              width: 40,
-              height: 40,
+              width: isShortMobile ? 36 : 38,
+              height: isShortMobile ? 36 : 38,
               padding: 0,
               borderRadius: '50%',
               background: cardBg,
@@ -1725,8 +1732,8 @@ function SpectrumInfiniteTab({
             }}
           >
             <svg
-              width="40"
-              height="40"
+              width="100%"
+              height="100%"
               viewBox="0 0 40 40"
               style={{
                 position: 'absolute',
@@ -1759,7 +1766,7 @@ function SpectrumInfiniteTab({
               style={{
                 position: 'relative',
                 zIndex: 2,
-                fontSize: 13.5,
+                fontSize: isShortMobile ? 12.5 : 13,
                 fontWeight: 700,
                 letterSpacing: '-0.02em',
                 lineHeight: 1,
@@ -1772,44 +1779,18 @@ function SpectrumInfiniteTab({
           </button>
         )}
 
-        {/* Outer horizontal edge-mask wrapper keeps inner perspective + preserve-3d 100% unflattened! */}
+        {/* Full-bleed open-air 3D book stage: NO mask-image rectangle & NO overflow clipping box so zero box corners ever appear! */}
         <div
+          data-spectrum-books-outer="1"
           style={{
             position: 'relative',
-            width: '100%',
-            height: isMobile ? 148 : 176,
-            overflowX: 'clip',
-            overflowY: 'visible',
-            WebkitMaskImage:
-              'linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%)',
-            maskImage:
-              'linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%)'
+            width: isMobile ? 'calc(100% + 32px)' : 'calc(100% + 80px)',
+            marginLeft: isMobile ? -16 : -40,
+            marginRight: isMobile ? -16 : -40,
+            height: bookStageH,
+            overflow: 'visible'
           }}
         >
-          {/* Subtle Radial Turntable Arc Guide */}
-          <svg
-            viewBox="0 0 358 56"
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              width: '100%',
-              height: 44,
-              pointerEvents: 'none',
-              opacity: 0.36
-            }}
-          >
-            <path
-              d="M 18 46 Q 179 4 340 46"
-              fill="none"
-              stroke={isLight ? 'rgba(60, 46, 32, 0.24)' : 'rgba(255, 248, 240, 0.18)'}
-              strokeWidth="1"
-              strokeDasharray="3 4"
-            />
-          </svg>
-
           <div
             data-spectrum-books-stage="1"
             onPointerDown={(e) => beginScrubPointer(e, isMobile ? 54 : 64, 'books')}
@@ -1822,7 +1803,7 @@ function SpectrumInfiniteTab({
               inset: 0,
               perspective: 960,
               perspectiveOrigin: '50% 48%',
-              touchAction: 'pan-y',
+              touchAction: 'none',
               cursor: books.length > 1 ? 'grab' : 'default',
               userSelect: 'none'
             }}
@@ -1958,9 +1939,9 @@ function SpectrumInfiniteTab({
                               textOrientation: 'mixed',
                               color: foil.text,
                               fontWeight: 700,
-                              fontSize: isMobile ? 9.5 : 10.5,
+                              fontSize: isMobile ? Math.max(7.5, Math.round(9 * mobileBookScale * 10) / 10) : 10,
                               letterSpacing: '0.05em',
-                              maxHeight: coverH - 22,
+                              maxHeight: Math.max(36, coverH - 18),
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
@@ -2048,12 +2029,12 @@ function SpectrumInfiniteTab({
         </div>
       </div>
 
-      {/* LOWER 3D BIDIRECTIONAL SHUFFLE-TO-BACK INFORMATION CARDS (Pulls left or right depending on scroll direction & tucks to back, 1-card-at-a-time swipe!) */}
+      {/* LOWER 3D BIDIRECTIONAL SHUFFLE-TO-BACK INFORMATION CARDS (Slightly smaller & compact so page never scrolls vertically!) */}
       <div
         ref={cardDeckRef}
         data-spectrum-card-deck="1"
         data-spectrum-gpu="1"
-        onPointerDown={(e) => beginScrubPointer(e, isMobile ? 76 : 92, 'cards')}
+        onPointerDown={(e) => beginScrubPointer(e, isMobile ? 74 : 90, 'cards')}
         onPointerMove={moveScrubPointer}
         onPointerUp={endScrubPointer}
         onPointerCancel={endScrubPointer}
@@ -2061,10 +2042,10 @@ function SpectrumInfiniteTab({
         style={{
           position: 'relative',
           width: '100%',
-          maxWidth: isMobile ? undefined : 520,
-          margin: isMobile ? undefined : '0 auto',
-          touchAction: 'pan-y',
-          paddingBottom: 10
+          maxWidth: isMobile ? Math.min(332, Math.max(276, viewportWidth - 36)) : 456,
+          margin: '0 auto',
+          touchAction: 'none',
+          paddingBottom: 4
         }}
       >
         {virtualCardWorldIndices.map((worldIdx) => {
@@ -2078,9 +2059,7 @@ function SpectrumInfiniteTab({
           const cardTotalPages = Math.max(1, cardBook.pageCount || 300);
           const cardStatus = cardBook.readingStatus || 'unread';
           const cardCurPage =
-            cardBook.id !== undefined && localPageMap[cardBook.id] !== undefined
-              ? localPageMap[cardBook.id]
-              : cardBook.currentPage ?? (cardStatus === 'finished' ? cardTotalPages : 0);
+            cardBook.currentPage ?? (cardStatus === 'finished' ? cardTotalPages : 0);
           const isSizerCard =
             books.length <= 1 ? worldIdx === 0 : worldIdx === windowCenter;
           const isActiveCard = worldIdx === activeWorld;
@@ -2121,11 +2100,15 @@ function SpectrumInfiniteTab({
                   border: isLight
                     ? '1px solid rgba(60, 46, 32, 0.11)'
                     : '1px solid rgba(255, 248, 240, 0.11)',
-                  borderRadius: 22,
-                  padding: isMobile ? '10px 12px' : '15px 20px',
+                  borderRadius: 19,
+                  padding: isMobile
+                    ? isUltraShortMobile
+                      ? '7px 10px'
+                      : '8.5px 11px'
+                    : '13px 17px',
                   boxShadow: isLight
-                    ? '0 14px 32px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
-                    : '0 16px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
+                    ? '0 12px 28px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
+                    : '0 14px 30px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
                   transformOrigin: '50% 52%',
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
@@ -2141,7 +2124,7 @@ function SpectrumInfiniteTab({
                   style={{
                     position: 'absolute',
                     inset: 0,
-                    borderRadius: 22,
+                    borderRadius: 19,
                     background: depthScrimColor,
                     opacity: 0,
                     pointerEvents: 'none',
@@ -2153,7 +2136,7 @@ function SpectrumInfiniteTab({
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: isMobile ? 6.5 : 10,
+                    gap: isMobile ? (isUltraShortMobile ? 4 : 5) : 7.5,
                     position: 'relative',
                     zIndex: 10
                   }}
@@ -2168,16 +2151,13 @@ function SpectrumInfiniteTab({
                     onToggleQuickAdd={setIsQuickAddOpen}
                     isLight={isLight}
                     isMobile={isMobile}
+                    isShortMobile={isShortMobile}
                     isFestive={isFestive}
                     hig={hig}
                     onInspectOnShelf={onInspectOnShelf}
                     onOpenBookReader={onOpenBookReader}
                     onStartBookTimer={onStartBookTimer}
                     onAddManualReadingTime={onAddManualReadingTime}
-                    onPageChange={(bookId, nextP) => {
-                      setLocalPageMap((prev) => ({ ...prev, [bookId]: nextP }));
-                      onUpdateBookCurrentPage?.(bookId, nextP);
-                    }}
                   />
                 </div>
               </div>
@@ -2837,7 +2817,6 @@ export function ReadingRoomView({
   onOpenBookReader,
   onStartBookTimer,
   onAddManualReadingTime,
-  onUpdateBookCurrentPage,
   onAddBookClick,
   onScrollCompactChange,
   bottomControlInset = '34px'
@@ -2870,8 +2849,30 @@ export function ReadingRoomView({
   bottomControlInset?: string;
 }) {
   const [bottomDockHost, setBottomDockHost] = useState<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844
+  }));
   const lastScrollTopRef = useRef(0);
   const isCompactRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!bottomDockHost) return;
+    const syncSize = () => {
+      const rect = bottomDockHost.getBoundingClientRect();
+      if (rect.width > 50 && rect.height > 50) {
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(bottomDockHost);
+    return () => ro.disconnect();
+  }, [bottomDockHost]);
   const handleContentScroll = (e: UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
     const delta = st - lastScrollTopRef.current;
@@ -3100,6 +3101,24 @@ export function ReadingRoomView({
   const cardBorder = hig.cardBorder;
   const primaryText = hig.labelPrimary;
   const secondaryText = hig.labelSecondary;
+  const isSpectrumLocked = subView === 'spectrum';
+  const isShortSpectrumViewport =
+    isMobile && (viewportSize.h < 790 || viewportSize.h / Math.max(1, viewportSize.w) < 1.98);
+  const isUltraShortSpectrumViewport =
+    isMobile && (viewportSize.h < 715 || viewportSize.h / Math.max(1, viewportSize.w) < 1.84);
+
+  useLayoutEffect(() => {
+    if (subView === 'spectrum') {
+      if (scrollContainerRef.current && scrollContainerRef.current.scrollTop !== 0) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+      if (isCompactRef.current) {
+        isCompactRef.current = false;
+        onScrollCompactChange?.(false);
+      }
+      lastScrollTopRef.current = 0;
+    }
+  }, [subView, onScrollCompactChange]);
 
   return (
     <div
@@ -3112,22 +3131,30 @@ export function ReadingRoomView({
       }}
     >
       <div
+        ref={scrollContainerRef}
         className="seamless-glass-scroll hig-tab-page"
-        onScroll={handleContentScroll}
+        onScroll={isSpectrumLocked ? undefined : handleContentScroll}
         style={{
           position: 'absolute',
           inset: 0,
           backgroundColor: pageBaseColor,
-          overflowY: 'auto',
+          overflowY: isSpectrumLocked ? 'hidden' : 'auto',
           overflowX: 'hidden',
-          WebkitOverflowScrolling: 'touch',
-          paddingTop: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 65px)' : 80,
-          paddingBottom: isMobile
-            ? subView === 'spectrum'
-              ? 'calc(env(safe-area-inset-bottom, 16px) + 78px)'
-              : 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
-            : subView === 'spectrum'
-            ? 100
+          overscrollBehaviorY: isSpectrumLocked ? 'none' : undefined,
+          WebkitOverflowScrolling: isSpectrumLocked ? undefined : 'touch',
+          paddingTop: isMobile
+            ? isSpectrumLocked
+              ? isUltraShortSpectrumViewport
+                ? 'calc(env(safe-area-inset-top, 0px) + 53px)'
+                : 'calc(env(safe-area-inset-top, 0px) + 57px)'
+              : 'calc(env(safe-area-inset-top, 0px) + 65px)'
+            : isSpectrumLocked
+            ? 72
+            : 80,
+          paddingBottom: isSpectrumLocked
+            ? 0
+            : isMobile
+            ? 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
             : 64,
           paddingLeft: isMobile
             ? 'max(16px, calc(env(safe-area-inset-left, 0px) + 16px))'
@@ -3136,7 +3163,7 @@ export function ReadingRoomView({
             ? 'max(16px, calc(env(safe-area-inset-right, 0px) + 16px))'
             : 40,
           boxSizing: 'border-box',
-          touchAction: 'pan-y'
+          touchAction: isSpectrumLocked ? 'none' : 'pan-y'
         }}
       >
       {/* Dual GPU-composited radial backdrops for velvety Dark <-> Light crossfade */}
@@ -3183,14 +3210,22 @@ export function ReadingRoomView({
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: 12,
-            marginBottom: isMobile ? 10 : 14
+            marginBottom: isSpectrumLocked
+              ? isMobile
+                ? isShortSpectrumViewport
+                  ? 5
+                  : 7
+                : 10
+              : isMobile
+              ? 10
+              : 14
           }}
         >
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
             <h1
               style={{
                 margin: 0,
-                fontSize: isMobile ? 26 : 32,
+                fontSize: isMobile ? (isSpectrumLocked && isShortSpectrumViewport ? 23 : 25) : 32,
                 lineHeight: 1.12,
                 color: primaryText,
                 fontWeight: 700,
@@ -3215,10 +3250,10 @@ export function ReadingRoomView({
             justifyContent: 'space-between',
             alignItems: isMobile ? 'stretch' : 'center',
             gap: 12,
-            marginBottom: subView === 'spectrum' ? (isMobile ? 7 : 14) : isMobile ? 15 : 20
+            marginBottom: isSpectrumLocked ? (isMobile ? 3 : 8) : isMobile ? 15 : 20
           }}
         >
-          {/* Apple iOS Segmented Control (44pt outer height) */}
+          {/* Apple iOS Segmented Control */}
           <div
             ref={segBarRef}
             role="tablist"
@@ -3230,7 +3265,7 @@ export function ReadingRoomView({
               display: 'flex',
               gap: 4,
               padding: 2.5,
-              minHeight: 42,
+              minHeight: isSpectrumLocked && isShortSpectrumViewport ? 38 : 41,
               background: isLight ? 'rgba(38, 30, 22, 0.055)' : 'rgba(255, 248, 240, 0.06)',
               borderRadius: 999,
               border: cardBorder,
@@ -3285,7 +3320,7 @@ export function ReadingRoomView({
                     flex: isMobile ? '1 1 0%' : 'initial',
                     minWidth: 0,
                     whiteSpace: 'nowrap',
-                    minHeight: 36,
+                    minHeight: isSpectrumLocked && isShortSpectrumViewport ? 33 : 35,
                     padding: isMobile ? '0 8px' : '0 16px',
                     borderRadius: 999,
                     border: '1px solid transparent',
@@ -3834,6 +3869,8 @@ export function ReadingRoomView({
             initialBookId={selectedSpectrumId}
             isLight={isLight}
             isMobile={isMobile}
+            viewportWidth={viewportSize.w}
+            viewportHeight={viewportSize.h}
             isFestive={isFestive}
             hig={hig}
             bottomDockHost={bottomDockHost}
@@ -3848,7 +3885,6 @@ export function ReadingRoomView({
             onOpenBookReader={onOpenBookReader}
             onStartBookTimer={onStartBookTimer}
             onAddManualReadingTime={onAddManualReadingTime}
-            onUpdateBookCurrentPage={onUpdateBookCurrentPage}
           />
         )}
 

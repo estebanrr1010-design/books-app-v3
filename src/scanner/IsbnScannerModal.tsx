@@ -226,6 +226,7 @@ export interface EditBookSavePayload {
   author: string;
   isbn: string;
   pageCount: number;
+  currentPage?: number;
   format: string;
   readingStatus: ReadingStatus;
   rating: number;
@@ -275,6 +276,13 @@ function AddBookModalInner({
 
   const [fallbackPages, setFallbackPages] = useState<string>(() =>
     bookToEdit?.pageCount ? String(bookToEdit.pageCount) : ''
+  );
+  const [editCurrentPage, setEditCurrentPage] = useState<string>(() =>
+    bookToEdit?.currentPage !== undefined && bookToEdit.currentPage > 0
+      ? String(bookToEdit.currentPage)
+      : bookToEdit?.readingStatus === 'finished' && bookToEdit?.pageCount
+      ? String(bookToEdit.pageCount)
+      : ''
   );
   const [fallbackFormat, setFallbackFormat] = useState<string>(
     () => bookToEdit?.format || 'Paperback'
@@ -542,14 +550,30 @@ function AddBookModalInner({
     if (isEditMode && bookToEdit?.id !== undefined && onUpdateBook) {
       const cleanTitle = customTitle.trim();
       if (!cleanTitle) return;
+      const totalPages = Math.max(1, parseInt(fallbackPages, 10) || bookToEdit.pageCount || 300);
+      const trimmedCurPage = editCurrentPage.trim();
+      const resolvedCurrentPage =
+        trimmedCurPage !== ''
+          ? Math.max(0, Math.min(totalPages, parseInt(trimmedCurPage, 10) || 0))
+          : readingStatus === 'finished'
+          ? totalPages
+          : readingStatus === 'unread'
+          ? 0
+          : Math.min(totalPages, bookToEdit.currentPage ?? 0);
+      const resolvedStatus: ReadingStatus =
+        trimmedCurPage !== '' && resolvedCurrentPage >= totalPages
+          ? 'finished'
+          : readingStatus;
+
       await onUpdateBook({
         bookId: bookToEdit.id,
         title: cleanTitle,
         author: customAuthor.trim() || 'Unknown Author',
         isbn: customIsbn.trim(),
-        pageCount: Math.max(1, parseInt(fallbackPages, 10) || bookToEdit.pageCount || 300),
+        pageCount: totalPages,
+        currentPage: resolvedCurrentPage,
         format: fallbackFormat || bookToEdit.format || 'Paperback',
-        readingStatus,
+        readingStatus: resolvedStatus,
         rating,
         personalNotes: userReview.trim(),
         review: bookDescription.trim(),
@@ -947,47 +971,110 @@ function AddBookModalInner({
               </div>
             </div>
 
-            {/* Pages, Format & ISBN */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: isEditMode ? '0.75fr 1.25fr 1.2fr' : '0.85fr 1.15fr',
-                gap: 8
-              }}
-            >
-              <input
-                type="number"
-                placeholder="Pages"
-                value={fallbackPages}
-                onChange={(e) => setFallbackPages(e.target.value)}
-                style={inputStyle}
-              />
-              <select
-                value={fallbackFormat}
-                onChange={(e) => setFallbackFormat(e.target.value)}
-                className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
+            {/* Pages, Current Page (in Edit Mode), Format & ISBN */}
+            {isEditMode ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 8
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 11.5, color: hig.labelSecondary, fontWeight: 600 }}>
+                      Current Page
+                    </span>
+                    <input
+                      className="hig-page-dash-input"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      placeholder="-"
+                      aria-label="Current Page"
+                      value={editCurrentPage}
+                      onChange={(e) => setEditCurrentPage(e.target.value)}
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 11.5, color: hig.labelSecondary, fontWeight: 600 }}>
+                      Total Pages
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      placeholder="Pages"
+                      aria-label="Total Pages"
+                      value={fallbackPages}
+                      onChange={(e) => setFallbackPages(e.target.value)}
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 8
+                  }}
+                >
+                  <select
+                    value={fallbackFormat}
+                    onChange={(e) => setFallbackFormat(e.target.value)}
+                    className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
+                    style={{
+                      ...inputStyle,
+                      fontWeight: 500,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <option value="Paperback">Paperback</option>
+                    <option value="Hardcover">Hardcover</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="ISBN"
+                    value={customIsbn}
+                    onChange={(e) => setCustomIsbn(e.target.value)}
+                    style={{
+                      ...inputStyle,
+                      fontSize: 13.5
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div
                 style={{
-                  ...inputStyle,
-                  fontWeight: 500,
-                  cursor: 'pointer'
+                  display: 'grid',
+                  gridTemplateColumns: '0.85fr 1.15fr',
+                  gap: 8
                 }}
               >
-                <option value="Paperback">Paperback</option>
-                <option value="Hardcover">Hardcover</option>
-              </select>
-              {isEditMode && (
                 <input
-                  type="text"
-                  placeholder="ISBN"
-                  value={customIsbn}
-                  onChange={(e) => setCustomIsbn(e.target.value)}
+                  type="number"
+                  placeholder="Pages"
+                  value={fallbackPages}
+                  onChange={(e) => setFallbackPages(e.target.value)}
+                  style={inputStyle}
+                />
+                <select
+                  value={fallbackFormat}
+                  onChange={(e) => setFallbackFormat(e.target.value)}
+                  className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
                   style={{
                     ...inputStyle,
-                    fontSize: 13.5
+                    fontWeight: 500,
+                    cursor: 'pointer'
                   }}
-                />
-              )}
-            </div>
+                >
+                  <option value="Paperback">Paperback</option>
+                  <option value="Hardcover">Hardcover</option>
+                </select>
+              </div>
+            )}
 
             {/* Apple Segmented Control: Reading Status */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
