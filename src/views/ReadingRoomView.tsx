@@ -168,10 +168,13 @@ interface VirtualBookNode3D {
 }
 
 interface VirtualInfoCardNode3D {
-  root: HTMLDivElement;
+  slot: HTMLDivElement;
+  body: HTMLDivElement | null;
   scrim: HTMLDivElement | null;
   lastZ: number;
 }
+
+type SpectrumScrubSource = 'books' | 'scroller' | 'cards';
 
 function SpectrumBookInfoCardContent({
   book,
@@ -837,11 +840,21 @@ function SpectrumInfiniteTab({
   const targetPosRef = useRef<number>(initialIndex);
   const dragTargetPosRef = useRef<number>(initialIndex);
   const velocityRef = useRef<number>(0);
+  const isCoastingRef = useRef<boolean>(false);
+  const lastTickAudioMsRef = useRef<number>(0);
+  const lastCardWheelMsRef = useRef<number>(0);
+  const wheelSnapTimerRef = useRef<number | undefined>(undefined);
   const windowCenterRef = useRef<number>(initialIndex);
   const activeWorldRef = useRef<number>(initialIndex);
   const syncVisualsRef = useRef<(() => void) | null>(null);
+  const cardDeckRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
     active: boolean;
+    captured: boolean;
+    captureEl: HTMLDivElement | null;
+    source: SpectrumScrubSource;
+    anchorWorld: number;
+    downBookWorld: number | null;
     pointerId: number;
     startX: number;
     startPos: number;
@@ -849,15 +862,22 @@ function SpectrumInfiniteTab({
     lastTime: number;
     pxPerBook: number;
     movedPx: number;
+    samples: Array<{ t: number; pos: number }>;
   }>({
     active: false,
+    captured: false,
+    captureEl: null,
+    source: 'scroller',
+    anchorWorld: initialIndex,
+    downBookWorld: null,
     pointerId: -1,
     startX: 0,
     startPos: 0,
     lastX: 0,
     lastTime: 0,
     pxPerBook: 54,
-    movedPx: 0
+    movedPx: 0,
+    samples: []
   });
 
   const virtualBooksRef = useRef<Map<number, VirtualBookNode3D>>(new Map());
@@ -1010,36 +1030,40 @@ function SpectrumInfiniteTab({
         }
       }
 
-      // 3. Update 3D Rotating Stacked Information Cards (One on top of the other — per-card perspective prevents 3D plane intersection!)
+      // 3. Update 3D Rotating Stacked Information Cards (Planar isolated zIndex slots + full horizontal clearance at |d|=0.5 -> ZERO clipping!)
+      const deckW = cardDeckRef.current?.clientWidth || (isMobile ? 358 : 496);
+      // At |d|=0.5 (zIndex crossover), each card rotates to 52deg & scales to 0.85, projecting to ~0.322 * deckW half-width.
+      // Swinging out to 0.356 * deckW creates an open air gap between the two cards right as zIndex swaps — zero overlap or clipping!
+      const peakClearanceX = Math.max(118, Math.min(186, deckW * 0.356));
+
       for (const [worldIdx, node] of virtualCardsRef.current) {
         const d = singleBook ? 0 : worldIdx - pos;
         const absD = Math.abs(d);
 
         if (absD > 2.05) {
-          node.root.style.visibility = 'hidden';
-          node.root.style.pointerEvents = 'none';
+          node.slot.style.visibility = 'hidden';
+          node.slot.style.pointerEvents = 'none';
           continue;
         }
-        node.root.style.visibility = 'visible';
+        node.slot.style.visibility = 'visible';
 
         const sign = d < 0 ? -1 : d > 0 ? 1 : 0;
         const clampedAbs = Math.min(2, absD);
         const shuffleArc = absD < 1 ? Math.sin(absD * Math.PI) : 0;
 
-        const stackRestX = Math.min(1.6, clampedAbs) * 7.5;
+        const stackRestX = Math.min(1.6, clampedAbs) * 7.0;
         const stackRestY = Math.min(1.8, clampedAbs) * 7.5;
 
-        const tx = sign * (stackRestX + shuffleArc * (isMobile ? 60 : 72));
-        const ty = stackRestY - shuffleArc * 5;
-        const tz = -clampedAbs * 44;
-        const rotY = -sign * (Math.min(1.5, clampedAbs) * 6 + shuffleArc * 24);
-        const rotZ = sign * (Math.min(1.5, clampedAbs) * 1.6 + shuffleArc * 5.0);
-        const rotX = -shuffleArc * 2.8;
-        const cardScale = 1 - Math.min(0.085, clampedAbs * 0.036);
+        const tx = sign * (stackRestX * (1 - shuffleArc) + shuffleArc * peakClearanceX);
+        const ty = stackRestY - shuffleArc * 6;
+        const rotY = -sign * (Math.min(1.5, clampedAbs) * 5 * (1 - shuffleArc) + shuffleArc * 52);
+        const rotZ = sign * (Math.min(1.5, clampedAbs) * 1.5 + shuffleArc * 4.8);
+        const rotX = -shuffleArc * 2.4;
+        const cardScale = 1 - Math.min(0.075, clampedAbs * 0.034) - shuffleArc * 0.132;
         const zOrder = Math.round(80 - absD * 25);
 
         if (zOrder !== node.lastZ) {
-          node.root.style.zIndex = String(zOrder);
+          node.slot.style.zIndex = String(zOrder);
           node.lastZ = zOrder;
         }
 
@@ -1048,8 +1072,10 @@ function SpectrumInfiniteTab({
           node.scrim.style.opacity = dim.toFixed(3);
         }
 
-        node.root.style.pointerEvents = absD < 0.45 ? 'auto' : 'none';
-        node.root.style.transform = `perspective(1160px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, ${tz.toFixed(2)}px) rotateZ(${rotZ.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) rotateX(${rotX.toFixed(2)}deg) scale(${cardScale.toFixed(3)})`;
+        node.slot.style.pointerEvents = absD < 0.45 ? 'auto' : 'none';
+        if (node.body) {
+          node.body.style.transform = `perspective(1180px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) rotateZ(${rotZ.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) rotateX(${rotX.toFixed(2)}deg) scale(${cardScale.toFixed(3)})`;
+        }
       }
     };
 
@@ -1064,9 +1090,23 @@ function SpectrumInfiniteTab({
         targetPosRef.current = 0;
         dragTargetPosRef.current = 0;
         velocityRef.current = 0;
+        isCoastingRef.current = false;
       } else if (dragRef.current.active) {
         const alpha = 1 - Math.exp(-dtSec * 46);
         currentPosRef.current += (dragTargetPosRef.current - currentPosRef.current) * alpha;
+      } else if (isCoastingRef.current) {
+        // High-momentum roulette fly-by coasting: smooth exponential viscous deceleration (mu = 2.55 s^-1)
+        const mu = 2.55;
+        const rem = targetPosRef.current - currentPosRef.current;
+        if (Math.abs(rem) <= 0.62) {
+          // Hand off seamlessly to critically-damped dock spring with matched velocity for crisp final lock-in
+          isCoastingRef.current = false;
+          velocityRef.current = rem * mu;
+        } else {
+          const stepFactor = 1 - Math.exp(-mu * dtSec);
+          currentPosRef.current += rem * stepFactor;
+          velocityRef.current = rem * mu;
+        }
       } else {
         const omega = 15.8;
         const xDiff = currentPosRef.current - targetPosRef.current;
@@ -1091,6 +1131,7 @@ function SpectrumInfiniteTab({
         const distFromActive = Math.abs(currentPosRef.current - activeWorldRef.current);
         const settledAtTarget =
           !dragRef.current.active &&
+          !isCoastingRef.current &&
           Math.abs(currentPosRef.current - targetPosRef.current) < 0.08;
         const nearestWorld = Math.round(currentPosRef.current);
 
@@ -1099,7 +1140,10 @@ function SpectrumInfiniteTab({
           (distFromActive > 0.57 || settledAtTarget)
         ) {
           activeWorldRef.current = nearestWorld;
-          audioManager.playSpineTick();
+          if (now - lastTickAudioMsRef.current >= 34) {
+            lastTickAudioMsRef.current = now;
+            audioManager.playSpineTick();
+          }
           setActiveWorld(nearestWorld);
           setIsQuickAddOpen(false);
         }
@@ -1117,31 +1161,91 @@ function SpectrumInfiniteTab({
     };
   }, [books.length, isMobile]);
 
+  const resolveTappedBookWorld = (
+    targetEl: HTMLElement | null,
+    clientX: number,
+    clientY: number
+  ): number | null => {
+    const direct = targetEl?.closest<HTMLElement>('[data-vbook-world]');
+    if (direct && direct.dataset.vbookWorld !== undefined) {
+      const parsed = Number(direct.dataset.vbookWorld);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    // Fallback bounding-box hit test across visible 3D radial books (handles angled 3D spine/cover edges)
+    let bestWorld: number | null = null;
+    let bestZ = -9999;
+    for (const [wIdx, node] of virtualBooksRef.current) {
+      if (node.root.style.visibility === 'hidden') continue;
+      const r = node.root.getBoundingClientRect();
+      if (
+        clientX >= r.left - 6 &&
+        clientX <= r.right + 6 &&
+        clientY >= r.top - 6 &&
+        clientY <= r.bottom + 6
+      ) {
+        if (node.lastZ > bestZ) {
+          bestZ = node.lastZ;
+          bestWorld = wIdx;
+        }
+      }
+    }
+    return bestWorld;
+  };
+
+  const computeSlidingReleaseVelocity = (
+    samples: Array<{ t: number; pos: number }>,
+    nowMs: number
+  ): number => {
+    if (samples.length < 2) return 0;
+    const latest = samples[samples.length - 1];
+    if (nowMs - latest.t > 85) return 0;
+    let anchor = samples[0];
+    for (let i = samples.length - 2; i >= 0; i--) {
+      anchor = samples[i];
+      if (latest.t - anchor.t >= 28 && latest.t - anchor.t <= 95) {
+        break;
+      }
+    }
+    const dtSec = Math.max(0.008, (latest.t - anchor.t) / 1000);
+    return Math.max(-45, Math.min(45, (latest.pos - anchor.pos) / dtSec));
+  };
+
   const beginScrubPointer = (
     e: PointerEvent<HTMLDivElement>,
-    pxPerBook: number
+    pxPerBook: number,
+    source: SpectrumScrubSource
   ) => {
     if (books.length <= 1) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest('button') || targetEl?.closest('input')) return;
+
+    const now = e.timeStamp;
+    const downBookWorld =
+      source === 'books' ? resolveTappedBookWorld(targetEl, e.clientX, e.clientY) : null;
+    const startAnchor =
+      source === 'cards' ? Math.round(currentPosRef.current) : Math.round(targetPosRef.current);
+
+    isCoastingRef.current = false;
+    velocityRef.current = 0;
     dragTargetPosRef.current = currentPosRef.current;
+
     dragRef.current = {
       active: true,
+      captured: false,
+      captureEl: e.currentTarget,
+      source,
+      anchorWorld: startAnchor,
+      downBookWorld,
       pointerId: e.pointerId,
       startX: e.clientX,
       startPos: currentPosRef.current,
       lastX: e.clientX,
-      lastTime: performance.now(),
+      lastTime: now,
       pxPerBook,
-      movedPx: 0
+      movedPx: 0,
+      samples: [{ t: now, pos: currentPosRef.current }]
     };
-    velocityRef.current = 0;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
   };
 
   const moveScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
@@ -1149,49 +1253,133 @@ function SpectrumInfiniteTab({
     if (!st.active || st.pointerId !== e.pointerId) return;
     const dx = e.clientX - st.startX;
     st.movedPx = Math.max(st.movedPx, Math.abs(dx));
-    const now = performance.now();
-    const dtSec = Math.max(0.004, (now - st.lastTime) / 1000);
-    const instVel = -(e.clientX - st.lastX) / st.pxPerBook / dtSec;
-    const clampedVel = Math.max(-10, Math.min(10, instVel));
-    velocityRef.current = velocityRef.current * 0.55 + clampedVel * 0.45;
-    dragTargetPosRef.current = st.startPos - dx / st.pxPerBook;
+
+    // Defer pointer capture until actual drag begins so quick taps on 3D books fire cleanly!
+    if (!st.captured && st.movedPx > 6 && st.captureEl) {
+      st.captured = true;
+      try {
+        st.captureEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+
+    const now = e.timeStamp;
+    const rawPos = st.startPos - dx / st.pxPerBook;
+
+    if (st.source === 'cards') {
+      // Info cards: soft rubber-band clamp around anchorWorld so dragging never skips multiple cards!
+      const rel = rawPos - st.anchorWorld;
+      dragTargetPosRef.current = st.anchorWorld + Math.tanh(rel * 1.15) * 0.88;
+    } else {
+      dragTargetPosRef.current = rawPos;
+    }
+
+    st.samples.push({ t: now, pos: rawPos });
+    if (st.samples.length > 8) st.samples.shift();
     st.lastX = e.clientX;
     st.lastTime = now;
   };
 
-  const endScrubPointer = (
-    e: PointerEvent<HTMLDivElement>,
-    allowEdgeTapStep = false
-  ) => {
+  const endScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
     const st = dragRef.current;
     if (!st.active || st.pointerId !== e.pointerId) return;
     st.active = false;
     st.pointerId = -1;
-    if (allowEdgeTapStep && st.movedPx <= 5 && books.length > 1) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-      if (relX < 0.34) {
-        targetPosRef.current = Math.round(targetPosRef.current) - 1;
-        return;
-      }
-      if (relX > 0.66) {
-        targetPosRef.current = Math.round(targetPosRef.current) + 1;
-        return;
+
+    const now = e.timeStamp;
+    const totalDx = e.clientX - st.startX;
+
+    // 1. Quick tap (without dragging) on 3D Book Roulette or Radial Scrubber Wings
+    if (st.movedPx <= 7 && books.length > 1) {
+      if (st.source === 'books') {
+        const tappedWorld =
+          st.downBookWorld ??
+          resolveTappedBookWorld(e.target as HTMLElement | null, e.clientX, e.clientY);
+        if (tappedWorld !== null) {
+          isCoastingRef.current = false;
+          velocityRef.current = 0;
+          targetPosRef.current = tappedWorld;
+          return;
+        }
+      } else if (st.source === 'scroller') {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        if (relX < 0.34) {
+          isCoastingRef.current = false;
+          velocityRef.current = 0;
+          targetPosRef.current = Math.round(targetPosRef.current) - 1;
+          return;
+        }
+        if (relX > 0.66) {
+          isCoastingRef.current = false;
+          velocityRef.current = 0;
+          targetPosRef.current = Math.round(targetPosRef.current) + 1;
+          return;
+        }
       }
     }
-    const idleMs = performance.now() - st.lastTime;
-    const releaseVel = idleMs > 65 ? 0 : velocityRef.current;
-    targetPosRef.current = Math.round(dragTargetPosRef.current + releaseVel * 0.16);
+
+    const vBooksPerSec = computeSlidingReleaseVelocity(st.samples, now);
+
+    // 2. Stacked Info Cards: strictly advance at most 1 card (-1, 0, or +1) per flip!
+    if (st.source === 'cards') {
+      isCoastingRef.current = false;
+      velocityRef.current = 0;
+      let step = 0;
+      if (totalDx <= -26 || (totalDx < -8 && vBooksPerSec >= 0.85)) {
+        step = 1;
+      } else if (totalDx >= 26 || (totalDx > 8 && vBooksPerSec <= -0.85)) {
+        step = -1;
+      }
+      targetPosRef.current = st.anchorWorld + step;
+      return;
+    }
+
+    // 3. 3D Book Roulette & Radial Scrubber: fly past multiple books when flicked hard/fast!
+    const pxVel = vBooksPerSec * st.pxPerBook; // signed physical thumb speed in px/sec
+    const absPxVel = Math.abs(pxVel);
+
+    if (absPxVel < 380) {
+      isCoastingRef.current = false;
+      velocityRef.current = vBooksPerSec * 0.45;
+      targetPosRef.current = Math.round(dragTargetPosRef.current + (pxVel / 380) * 0.35);
+      return;
+    }
+
+    const excessPx = absPxVel - 320;
+    const flyBooks = Math.min(24, excessPx / 160 + Math.pow(excessPx / 920, 1.85));
+    const travelSteps = Math.sign(pxVel) * Math.max(1, Math.round(flyBooks));
+    targetPosRef.current = Math.round(dragTargetPosRef.current) + travelSteps;
+    isCoastingRef.current = true;
+    velocityRef.current = (targetPosRef.current - currentPosRef.current) * 2.55;
   };
 
-  const handleHorizontalWheel = (e: WheelEvent<HTMLDivElement>) => {
+  const handleHorizontalWheel = (
+    e: WheelEvent<HTMLDivElement>,
+    source: SpectrumScrubSource
+  ) => {
     if (books.length <= 1) return;
     const raw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (Math.abs(raw) < 1) return;
-    const deltaBooks = Math.max(-1.5, Math.min(1.5, raw / 90));
+
+    if (source === 'cards') {
+      // Info cards: strictly step 1 card at a time even on fast wheel/trackpad swipes
+      const now = e.timeStamp;
+      if (now - lastCardWheelMsRef.current < 260 || Math.abs(raw) < 12) return;
+      lastCardWheelMsRef.current = now;
+      isCoastingRef.current = false;
+      velocityRef.current = 0;
+      targetPosRef.current = Math.round(targetPosRef.current) + (raw > 0 ? 1 : -1);
+      return;
+    }
+
+    const deltaBooks = Math.max(-3.5, Math.min(3.5, raw / 75));
     targetPosRef.current = Math.round((targetPosRef.current + deltaBooks) * 4) / 4;
-    window.clearTimeout((handleHorizontalWheel as unknown as { _t?: number })._t);
-    (handleHorizontalWheel as unknown as { _t?: number })._t = window.setTimeout(() => {
+    if (wheelSnapTimerRef.current !== undefined) {
+      window.clearTimeout(wheelSnapTimerRef.current);
+    }
+    wheelSnapTimerRef.current = window.setTimeout(() => {
       targetPosRef.current = Math.round(targetPosRef.current);
     }, 110);
   };
@@ -1404,11 +1592,11 @@ function SpectrumInfiniteTab({
 
           <div
             data-spectrum-books-stage="1"
-            onPointerDown={(e) => beginScrubPointer(e, isMobile ? 56 : 66)}
+            onPointerDown={(e) => beginScrubPointer(e, isMobile ? 54 : 64, 'books')}
             onPointerMove={moveScrubPointer}
-            onPointerUp={(e) => endScrubPointer(e, false)}
-            onPointerCancel={(e) => endScrubPointer(e, false)}
-            onWheel={handleHorizontalWheel}
+            onPointerUp={endScrubPointer}
+            onPointerCancel={endScrubPointer}
+            onWheel={(e) => handleHorizontalWheel(e, 'books')}
             style={{
               position: 'absolute',
               inset: 0,
@@ -1455,9 +1643,10 @@ function SpectrumInfiniteTab({
                       }
                     }}
                     onClick={() => {
-                      if (dragRef.current.movedPx > 6) return;
+                      if (dragRef.current.movedPx > 7) return;
                       if (books.length <= 1) return;
-                      if (Math.abs(worldIdx - currentPosRef.current) < 0.15) return;
+                      isCoastingRef.current = false;
+                      velocityRef.current = 0;
                       targetPosRef.current = worldIdx;
                     }}
                     style={{
@@ -1526,8 +1715,7 @@ function SpectrumInfiniteTab({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        overflow: 'hidden',
-                        pointerEvents: 'none'
+                        overflow: 'hidden'
                       }}
                     >
                       {!slotBook.spineUrl && (
@@ -1593,8 +1781,7 @@ function SpectrumInfiniteTab({
                         overflow: 'hidden',
                         border: `1px solid ${foil.border}`,
                         boxShadow: '0 10px 22px rgba(0, 0, 0, 0.34)',
-                        background: bg,
-                        pointerEvents: 'none'
+                        background: bg
                       }}
                     >
                       <BookCoverImg
@@ -1705,18 +1892,21 @@ function SpectrumInfiniteTab({
         </div>
       </div>
 
-      {/* LOWER 3D ROTATING STACKED INFORMATION CARDS (One on top of the other — synchronized 1:1 with scrubbing!) */}
+      {/* LOWER 3D ROTATING STACKED INFORMATION CARDS (Isolated planar zIndex slots + full horizontal clearance -> zero clipping, 1-card-at-a-time swipe!) */}
       <div
+        ref={cardDeckRef}
         data-spectrum-card-deck="1"
         data-spectrum-gpu="1"
-        onPointerDown={(e) => beginScrubPointer(e, isMobile ? 72 : 90)}
+        onPointerDown={(e) => beginScrubPointer(e, isMobile ? 76 : 92, 'cards')}
         onPointerMove={moveScrubPointer}
-        onPointerUp={(e) => endScrubPointer(e, false)}
-        onPointerCancel={(e) => endScrubPointer(e, false)}
-        onWheel={handleHorizontalWheel}
+        onPointerUp={endScrubPointer}
+        onPointerCancel={endScrubPointer}
+        onWheel={(e) => handleHorizontalWheel(e, 'cards')}
         style={{
           position: 'relative',
           width: '100%',
+          maxWidth: isMobile ? undefined : 520,
+          margin: isMobile ? undefined : '0 auto',
           touchAction: 'pan-y',
           paddingBottom: 10
         }}
@@ -1746,9 +1936,10 @@ function SpectrumInfiniteTab({
               ref={(el) => {
                 if (el) {
                   const prev = virtualCardsRef.current.get(worldIdx);
-                  if (!prev || prev.root !== el) {
+                  if (!prev || prev.slot !== el) {
                     virtualCardsRef.current.set(worldIdx, {
-                      root: el,
+                      slot: el,
+                      body: el.querySelector<HTMLDivElement>('[data-card-body="1"]'),
                       scrim: el.querySelector<HTMLDivElement>('[data-card-scrim="1"]'),
                       lastZ: -1
                     });
@@ -1762,60 +1953,69 @@ function SpectrumInfiniteTab({
                 top: 0,
                 left: 0,
                 right: 0,
-                background: solidDeckCardBg,
-                border: isLight
-                  ? '1px solid rgba(60, 46, 32, 0.11)'
-                  : '1px solid rgba(255, 248, 240, 0.11)',
-                borderRadius: 22,
-                padding: isMobile ? '11px 12px' : '16px 20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: isMobile ? 8 : 11,
-                boxShadow: isLight
-                  ? '0 14px 32px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
-                  : '0 16px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
-                transformOrigin: '50% 55%',
-                backfaceVisibility: 'hidden',
-                WebkitBackfaceVisibility: 'hidden',
-                willChange: 'transform',
-                overflow: 'hidden',
-                boxSizing: 'border-box'
+                isolation: 'isolate'
               }}
             >
               <div
-                data-card-scrim="1"
-                aria-hidden="true"
+                data-card-body="1"
                 style={{
-                  position: 'absolute',
-                  inset: 0,
+                  width: '100%',
+                  background: solidDeckCardBg,
+                  border: isLight
+                    ? '1px solid rgba(60, 46, 32, 0.11)'
+                    : '1px solid rgba(255, 248, 240, 0.11)',
                   borderRadius: 22,
-                  background: depthScrimColor,
-                  opacity: 0,
-                  pointerEvents: 'none',
-                  zIndex: 25
+                  padding: isMobile ? '11px 12px' : '16px 20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: isMobile ? 8 : 11,
+                  boxShadow: isLight
+                    ? '0 14px 32px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
+                    : '0 16px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
+                  transformOrigin: '50% 55%',
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
+                  willChange: 'transform',
+                  overflow: 'hidden',
+                  boxSizing: 'border-box',
+                  position: 'relative'
                 }}
-              />
-              <SpectrumBookInfoCardContent
-                book={cardBook}
-                stats={cardStats}
-                savedEntriesCount={cardSavedCount}
-                last14Days={last14Days}
-                curBookPage={cardCurPage}
-                isQuickAddOpen={isActiveCard && isQuickAddOpen}
-                onToggleQuickAdd={setIsQuickAddOpen}
-                isLight={isLight}
-                isMobile={isMobile}
-                isFestive={isFestive}
-                hig={hig}
-                onInspectOnShelf={onInspectOnShelf}
-                onOpenBookReader={onOpenBookReader}
-                onStartBookTimer={onStartBookTimer}
-                onAddManualReadingTime={onAddManualReadingTime}
-                onPageChange={(bookId, nextP) => {
-                  setLocalPageMap((prev) => ({ ...prev, [bookId]: nextP }));
-                  onUpdateBookCurrentPage?.(bookId, nextP);
-                }}
-              />
+              >
+                <div
+                  data-card-scrim="1"
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    borderRadius: 22,
+                    background: depthScrimColor,
+                    opacity: 0,
+                    pointerEvents: 'none',
+                    zIndex: 25
+                  }}
+                />
+                <SpectrumBookInfoCardContent
+                  book={cardBook}
+                  stats={cardStats}
+                  savedEntriesCount={cardSavedCount}
+                  last14Days={last14Days}
+                  curBookPage={cardCurPage}
+                  isQuickAddOpen={isActiveCard && isQuickAddOpen}
+                  onToggleQuickAdd={setIsQuickAddOpen}
+                  isLight={isLight}
+                  isMobile={isMobile}
+                  isFestive={isFestive}
+                  hig={hig}
+                  onInspectOnShelf={onInspectOnShelf}
+                  onOpenBookReader={onOpenBookReader}
+                  onStartBookTimer={onStartBookTimer}
+                  onAddManualReadingTime={onAddManualReadingTime}
+                  onPageChange={(bookId, nextP) => {
+                    setLocalPageMap((prev) => ({ ...prev, [bookId]: nextP }));
+                    onUpdateBookCurrentPage?.(bookId, nextP);
+                  }}
+                />
+              </div>
             </div>
           );
         })}
@@ -1826,11 +2026,11 @@ function SpectrumInfiniteTab({
         createPortal(
           <div
             data-spectrum-scroller-dock="1"
-            onPointerDown={(e) => beginScrubPointer(e, 30)}
+            onPointerDown={(e) => beginScrubPointer(e, 30, 'scroller')}
             onPointerMove={moveScrubPointer}
-            onPointerUp={(e) => endScrubPointer(e, true)}
-            onPointerCancel={(e) => endScrubPointer(e, false)}
-            onWheel={handleHorizontalWheel}
+            onPointerUp={endScrubPointer}
+            onPointerCancel={endScrubPointer}
+            onWheel={(e) => handleHorizontalWheel(e, 'scroller')}
             style={{
               position: 'absolute',
               left: '50%',
