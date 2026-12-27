@@ -11,6 +11,7 @@ import type { LampPullPhase, OnboardingCameraStage } from '../scene/LibraryEnvir
 import { persistentCoverTexCache } from '../scene/pbrAssets';
 import {
   AppLogoBadge,
+  BookCoverImg,
   HigSwitch,
   IconBell,
   IconSearch,
@@ -2202,34 +2203,23 @@ export function LibraryOnboardingFlow({
                                 overflow: 'hidden'
                               }}
                             >
-                              {displayCover ? (
-                                <img
-                                  src={displayCover}
-                                  alt={res.title}
-                                  draggable={false}
-                                  style={{
-                                    width: '100%',
-                                    height: '100%',
-                                    objectFit: 'cover',
-                                    display: 'block'
-                                  }}
-                                />
-                              ) : (
-                                <div
-                                  style={{
-                                    padding: 6,
-                                    fontSize: 9.5,
-                                    fontWeight: 700,
-                                    color: '#f5e8d0',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    height: '100%'
-                                  }}
-                                >
-                                  {res.title.slice(0, 26)}
-                                </div>
-                              )}
+                              <BookCoverImg
+                                coverUrl={displayCover}
+                                coverCandidates={res.coverCandidates}
+                                isbn={res.isbn}
+                                title={res.title}
+                                author={res.author}
+                                accentColor="#3d3028"
+                                width="100%"
+                                height="100%"
+                                borderRadius={0}
+                                showTitleFallback
+                                onResolvedUrl={(workingUrl) => {
+                                  if (workingUrl && res.coverUrl !== workingUrl) {
+                                    res.coverUrl = workingUrl;
+                                  }
+                                }}
+                              />
                             </div>
                             <div style={{ width: '100%' }}>
                               <div
@@ -2303,16 +2293,16 @@ export function LibraryOnboardingFlow({
                               }}
                             >
                               {coverEntry?.displaySrc && (
-                                <img
-                                  src={coverEntry.displaySrc}
-                                  alt={classic.title}
-                                  draggable={false}
-                                  style={{
-                                    width: '100%',
-                                    height: '100%',
-                                    objectFit: 'cover',
-                                    display: 'block'
-                                  }}
+                                <BookCoverImg
+                                  coverUrl={coverEntry.displaySrc}
+                                  isbn={classic.isbn}
+                                  title={classic.title}
+                                  author={classic.author}
+                                  accentColor={classic.spineColor}
+                                  width="100%"
+                                  height="100%"
+                                  borderRadius={0}
+                                  showTitleFallback
                                 />
                               )}
                               <div

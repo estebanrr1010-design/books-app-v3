@@ -107,6 +107,7 @@ export interface ResolvedBookData {
   author: string;
   isbn: string;
   coverUrl: string;
+  coverCandidates?: string[];
   coverDataUrl?: string;
   blurb: string;
   pageCount?: number;
@@ -353,29 +354,170 @@ export function upgradeBookCoverUrl(rawUrl?: string): string {
 }
 
 export function isKnownInvalidCoverUrl(url?: string): boolean {
-  return Boolean(url && invalidCoverUrls.has(url));
+  if (!url) return false;
+  return invalidCoverUrls.has(url) || invalidCoverUrls.has(upgradeBookCoverUrl(url));
 }
 
-export function getInstantCoverSrc(book: Pick<SavedBook, 'coverDataUrl' | 'coverUrl'>): string {
-  if (book.coverDataUrl) return book.coverDataUrl;
-  if (!book.coverUrl || invalidCoverUrls.has(book.coverUrl)) return '';
-  const upgraded = upgradeBookCoverUrl(book.coverUrl);
-  return coverDataUrlCache.get(upgraded) || coverDataUrlCache.get(book.coverUrl) || upgraded;
+export function markCoverUrlInvalid(url?: string): void {
+  if (!url || url.startsWith('data:')) return;
+  invalidCoverUrls.add(url);
+  const upgraded = upgradeBookCoverUrl(url);
+  if (upgraded) invalidCoverUrls.add(upgraded);
 }
 
-export async function cacheBookCoverLocally(
-  rawCoverUrl: string,
-  bookId?: number
-): Promise<string | null> {
-  const coverUrl = upgradeBookCoverUrl(rawCoverUrl);
-  if (!coverUrl || invalidCoverUrls.has(coverUrl)) return null;
-  if (coverUrl.startsWith('data:')) return coverUrl;
-  if (coverDataUrlCache.has(coverUrl)) {
-    const hit = coverDataUrlCache.get(coverUrl)!;
-    if (bookId !== undefined) {
-      db.books.update(bookId, { coverDataUrl: hit }).catch(() => {});
+function isBooklandIsbn13(digits: string): boolean {
+  return /^(978|979)\d{10}$/.test(digits);
+}
+
+function expandGoogleCoverVariants(rawUrl?: string): string[] {
+  if (!rawUrl) return [];
+  const cleanHttps = rawUrl
+    .trim()
+    .replace(/^http:\/\//i, 'https://')
+    .replace(/&edge=curl/gi, '')
+    .replace(/\?edge=curl&/gi, '?');
+  const upgraded = upgradeBookCoverUrl(rawUrl);
+  if (upgraded && upgraded !== cleanHttps) {
+    return [upgraded, cleanHttps];
+  }
+  return upgraded ? [upgraded] : [];
+}
+
+export function buildIsbnCoverCandidates(
+  rawIsbn?: string | string[],
+  primaryUrls?: Array<string | undefined>
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushUrl = (u?: string) => {
+    if (!u) return;
+    const trimmed = u.trim();
+    if (!trimmed) return;
+    if (!trimmed.startsWith('data:') && isKnownInvalidCoverUrl(trimmed)) return;
+    if (seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+
+  for (const p of primaryUrls || []) {
+    if (!p) continue;
+    if (p.startsWith('data:')) {
+      pushUrl(p);
+    } else if (p.includes('books.google.') || p.includes('googleapis.com')) {
+      for (const gv of expandGoogleCoverVariants(p)) pushUrl(gv);
+    } else {
+      pushUrl(upgradeBookCoverUrl(p));
     }
-    return hit;
+  }
+
+  const rawList = Array.isArray(rawIsbn) ? rawIsbn : rawIsbn ? [rawIsbn] : [];
+  const allVariants: string[] = [];
+  for (const r of rawList) {
+    for (const v of getIsbnVariants(r)) {
+      if (!allVariants.includes(v)) allVariants.push(v);
+    }
+  }
+
+  const isbn13s = allVariants.filter((v) => isBooklandIsbn13(v));
+  const isbn10s = allVariants.filter((v) => /^\d{9}[\dX]$/.test(v));
+
+  // 1. Casa del Libro High-Res WebP CDN (CORS *, covers Spanish 978-84, 979-13 & major international 978 editions)
+  for (const i13 of isbn13s) {
+    pushUrl(buildCasaDelLibroCoverUrl(i13));
+  }
+  // 2. Amazon Direct ISBN-10 Cover CDN (CORS *, high-res 500px JPEG; 1x1 GIF misses are rejected by >8px dimension check)
+  for (const i10 of isbn10s) {
+    pushUrl(`https://m.media-amazon.com/images/P/${i10}.01._SCLZZZZZZZ_SX500_.jpg`);
+  }
+  // 3. AbeBooks ISBN-13 Cover CDN (CORS *, supports both 978 and 979-13 ISBNs)
+  for (const i13 of isbn13s) {
+    pushUrl(`https://pictures.abebooks.com/isbn/${i13}-us-300.jpg`);
+  }
+  // 4. OpenLibrary ISBN Cover CDN (CORS *, returns 404 on miss with ?default=false)
+  for (const id of isbn13s.length > 0 ? isbn13s : isbn10s) {
+    pushUrl(`https://covers.openlibrary.org/b/isbn/${id}-L.jpg?default=false`);
+  }
+
+  return out;
+}
+
+function probeSingleCoverUrl(url: string, timeoutMs = 2600): Promise<string | null> {
+  if (!url || isKnownInvalidCoverUrl(url)) return Promise.resolve(null);
+  if (url.startsWith('data:') || coverDataUrlCache.has(url) || prewarmedImageElements.has(url)) {
+    return Promise.resolve(url);
+  }
+  if (typeof Image === 'undefined') return Promise.resolve(url);
+
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+    const img = new Image();
+    img.decoding = 'async';
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    img.onload = () => {
+      const nw = img.naturalWidth || img.width;
+      const nh = img.naturalHeight || img.height;
+      // Reject OpenLibrary & Amazon 1x1 blank pixel responses and tiny broken placeholder glyphs
+      if (nw <= 8 || nh <= 8) {
+        markCoverUrlInvalid(url);
+        finish(null);
+        return;
+      }
+      prewarmedImageElements.set(url, img);
+      finish(url);
+    };
+    img.onerror = () => {
+      markCoverUrlInvalid(url);
+      finish(null);
+    };
+    img.src = url;
+  });
+}
+
+export async function probeFirstValidCoverUrl(
+  candidates: string[],
+  timeoutMs = 2600
+): Promise<string> {
+  const clean = candidates.filter((u) => Boolean(u) && !isKnownInvalidCoverUrl(u));
+  if (clean.length === 0) return '';
+  // Launch probes in parallel so fallback candidates are already decoded if candidate[0] 404s
+  const probes = clean.map((u) => probeSingleCoverUrl(u, timeoutMs));
+  for (const p of probes) {
+    const hit = await p;
+    if (hit) return hit;
+  }
+  return '';
+}
+
+export function getInstantCoverSrc(
+  book: Pick<SavedBook, 'coverDataUrl' | 'coverUrl'> & { isbn?: string }
+): string {
+  if (book.coverDataUrl) return book.coverDataUrl;
+  if (book.coverUrl && !isKnownInvalidCoverUrl(book.coverUrl)) {
+    const upgraded = upgradeBookCoverUrl(book.coverUrl);
+    return coverDataUrlCache.get(upgraded) || coverDataUrlCache.get(book.coverUrl) || upgraded;
+  }
+  if (book.isbn) {
+    const fallbackCandidates = buildIsbnCoverCandidates(book.isbn);
+    for (const cand of fallbackCandidates) {
+      if (coverDataUrlCache.has(cand)) return coverDataUrlCache.get(cand)!;
+    }
+    if (fallbackCandidates.length > 0) return fallbackCandidates[0];
+  }
+  return '';
+}
+
+function tryLoadAndCompressSingleCover(rawCoverUrl: string): Promise<string | null> {
+  const coverUrl = upgradeBookCoverUrl(rawCoverUrl);
+  if (!coverUrl || isKnownInvalidCoverUrl(coverUrl)) return Promise.resolve(null);
+  if (coverUrl.startsWith('data:')) return Promise.resolve(coverUrl);
+  if (coverDataUrlCache.has(coverUrl)) {
+    return Promise.resolve(coverDataUrlCache.get(coverUrl)!);
   }
   if (inflightCoverCachePromises.has(coverUrl)) {
     return inflightCoverCachePromises.get(coverUrl)!;
@@ -387,12 +529,10 @@ export async function cacheBookCoverLocally(
     img.onload = () => {
       const nw = img.naturalWidth || img.width;
       const nh = img.naturalHeight || img.height;
-      // OpenLibrary returns a 1x1 blank pixel when an ISBN has no cover; reject it so covers never turn blank/white!
-      if (nw <= 3 || nh <= 3) {
-        invalidCoverUrls.add(coverUrl);
-        if (bookId !== undefined && coverUrl === rawCoverUrl) {
-          db.books.update(bookId, { coverUrl: '', coverDataUrl: undefined }).catch(() => {});
-        }
+      // OpenLibrary & Amazon return a 1x1 blank pixel when an ISBN has no cover; reject it so covers never turn blank!
+      if (nw <= 8 || nh <= 8) {
+        markCoverUrlInvalid(coverUrl);
+        markCoverUrlInvalid(rawCoverUrl);
         resolve(null);
         return;
       }
@@ -414,9 +554,6 @@ export async function cacheBookCoverLocally(
           const dataUrl = cv.toDataURL('image/jpeg', 0.92);
           coverDataUrlCache.set(coverUrl, dataUrl);
           if (rawCoverUrl) coverDataUrlCache.set(rawCoverUrl, dataUrl);
-          if (bookId !== undefined) {
-            db.books.update(bookId, { coverUrl, coverDataUrl: dataUrl }).catch(() => {});
-          }
           resolve(dataUrl);
           return;
         }
@@ -428,20 +565,24 @@ export async function cacheBookCoverLocally(
       resolve(null);
     };
     img.onerror = () => {
-      // Fallback: pre-warm without crossOrigin if server lacked CORS headers
-      if (!prewarmedImageElements.has(coverUrl)) {
-        const plainImg = new Image();
-        plainImg.decoding = 'async';
-        plainImg.onload = () => {
-          if ((plainImg.naturalWidth || 0) <= 3 || (plainImg.naturalHeight || 0) <= 3) {
-            invalidCoverUrls.add(coverUrl);
-          } else {
-            prewarmedImageElements.set(coverUrl, plainImg);
-          }
-        };
-        plainImg.src = coverUrl;
-      }
-      resolve(null);
+      // Fallback: check without crossOrigin in case host simply lacked CORS headers
+      const plainImg = new Image();
+      plainImg.decoding = 'async';
+      plainImg.onload = () => {
+        if ((plainImg.naturalWidth || 0) <= 8 || (plainImg.naturalHeight || 0) <= 8) {
+          markCoverUrlInvalid(coverUrl);
+          markCoverUrlInvalid(rawCoverUrl);
+        } else {
+          prewarmedImageElements.set(coverUrl, plainImg);
+        }
+        resolve(null);
+      };
+      plainImg.onerror = () => {
+        markCoverUrlInvalid(coverUrl);
+        markCoverUrlInvalid(rawCoverUrl);
+        resolve(null);
+      };
+      plainImg.src = coverUrl;
     };
     img.src = coverUrl;
   });
@@ -451,10 +592,43 @@ export async function cacheBookCoverLocally(
   return promise;
 }
 
+export async function cacheBookCoverLocally(
+  rawCoverUrl: string,
+  bookId?: number,
+  isbn?: string,
+  extraCandidates?: string[]
+): Promise<string | null> {
+  const candidates = buildIsbnCoverCandidates(isbn, [rawCoverUrl, ...(extraCandidates || [])]);
+  for (const cand of candidates) {
+    const dataUrl = await tryLoadAndCompressSingleCover(cand);
+    if (dataUrl) {
+      if (rawCoverUrl && cand !== rawCoverUrl) {
+        coverDataUrlCache.set(rawCoverUrl, dataUrl);
+      }
+      if (bookId !== undefined) {
+        db.books.update(bookId, { coverUrl: cand, coverDataUrl: dataUrl }).catch(() => {});
+      }
+      return dataUrl;
+    }
+    if (prewarmedImageElements.has(upgradeBookCoverUrl(cand))) {
+      if (bookId !== undefined && cand !== rawCoverUrl) {
+        db.books.update(bookId, { coverUrl: cand }).catch(() => {});
+      }
+      return null;
+    }
+  }
+
+  // All candidates failed: clear broken coverUrl on saved book so UI never attempts a dead 404 URL again
+  if (bookId !== undefined && rawCoverUrl && isKnownInvalidCoverUrl(rawCoverUrl)) {
+    db.books.update(bookId, { coverUrl: '' }).catch(() => {});
+  }
+  return null;
+}
+
 export function prewarmBookCovers(books: SavedBook[]): void {
   for (const b of books) {
-    if (!b.coverDataUrl && b.coverUrl && !invalidCoverUrls.has(b.coverUrl)) {
-      cacheBookCoverLocally(b.coverUrl, b.id).catch(() => {});
+    if (!b.coverDataUrl && (b.coverUrl || b.isbn)) {
+      cacheBookCoverLocally(b.coverUrl || '', b.id, b.isbn).catch(() => {});
     }
   }
 }
@@ -613,10 +787,45 @@ function mapRawBindingFormat(raw?: string): string | undefined {
 }
 
 function buildCasaDelLibroCoverUrl(ean: string): string {
-  if (!/^\d{13}$/.test(ean)) return '';
-  const last1 = ean.slice(-1);
-  const last2 = ean.slice(-2);
-  return `https://imagessl${last1}.casadellibro.com/a/l/s7/${last2}/${ean}.webp`;
+  const clean = ean.replace(/[^0-9]/g, '');
+  if (!isBooklandIsbn13(clean)) return '';
+  const last1 = clean.slice(-1);
+  const last2 = clean.slice(-2);
+  return `https://imagessl${last1}.casadellibro.com/a/l/s7/${last2}/${clean}.webp`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isValidCasaDelLibroBookItem(it: any): boolean {
+  if (!it || typeof it !== 'object') return false;
+  const pt = String(it.productType || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (
+    pt &&
+    (pt.includes('papeleria') ||
+      pt.includes('merchandising') ||
+      pt.includes('regalo') ||
+      pt.includes('juego') ||
+      pt.includes('juguete') ||
+      pt.includes('audiolibro') ||
+      pt.includes('accesorio') ||
+      (!pt.includes('libro') && !pt.includes('ebook')))
+  ) {
+    return false;
+  }
+  const urlStr = String(it.url || '').toLowerCase();
+  if (
+    urlStr.includes('/papeleria-') ||
+    urlStr.includes('/regalo-') ||
+    urlStr.includes('/audiolibro-')
+  ) {
+    return false;
+  }
+  const ean = String(it.ean || '').replace(/[^0-9X]/gi, '').toUpperCase();
+  const isbn = String(it.isbn || '').replace(/[^0-9X]/gi, '').toUpperCase();
+  return isBooklandIsbn13(ean) || isBooklandIsbn13(isbn) || /^\d{9}[\dX]$/.test(isbn);
 }
 
 const OPENLIBRARY_SEARCH_FIELDS =
@@ -840,14 +1049,14 @@ export async function lookupBookByIsbn(rawIsbn: string): Promise<ResolvedBookDat
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     gbVolumes.find((v: any) => v.volumeInfo?.pageCount || v.volumeInfo?.dimensions) || gbVolumes[0] || null;
 
-  // Match Casa del Libro item strictly by EAN / ISBN / URL so unrelated fuzzy hits are never accepted
+  // Match Casa del Libro item strictly by Bookland EAN / ISBN / URL so stationery or unrelated fuzzy hits are never accepted
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cdlItem: any =
     cdlList
       .flatMap((r) => r?.catalog?.content || [])
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .find((it: any) => {
-        if (!it) return false;
+        if (!isValidCasaDelLibroBookItem(it)) return false;
         const ean = String(it.ean || '').replace(/[^0-9X]/gi, '').toUpperCase();
         const isb = String(it.isbn || '').replace(/[^0-9X]/gi, '').toUpperCase();
         const urlStr = String(it.url || '');
@@ -1039,27 +1248,32 @@ export async function lookupBookByIsbn(rawIsbn: string): Promise<ResolvedBookDat
     }
   }
 
-  let coverUrl = '';
+  // Collect ALL explicit catalog cover URLs + multi-CDN ISBN candidates and probe them so a 404 on one CDN
+  // (e.g. a Casa del Libro pre-order, Google Books 429, or OpenLibrary ?default=false miss) NEVER produces a broken cover!
+  const explicitCatalogCovers: string[] = [];
   if (gbItem?.volumeInfo?.imageLinks) {
-    const primary =
-      gbItem.volumeInfo.imageLinks.extraLarge ||
-      gbItem.volumeInfo.imageLinks.large ||
-      gbItem.volumeInfo.imageLinks.medium ||
-      gbItem.volumeInfo.imageLinks.thumbnail;
-    if (primary) coverUrl = upgradeBookCoverUrl(primary);
-  }
-  if (!coverUrl && cdlItem?.ean) {
-    coverUrl = buildCasaDelLibroCoverUrl(String(cdlItem.ean));
-  }
-  if (!coverUrl && appleItem?.artworkUrl100) {
-    coverUrl = upgradeBookCoverUrl(String(appleItem.artworkUrl100));
-  }
-  if (!coverUrl) {
-    const olCoverId = olEd?.covers?.[0] || olSearchDoc?.cover_i;
-    if (olCoverId && Number(olCoverId) > 0) {
-      coverUrl = `https://covers.openlibrary.org/b/id/${olCoverId}-L.jpg`;
+    const links = gbItem.volumeInfo.imageLinks;
+    for (const rawLink of [links.extraLarge, links.large, links.medium, links.thumbnail]) {
+      if (rawLink) explicitCatalogCovers.push(String(rawLink));
     }
   }
+  if (cdlItem?.ean) {
+    const cdlCover = buildCasaDelLibroCoverUrl(String(cdlItem.ean));
+    if (cdlCover) explicitCatalogCovers.push(cdlCover);
+  }
+  if (appleItem?.artworkUrl100) {
+    explicitCatalogCovers.push(upgradeBookCoverUrl(String(appleItem.artworkUrl100)));
+  }
+  const olCoverId = olEd?.covers?.[0] || olSearchDoc?.cover_i;
+  if (olCoverId && Number(olCoverId) > 0) {
+    explicitCatalogCovers.push(`https://covers.openlibrary.org/b/id/${olCoverId}-L.jpg`);
+  }
+
+  const allIsbnSeeds = [...isbnVariants];
+  if (cdlItem?.ean) allIsbnSeeds.push(String(cdlItem.ean));
+
+  let coverCandidates = buildIsbnCoverCandidates(allIsbnSeeds, explicitCatalogCovers);
+  let coverUrl = await probeFirstValidCoverUrl(coverCandidates, 2500);
 
   let blurb = stripHtmlTags(
     gbItem?.volumeInfo?.description ||
@@ -1071,64 +1285,99 @@ export async function lookupBookByIsbn(rawIsbn: string): Promise<ResolvedBookDat
       ''
   );
 
-  // Stage 2 Cross-Catalog Enrichment: if a print edition (e.g. Spanish 979-13 / 978-84 or biography)
-  // resolved title + author from Casa del Libro / OpenLibrary without synopsis, cover, or page count,
-  // cross-query Apple Books (ES/US) & OpenLibrary by Title + Author to backfill rich synopsis, HD cover & pages!
+  // Stage 2 Cross-Catalog Enrichment: if a print edition resolved title + author without a verified cover,
+  // synopsis, or page count, cross-query Apple Books (ES + US) & OpenLibrary by core Title + Author to backfill!
   if (title !== 'Unknown Title' && (!blurb || !coverUrl || !pageCount)) {
-    const searchPhrase = `${title.split(':')[0]} ${author !== 'Unknown Author' ? author : ''}`.trim();
-    const normTitle = normalizeMatchText(title.split(':')[0]);
+    const coreTitle = title.split(':')[0].split('(')[0].split('[')[0].trim() || title.split(':')[0].trim();
+    const searchPhrase = `${coreTitle} ${author !== 'Unknown Author' ? author : ''}`.trim();
+    const normTitle = normalizeMatchText(coreTitle);
+    const normAuthorLast =
+      author !== 'Unknown Author'
+        ? normalizeMatchText(author.split(',')[0] || '').split(' ').filter(Boolean).slice(-1)[0] || ''
+        : '';
     const isLikelySpanish = primary13.startsWith('97884') || primary13.startsWith('97913') || Boolean(cdlItem);
+    const primaryStore = isLikelySpanish ? 'ES' : 'US';
+    const secondaryStore = isLikelySpanish ? 'US' : 'ES';
 
-    const [appleEnrich, olEnrich] = await Promise.all([
+    const matchesCoreWork = (candidateTitle: string, candidateAuthor: string): boolean => {
+      const ct = normalizeMatchText(candidateTitle.split(':')[0].split('(')[0].split('[')[0]);
+      if (!ct || !normTitle) return false;
+      const titleMatch =
+        normTitle.length <= 3
+          ? ct === normTitle
+          : ct.includes(normTitle) || normTitle.includes(ct);
+      if (!titleMatch) return false;
+      if (normTitle.length <= 4 && normAuthorLast) {
+        return normalizeMatchText(candidateAuthor).includes(normAuthorLast);
+      }
+      return true;
+    };
+
+    const [applePrimary, appleSecondary, olEnrich] = await Promise.all([
       !blurb || !coverUrl
         ? fetchJsonWithTimeout(
             `https://itunes.apple.com/search?term=${encodeURIComponent(
               searchPhrase
-            )}&media=ebook&country=${isLikelySpanish ? 'ES' : 'US'}&limit=4`,
-            4000
+            )}&media=ebook&country=${primaryStore}&limit=5`,
+            3800
+          )
+        : Promise.resolve(null),
+      !coverUrl
+        ? fetchJsonWithTimeout(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(
+              searchPhrase
+            )}&media=ebook&country=${secondaryStore}&limit=5`,
+            3800
           )
         : Promise.resolve(null),
       !pageCount || !coverUrl
         ? fetchJsonWithTimeout(
             `https://openlibrary.org/search.json?q=${encodeURIComponent(
               searchPhrase
-            )}&fields=${OPENLIBRARY_SEARCH_FIELDS}&limit=4`,
-            4000
+            )}&fields=${OPENLIBRARY_SEARCH_FIELDS}&limit=5`,
+            3800
           )
         : Promise.resolve(null)
     ]);
 
+    const stage2CoverUrls: string[] = [];
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const matchedApple = (appleEnrich?.results || []).find((r: any) => {
-      const rt = normalizeMatchText(String(r?.trackName || r?.trackCensoredName || ''));
-      return rt && (rt.includes(normTitle) || normTitle.includes(rt));
-    });
-    if (matchedApple) {
-      if (!blurb && matchedApple.description) {
-        blurb = stripHtmlTags(matchedApple.description);
+    for (const r of [...(applePrimary?.results || []), ...(appleSecondary?.results || [])] as any[]) {
+      const rawCandTitle = String(r?.trackName || r?.trackCensoredName || '');
+      const rawCandAuthor = String(r?.artistName || '');
+      if (!matchesCoreWork(rawCandTitle, rawCandAuthor)) continue;
+      if (!blurb && r.description) {
+        blurb = stripHtmlTags(r.description);
       }
-      if (!coverUrl && matchedApple.artworkUrl100) {
-        coverUrl = upgradeBookCoverUrl(String(matchedApple.artworkUrl100));
+      if (r.artworkUrl100) {
+        stage2CoverUrls.push(upgradeBookCoverUrl(String(r.artworkUrl100)));
       }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const matchedOl = (olEnrich?.docs || []).find((d: any) => {
-      const dt = normalizeMatchText(String(d?.title || ''));
-      return dt && (dt.includes(normTitle) || normTitle.includes(dt));
-    });
-    if (matchedOl) {
-      if (!pageCount && matchedOl.number_of_pages_median && Number(matchedOl.number_of_pages_median) > 0) {
-        pageCount = Number(matchedOl.number_of_pages_median);
+    for (const d of (olEnrich?.docs || []) as any[]) {
+      const rawCandTitle = String(d?.title || '');
+      const rawCandAuthor = Array.isArray(d?.author_name) ? d.author_name.join(' ') : '';
+      if (!matchesCoreWork(rawCandTitle, rawCandAuthor)) continue;
+      if (!pageCount && d.number_of_pages_median && Number(d.number_of_pages_median) > 0) {
+        pageCount = Number(d.number_of_pages_median);
       }
-      if (!coverUrl && matchedOl.cover_i) {
-        coverUrl = `https://covers.openlibrary.org/b/id/${matchedOl.cover_i}-L.jpg`;
+      if (d.cover_i && Number(d.cover_i) > 0) {
+        stage2CoverUrls.push(`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`);
       }
     }
-  }
 
-  if (!coverUrl) {
-    coverUrl = `https://covers.openlibrary.org/b/isbn/${primary13}-L.jpg?default=false`;
+    if (!coverUrl && stage2CoverUrls.length > 0) {
+      coverUrl = await probeFirstValidCoverUrl(stage2CoverUrls, 2500);
+    }
+    if (stage2CoverUrls.length > 0) {
+      coverCandidates = buildIsbnCoverCandidates(allIsbnSeeds, [
+        ...(coverUrl ? [coverUrl] : []),
+        ...explicitCatalogCovers,
+        ...stage2CoverUrls
+      ]);
+    }
   }
 
   return {
@@ -1136,6 +1385,7 @@ export async function lookupBookByIsbn(rawIsbn: string): Promise<ResolvedBookDat
     author,
     isbn: primary13,
     coverUrl,
+    coverCandidates,
     blurb,
     pageCount,
     format,
@@ -1148,52 +1398,133 @@ export async function lookupBookByIsbn(rawIsbn: string): Promise<ResolvedBookDat
 export async function searchBooksByQuery(query: string): Promise<ResolvedBookData[]> {
   const q = query.trim();
   if (!q) return [];
+  const normQuery = normalizeMatchText(q);
+  const queryTokens = normQuery.split(' ').filter((t) => t.length >= 2);
 
-  // Multi-source search across Google Books, Casa del Libro (Spanish + translations + biographies),
+  // Multi-source search across Google Books, Casa del Libro (filtered strictly to real 978/979 books, excluding stationery/pens!),
   // Apple Books (ES + US, immune to Google 429 rate limits!), and OpenLibrary!
   const [gbData, cdlData, appleEsData, appleUsData, olData] = await Promise.all([
     fetchJsonWithTimeout(
-      `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=6`,
+      `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&printType=books&maxResults=8`,
       5000
     ),
     fetchJsonWithTimeout(
       `https://api.empathy.co/search/v1/query/cdl/search?query=${encodeURIComponent(
         q
-      )}&lang=es&rows=5&start=0&origin=search_box%3Anone&scope=desktop&currency=EUR&store=ES`,
+      )}&lang=es&rows=16&start=0&origin=search_box%3Anone&scope=desktop&currency=EUR&store=ES`,
       5000
     ),
     fetchJsonWithTimeout(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&country=ES&limit=5`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&country=ES&limit=6`,
       5000
     ),
     fetchJsonWithTimeout(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&country=US&limit=5`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=ebook&country=US&limit=6`,
       5000
     ),
     fetchJsonWithTimeout(
       `https://openlibrary.org/search.json?q=${encodeURIComponent(
         q
-      )}&fields=${OPENLIBRARY_SEARCH_FIELDS}&limit=5`,
+      )}&fields=${OPENLIBRARY_SEARCH_FIELDS}&limit=8`,
       5000
     )
   ]);
 
-  const results: ResolvedBookData[] = [];
-  const seenKeys = new Set<string>();
+  interface MergedSearchBook {
+    title: string;
+    author: string;
+    isbns: string[];
+    explicitCovers: string[];
+    blurb: string;
+    pageCount?: number;
+    format?: string;
+    sourceCount: number;
+    hasGuaranteedCover: boolean;
+    firstSeenOrder: number;
+  }
 
-  const pushUnique = (item: ResolvedBookData) => {
-    if (!item.title || item.title === 'Unknown Title') return;
-    const dedupeKey = `${normalizeMatchText(item.title.split(':')[0])}::${normalizeMatchText(
-      item.author.split(',')[0] || ''
-    )}`;
-    if (seenKeys.has(dedupeKey)) return;
-    seenKeys.add(dedupeKey);
-    results.push(item);
+  const mergedMap = new Map<string, MergedSearchBook>();
+  let orderCounter = 0;
+
+  const upsertCandidate = (input: {
+    title: string;
+    author: string;
+    isbn?: string;
+    explicitCover?: string;
+    guaranteedCover?: boolean;
+    blurb?: string;
+    pageCount?: number;
+    format?: string;
+  }) => {
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle || cleanTitle === 'Unknown Title') return;
+    const cleanAuthor = (input.author || 'Unknown Author').trim() || 'Unknown Author';
+    const normBaseTitle = normalizeMatchText(cleanTitle.split(':')[0].split('(')[0]);
+    if (!normBaseTitle) return;
+    const normFirstAuthor =
+      cleanAuthor === 'Unknown Author'
+        ? ''
+        : normalizeMatchText(cleanAuthor.split(',')[0] || '');
+
+    // Match existing entry even if one catalog omitted author and another supplied it
+    let dedupeKey = `${normBaseTitle}::${normFirstAuthor}`;
+    if (!mergedMap.has(dedupeKey)) {
+      for (const [existingKey, existingVal] of mergedMap.entries()) {
+        const [exTitle, exAuthor] = existingKey.split('::');
+        if (exTitle === normBaseTitle && (!exAuthor || !normFirstAuthor || exAuthor === normFirstAuthor)) {
+          dedupeKey = existingKey;
+          if (!exAuthor && normFirstAuthor && existingVal.author === 'Unknown Author') {
+            existingVal.author = cleanAuthor;
+          }
+          break;
+        }
+      }
+    }
+
+    let entry = mergedMap.get(dedupeKey);
+    if (!entry) {
+      entry = {
+        title: cleanTitle,
+        author: cleanAuthor,
+        isbns: [],
+        explicitCovers: [],
+        blurb: input.blurb || '',
+        pageCount: input.pageCount,
+        format: input.format,
+        sourceCount: 0,
+        hasGuaranteedCover: false,
+        firstSeenOrder: orderCounter++
+      };
+      mergedMap.set(dedupeKey, entry);
+    }
+
+    entry.sourceCount += 1;
+    if (entry.author === 'Unknown Author' && cleanAuthor !== 'Unknown Author') {
+      entry.author = cleanAuthor;
+    }
+    if (input.isbn) {
+      const cleanIsbn = input.isbn.replace(/[^0-9X]/gi, '').toUpperCase();
+      if (cleanIsbn && !entry.isbns.includes(cleanIsbn)) {
+        entry.isbns.push(cleanIsbn);
+      }
+    }
+    if (input.explicitCover) {
+      if (input.guaranteedCover) {
+        entry.explicitCovers.unshift(input.explicitCover);
+        entry.hasGuaranteedCover = true;
+      } else if (!entry.explicitCovers.includes(input.explicitCover)) {
+        entry.explicitCovers.push(input.explicitCover);
+      }
+    }
+    if (!entry.blurb && input.blurb) entry.blurb = input.blurb;
+    if (!entry.pageCount && input.pageCount && input.pageCount > 0) entry.pageCount = input.pageCount;
+    if (!entry.format && input.format) entry.format = input.format;
   };
 
+  // 1. Google Books (when not 429-throttled)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const item of gbData?.items || [] as any[]) {
-    const info = item.volumeInfo || {};
+  for (const item of (gbData?.items || []) as any[]) {
+    const info = item?.volumeInfo || {};
     const identifiers: Array<{ type: string; identifier: string }> = info.industryIdentifiers || [];
     const isbn13 = identifiers.find((i) => i.type === 'ISBN_13')?.identifier;
     const isbn10 = identifiers.find((i) => i.type === 'ISBN_10')?.identifier;
@@ -1202,72 +1533,127 @@ export async function searchBooksByQuery(query: string): Promise<ResolvedBookDat
       info.imageLinks?.large ||
       info.imageLinks?.medium ||
       info.imageLinks?.thumbnail ||
-      (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : '');
+      '';
 
-    pushUnique({
+    upsertCandidate({
       title: info.subtitle ? `${info.title}: ${info.subtitle}` : info.title || 'Unknown Title',
       author: info.authors?.length ? info.authors.join(', ') : 'Unknown Author',
       isbn,
-      coverUrl: upgradeBookCoverUrl(img),
+      explicitCover: img || undefined,
+      guaranteedCover: Boolean(img),
       blurb: stripHtmlTags(info.description || ''),
       pageCount: info.pageCount && Number(info.pageCount) > 0 ? Number(info.pageCount) : undefined,
       format: mapRawBindingFormat(info.printType)
     });
   }
 
+  // 2. OpenLibrary Works Search (high-authority work ranking + guaranteed cover_i archive JPEGs!)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const it of cdlData?.catalog?.content || [] as any[]) {
-    const ean = String(it?.ean || '').trim();
+  for (const doc of (olData?.docs || []) as any[]) {
+    const rawIsbns: string[] = Array.isArray(doc?.isbn) ? doc.isbn.map(String) : [];
+    const preferredIsbn =
+      rawIsbns.find((v) => /^(978|979)\d{10}$/.test(v.replace(/[^0-9]/g, ''))) ||
+      rawIsbns[0] ||
+      '';
+    const explicitCover =
+      doc?.cover_i && Number(doc.cover_i) > 0
+        ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`
+        : undefined;
+
+    upsertCandidate({
+      title: String(doc?.title || 'Unknown Title').trim(),
+      author: Array.isArray(doc?.author_name) ? doc.author_name.join(', ') : 'Unknown Author',
+      isbn: preferredIsbn,
+      explicitCover,
+      guaranteedCover: Boolean(explicitCover),
+      pageCount:
+        doc?.number_of_pages_median && Number(doc.number_of_pages_median) > 0
+          ? Number(doc.number_of_pages_median)
+          : undefined
+    });
+  }
+
+  // 3. Apple Books (US & ES stores — guaranteed 900x900 mzstatic covers with CORS * and full synopses)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const it of [...(appleUsData?.results || []), ...(appleEsData?.results || [])] as any[]) {
+    const art = it?.artworkUrl100 ? upgradeBookCoverUrl(String(it.artworkUrl100)) : undefined;
+    upsertCandidate({
+      title: String(it?.trackName || it?.trackCensoredName || 'Unknown Title').trim(),
+      author: String(it?.artistName || 'Unknown Author').trim(),
+      explicitCover: art,
+      guaranteedCover: Boolean(art),
+      blurb: stripHtmlTags(it?.description || '')
+    });
+  }
+
+  // 4. Casa del Libro (Spanish print editions — strictly filtered to real 978/979 books, excluding stationery/pens!)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const it of (cdlData?.catalog?.content || []) as any[]) {
+    if (!isValidCasaDelLibroBookItem(it)) continue;
+    const ean = String(it?.ean || '').replace(/[^0-9]/g, '');
     const author =
       (it?.author1 && String(it.author1).trim()) ||
       (Array.isArray(it?.authors) && it.authors[0] ? String(it.authors[0]).trim() : 'Unknown Author');
-    pushUnique({
+    const isPreorder = String(it?.availability || '').toLowerCase().includes('preventa');
+    const cdlCover = !isPreorder && ean ? buildCasaDelLibroCoverUrl(ean) : undefined;
+
+    upsertCandidate({
       title: String(it?.name || 'Unknown Title').trim(),
       author,
       isbn: ean || String(it?.isbn || '').trim(),
-      coverUrl: ean ? buildCasaDelLibroCoverUrl(ean) : '',
-      blurb: '',
-      pageCount: undefined,
+      explicitCover: cdlCover,
+      guaranteedCover: false,
       format: mapRawBindingFormat(it?.encuadernation)
     });
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const it of [...(appleEsData?.results || []), ...(appleUsData?.results || [])] as any[]) {
-    pushUnique({
-      title: String(it?.trackName || it?.trackCensoredName || 'Unknown Title').trim(),
-      author: String(it?.artistName || 'Unknown Author').trim(),
-      isbn: '',
-      coverUrl: it?.artworkUrl100 ? upgradeBookCoverUrl(String(it.artworkUrl100)) : '',
-      blurb: stripHtmlTags(it?.description || ''),
-      pageCount: undefined,
-      format: undefined
-    });
-  }
+  // Score & rank merged book candidates by query relevance, author quality, and cover reliability
+  const scored = Array.from(mergedMap.values()).map((entry) => {
+    const normTitle = normalizeMatchText(entry.title);
+    const normAuthor = entry.author === 'Unknown Author' ? '' : normalizeMatchText(entry.author);
+    const combined = `${normTitle} ${normAuthor}`.trim();
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const doc of olData?.docs || [] as any[]) {
-    const isbn = Array.isArray(doc?.isbn) ? String(doc.isbn[0] || '') : '';
-    const coverUrl = doc?.cover_i
-      ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`
-      : isbn
-      ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`
-      : '';
-    pushUnique({
-      title: String(doc?.title || 'Unknown Title').trim(),
-      author: Array.isArray(doc?.author_name) ? doc.author_name.join(', ') : 'Unknown Author',
-      isbn,
-      coverUrl,
-      blurb: '',
-      pageCount:
-        doc?.number_of_pages_median && Number(doc.number_of_pages_median) > 0
-          ? Number(doc.number_of_pages_median)
-          : undefined,
-      format: undefined
-    });
-  }
+    let score = 0;
+    if (normTitle === normQuery) score += 60;
+    else if (normTitle.startsWith(normQuery)) score += 42;
+    else if (normTitle.includes(normQuery)) score += 26;
 
-  return results.slice(0, 10);
+    if (queryTokens.length > 0) {
+      let matchedTokens = 0;
+      for (const tok of queryTokens) {
+        if (combined.includes(tok)) matchedTokens += 1;
+      }
+      score += (matchedTokens / queryTokens.length) * 28;
+    }
+
+    if (entry.author !== 'Unknown Author') score += 16;
+    else score -= 18;
+
+    if (entry.hasGuaranteedCover) score += 18;
+    if (entry.pageCount) score += 8;
+    if (entry.isbns.length > 0) score += 6;
+    score += Math.min(18, (entry.sourceCount - 1) * 9);
+    score -= entry.firstSeenOrder * 0.35;
+
+    const coverCandidates = buildIsbnCoverCandidates(entry.isbns, entry.explicitCovers);
+    const primaryIsbn =
+      entry.isbns.find((v) => isBooklandIsbn13(v)) || entry.isbns[0] || '';
+
+    const resolved: ResolvedBookData = {
+      title: entry.title,
+      author: entry.author,
+      isbn: primaryIsbn,
+      coverUrl: coverCandidates[0] || '',
+      coverCandidates,
+      blurb: entry.blurb,
+      pageCount: entry.pageCount,
+      format: entry.format
+    };
+    return { resolved, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 10).map((s) => s.resolved);
 }
 
 const backfilledBookIdsInSession = new Set<number>();
@@ -1289,10 +1675,19 @@ export function backfillMissingBookDimensions(books: SavedBook[]): void {
       // ignore
     }
     const isSpanishIsbn = clean.startsWith('97884') || clean.startsWith('97913');
-    if (b.customHeight && b.customDepth && b.customThickness && b.pageCount !== 320 && !isSpanishIsbn) {
+    const needsMissingCover = !b.coverDataUrl && (!b.coverUrl || isKnownInvalidCoverUrl(b.coverUrl));
+    if (
+      !needsMissingCover &&
+      b.customHeight &&
+      b.customDepth &&
+      b.customThickness &&
+      b.pageCount !== 320 &&
+      !isSpanishIsbn
+    ) {
       return false;
     }
     return (
+      needsMissingCover ||
       !b.customHeight ||
       !b.customThickness ||
       b.pageCount === 320 ||
@@ -1315,6 +1710,9 @@ export function backfillMissingBookDimensions(books: SavedBook[]): void {
         if (!resolved) continue;
 
         const patch: Partial<SavedBook> = {};
+        if ((!b.coverDataUrl && (!b.coverUrl || isKnownInvalidCoverUrl(b.coverUrl))) && resolved.coverUrl) {
+          patch.coverUrl = resolved.coverUrl;
+        }
         if ((!b.customHeight || isSpanishIsbn) && resolved.customHeight) {
           patch.customHeight = resolved.customHeight;
         }
@@ -1334,6 +1732,9 @@ export function backfillMissingBookDimensions(books: SavedBook[]): void {
 
         if (Object.keys(patch).length > 0) {
           await db.books.update(b.id, patch).catch(() => {});
+        }
+        if (patch.coverUrl) {
+          cacheBookCoverLocally(patch.coverUrl, b.id, b.isbn, resolved.coverCandidates).catch(() => {});
         }
         if (resolved.customHeight || resolved.pageCount) {
           try {

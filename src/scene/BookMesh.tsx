@@ -5,11 +5,13 @@ import type { BookPageEntry, SavedBook } from '../db';
 import {
   SHELF_HEIGHT_GAP,
   SHELF_THICKNESS,
+  buildIsbnCoverCandidates,
   getBookDimensions,
   extractRichCoverColor,
   cacheBookCoverLocally,
   getInstantCoverSrc,
   isKnownInvalidCoverUrl,
+  markCoverUrlInvalid,
   upgradeBookCoverUrl
 } from '../books/bookUtils';
 import {
@@ -302,10 +304,10 @@ export const BookMesh = React.memo(function BookMesh({
   }, [isPlacing, isEditingOrAdding, hasSelection, isSelected, sceneInteractionRef]);
 
   useEffect(() => {
-    if (!book.coverDataUrl && book.coverUrl) {
-      cacheBookCoverLocally(book.coverUrl, book.id).catch(() => {});
+    if (!book.coverDataUrl && (book.coverUrl || book.isbn)) {
+      cacheBookCoverLocally(book.coverUrl || '', book.id, book.isbn).catch(() => {});
     }
-  }, [book.coverUrl, book.coverDataUrl, book.id]);
+  }, [book.coverUrl, book.coverDataUrl, book.isbn, book.id]);
 
   useEffect(() => {
     if (book.extractedColor) {
@@ -452,7 +454,9 @@ export const BookMesh = React.memo(function BookMesh({
       null;
 
     const hasValidCoverSource = Boolean(
-      book.coverDataUrl || (book.coverUrl && !isKnownInvalidCoverUrl(book.coverUrl))
+      book.coverDataUrl ||
+        (book.coverUrl && !isKnownInvalidCoverUrl(book.coverUrl)) ||
+        (book.isbn && buildIsbnCoverCandidates(book.isbn).length > 0)
     );
 
     let initialFrontTex: THREE.Texture;
@@ -603,23 +607,29 @@ export const BookMesh = React.memo(function BookMesh({
     };
   }, [book.spineUrl, materialBundle]);
 
-  // StrictMode-safe async HD texture loader for book coverUrl / coverDataUrl (auto-upgrades legacy low-res zoom=1 / -M.jpg covers!)
+  // StrictMode-safe async HD texture loader with multi-CDN ISBN fallback cascade for book coverUrl / coverDataUrl
   useEffect(() => {
     const instantSrc = getInstantCoverSrc({
       coverDataUrl: book.coverDataUrl,
-      coverUrl: book.coverUrl
+      coverUrl: book.coverUrl,
+      isbn: book.isbn
     });
     const hdRemoteUrl =
       book.coverUrl && !isKnownInvalidCoverUrl(book.coverUrl)
         ? upgradeBookCoverUrl(book.coverUrl)
         : '';
+    const allCandidates = buildIsbnCoverCandidates(book.isbn, [
+      instantSrc,
+      hdRemoteUrl,
+      book.coverUrl
+    ]);
     const canUpgradeLegacyThumb =
       Boolean(hdRemoteUrl) &&
       Boolean(book.coverUrl) &&
       hdRemoteUrl !== book.coverUrl &&
       !persistentCoverTexCache.has(hdRemoteUrl);
 
-    if (!instantSrc && !hdRemoteUrl) return;
+    if (allCandidates.length === 0) return;
 
     const existingHd = hdRemoteUrl ? persistentCoverTexCache.get(hdRemoteUrl) : undefined;
     if (existingHd) {
@@ -632,7 +642,7 @@ export const BookMesh = React.memo(function BookMesh({
     }
 
     const existingInstant =
-      (instantSrc && persistentCoverTexCache.get(instantSrc)) ||
+      allCandidates.map((c) => persistentCoverTexCache.get(c)).find(Boolean) ||
       (book.coverUrl ? persistentCoverTexCache.get(book.coverUrl) : undefined);
 
     if (existingInstant && materialBundle.frontMat.map !== existingInstant) {
@@ -663,8 +673,44 @@ export const BookMesh = React.memo(function BookMesh({
       }
     };
 
-    const loadTexFromSrc = (src: string, cacheKeys: string[], isHdUpgrade: boolean) => {
-      if (!src) return;
+    const applyDecodedImageAsTexture = (
+      img: HTMLImageElement,
+      src: string,
+      cacheKeys: string[],
+      shouldPersistCover: boolean
+    ) => {
+      const tier = getGlobalActiveQualityTier();
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = tier === 'low' ? 2 : tier === 'balanced' ? 4 : 16;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      for (const k of cacheKeys) {
+        if (k) persistentCoverTexCache.set(k, tex);
+      }
+      if (shouldPersistCover && book.id !== undefined && !src.startsWith('data:')) {
+        cacheBookCoverLocally(src, book.id, book.isbn).catch(() => {});
+      }
+      if (alive) {
+        materialBundle.frontMat.color.set('#ffffff');
+        materialBundle.frontMat.map = tex;
+        materialBundle.frontMat.needsUpdate = true;
+      }
+    };
+
+    const tryCandidateAt = (idx: number) => {
+      if (!alive) return;
+      if (idx >= allCandidates.length) {
+        applyProceduralFallbackIfNeeded();
+        return;
+      }
+      const src = allCandidates[idx];
+      if (!src || (!src.startsWith('data:') && isKnownInvalidCoverUrl(src))) {
+        tryCandidateAt(idx + 1);
+        return;
+      }
+
       const img = new Image();
       if (!src.startsWith('data:')) {
         img.crossOrigin = 'Anonymous';
@@ -672,48 +718,39 @@ export const BookMesh = React.memo(function BookMesh({
       img.onload = () => {
         const nw = img.naturalWidth || img.width;
         const nh = img.naturalHeight || img.height;
-        if (nw <= 3 || nh <= 3) {
-          if (!isHdUpgrade) applyProceduralFallbackIfNeeded();
+        if (!src.startsWith('data:') && (nw <= 8 || nh <= 8)) {
+          markCoverUrlInvalid(src);
+          tryCandidateAt(idx + 1);
           return;
         }
-        // Reject tiny fallback if we already have a sharper texture applied
-        if (isHdUpgrade && nw < 260 && existingInstant) return;
-
-        const tier = getGlobalActiveQualityTier();
-        const tex = new THREE.Texture(img);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = tier === 'low' ? 2 : tier === 'balanced' ? 4 : 16;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        for (const k of cacheKeys) {
-          if (k) persistentCoverTexCache.set(k, tex);
-        }
-        if (isHdUpgrade && book.id !== undefined) {
-          cacheBookCoverLocally(src, book.id).catch(() => {});
-        }
-        if (alive) {
-          materialBundle.frontMat.color.set('#ffffff');
-          materialBundle.frontMat.map = tex;
-          materialBundle.frontMat.needsUpdate = true;
-        }
+        applyDecodedImageAsTexture(
+          img,
+          src,
+          [src, idx === 0 ? book.coverDataUrl || '' : '', idx === 0 && !canUpgradeLegacyThumb ? book.coverUrl || '' : ''],
+          idx > 0 || !book.coverDataUrl
+        );
       };
       img.onerror = () => {
-        if (!isHdUpgrade) applyProceduralFallbackIfNeeded();
+        markCoverUrlInvalid(src);
+        tryCandidateAt(idx + 1);
       };
       img.src = src;
     };
 
-    if (!existingInstant && instantSrc) {
-      loadTexFromSrc(
-        instantSrc,
-        [instantSrc, book.coverDataUrl || '', !canUpgradeLegacyThumb ? book.coverUrl || '' : ''],
-        false
-      );
+    if (!existingInstant) {
+      tryCandidateAt(0);
     }
 
     if (canUpgradeLegacyThumb && hdRemoteUrl) {
-      loadTexFromSrc(hdRemoteUrl, [hdRemoteUrl, book.coverUrl || ''], true);
+      const hdImg = new Image();
+      hdImg.crossOrigin = 'Anonymous';
+      hdImg.onload = () => {
+        const nw = hdImg.naturalWidth || hdImg.width;
+        const nh = hdImg.naturalHeight || hdImg.height;
+        if (nw <= 8 || nh <= 8 || (nw < 260 && existingInstant)) return;
+        applyDecodedImageAsTexture(hdImg, hdRemoteUrl, [hdRemoteUrl, book.coverUrl || ''], true);
+      };
+      hdImg.src = hdRemoteUrl;
     }
 
     return () => {
@@ -723,6 +760,7 @@ export const BookMesh = React.memo(function BookMesh({
     book.id,
     book.title,
     book.author,
+    book.isbn,
     book.coverUrl,
     book.coverDataUrl,
     activeBaseColor,

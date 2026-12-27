@@ -13,7 +13,6 @@ import {
   getBookDimensions,
   getBookHue,
   getFoilColors,
-  getInstantCoverSrc,
   prewarmBookCovers
 } from '../books/bookUtils';
 import type {
@@ -30,6 +29,7 @@ import {
 import { getHigThemeTokens } from '../styles/higTheme';
 import {
   AppLogoBadge,
+  BookCoverImg,
   HigCloseButton,
   HigPullDownSelect,
   IconBell,
@@ -857,8 +857,9 @@ export function ReadingRoomView({
                 5,
                 Math.min(16, Math.round((book.pageCount || 300) / 58))
               );
-              const instantCover =
-                book.id !== undefined && failedCoverIds[book.id] ? '' : getInstantCoverSrc(book);
+              const hasAnyCoverSource =
+                !(book.id !== undefined && failedCoverIds[book.id]) &&
+                Boolean(book.coverDataUrl || book.coverUrl || book.isbn);
 
               return (
                 <div
@@ -904,22 +905,23 @@ export function ReadingRoomView({
                           overflow: 'hidden'
                         }}
                       >
-                        {instantCover ? (
-                          <img
-                            src={instantCover}
-                            alt={book.title}
-                            decoding="async"
+                        {hasAnyCoverSource ? (
+                          <BookCoverImg
+                            coverDataUrl={book.coverDataUrl}
+                            coverUrl={book.coverUrl}
+                            isbn={book.isbn}
+                            title={book.title}
+                            author={book.author}
+                            accentColor={spineColor}
+                            isLight={isLight}
+                            width="100%"
+                            height="100%"
+                            borderRadius={0}
                             loading={cardIdx < 16 ? 'eager' : 'lazy'}
-                            onError={() => {
+                            onAllFailed={() => {
                               if (book.id !== undefined) {
                                 setFailedCoverIds((prev) => ({ ...prev, [book.id!]: true }));
                               }
-                            }}
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              objectFit: 'cover',
-                              display: 'block'
                             }}
                           />
                         ) : (
@@ -1597,46 +1599,26 @@ export function ReadingRoomView({
                           flex: isMobile ? 'none' : '1 1 280px'
                         }}
                       >
-                        {getInstantCoverSrc(activeSpectrumBook) ? (
-                          <img
-                            src={getInstantCoverSrc(activeSpectrumBook)}
-                            alt={activeSpectrumBook.title}
-                            decoding="async"
-                            style={{
-                              width: isMobile ? 66 : 72,
-                              height: isMobile ? 98 : 108,
-                              objectFit: 'cover',
-                              borderRadius: 8,
-                              flexShrink: 0,
-                              boxShadow: '0 6px 16px rgba(0, 0, 0, 0.28)'
-                            }}
-                          />
-                        ) : (
-                          <div
-                            style={{
-                              width: isMobile ? 66 : 72,
-                              height: isMobile ? 98 : 108,
-                              borderRadius: 8,
-                              background:
-                                activeSpectrumBook.extractedColor ||
-                                activeSpectrumBook.color ||
-                                '#4a372c',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: '#f5f0e8',
-                              fontSize: 11,
-                              fontWeight: 700,
-                              textAlign: 'center',
-                              padding: 6,
-                              flexShrink: 0,
-                              boxSizing: 'border-box',
-                              boxShadow: '0 6px 16px rgba(0, 0, 0, 0.28)'
-                            }}
-                          >
-                            {activeSpectrumBook.title.split(' ').slice(0, 3).join(' ')}
-                          </div>
-                        )}
+                        <BookCoverImg
+                          coverDataUrl={activeSpectrumBook.coverDataUrl}
+                          coverUrl={activeSpectrumBook.coverUrl}
+                          isbn={activeSpectrumBook.isbn}
+                          title={activeSpectrumBook.title}
+                          author={activeSpectrumBook.author}
+                          accentColor={
+                            activeSpectrumBook.extractedColor ||
+                            activeSpectrumBook.color ||
+                            '#4a372c'
+                          }
+                          isLight={isLight}
+                          width={isMobile ? 66 : 72}
+                          height={isMobile ? 98 : 108}
+                          borderRadius={8}
+                          showTitleFallback
+                          style={{
+                            boxShadow: '0 6px 16px rgba(0, 0, 0, 0.28)'
+                          }}
+                        />
 
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div
@@ -2365,20 +2347,18 @@ export function ReadingRoomView({
                             minWidth: 0
                           }}
                         >
-                          {getInstantCoverSrc(sourceBook) && (
-                            <img
-                              src={getInstantCoverSrc(sourceBook)}
-                              alt=""
-                              decoding="async"
-                              style={{
-                                width: 30,
-                                height: 44,
-                                objectFit: 'cover',
-                                borderRadius: 5,
-                                flexShrink: 0
-                              }}
-                            />
-                          )}
+                          <BookCoverImg
+                            coverDataUrl={sourceBook.coverDataUrl}
+                            coverUrl={sourceBook.coverUrl}
+                            isbn={sourceBook.isbn}
+                            title={sourceBook.title}
+                            author={sourceBook.author}
+                            accentColor={sourceBook.extractedColor || sourceBook.color || '#4a372c'}
+                            isLight={isLight}
+                            width={30}
+                            height={44}
+                            borderRadius={5}
+                          />
                           <div style={{ overflow: 'hidden' }}>
                             <div
                               style={{

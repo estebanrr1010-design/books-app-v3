@@ -682,8 +682,8 @@ export async function fireLocalSystemNotification(
     if (reg && 'showNotification' in reg) {
       await reg.showNotification(title, {
         body,
-        icon: './icon-192.png?v=3.5.5',
-        badge: './icon-192.png?v=3.5.5',
+        icon: './icon-192.png?v=3.5.6',
+        badge: './icon-192.png?v=3.5.6',
         tag,
         data: {
           url: targetUrl,
@@ -692,7 +692,7 @@ export async function fireLocalSystemNotification(
       });
       return;
     }
-    new Notification(title, { body, icon: './icon-192.png?v=3.5.5', tag });
+    new Notification(title, { body, icon: './icon-192.png?v=3.5.6', tag });
   } catch {
     // ignore if platform blocks foreground Notification constructor
   }

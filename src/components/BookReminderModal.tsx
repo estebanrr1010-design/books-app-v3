@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import type { SavedBook } from '../db';
-import { getInstantCoverSrc } from '../books/bookUtils';
 import {
   formatLocalDateKey,
   shiftLocalDateKey,
@@ -8,6 +7,7 @@ import {
   type BookReminderScheduleType
 } from '../notifications/notificationManager';
 import {
+  BookCoverImg,
   HigCloseButton,
   HigSwipeSheet,
   HigSwitch,
@@ -294,25 +294,21 @@ function BookReminderModalInner({
                 border: '1px solid rgba(var(--lg-ink), 0.10)'
               }}
             >
-              <div
+              <BookCoverImg
+                coverDataUrl={selectedBook.coverDataUrl}
+                coverUrl={selectedBook.coverUrl}
+                isbn={selectedBook.isbn}
+                title={selectedBook.title}
+                author={selectedBook.author}
+                accentColor={selectedBook.extractedColor || selectedBook.color || '#6e4f35'}
+                isLight={isLight}
+                width={26}
+                height={38}
+                borderRadius={5}
                 style={{
-                  width: 26,
-                  height: 38,
-                  borderRadius: 5,
-                  overflow: 'hidden',
-                  flexShrink: 0,
-                  background: selectedBook.extractedColor || selectedBook.color || '#6e4f35',
                   border: '1px solid rgba(var(--lg-ink), 0.18)'
                 }}
-              >
-                {(getInstantCoverSrc(selectedBook) || selectedBook.coverUrl) && (
-                  <img
-                    src={getInstantCoverSrc(selectedBook) || selectedBook.coverUrl}
-                    alt=""
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                  />
-                )}
-              </div>
+              />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{

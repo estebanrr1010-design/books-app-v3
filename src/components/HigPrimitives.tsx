@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildIsbnCoverCandidates,
+  getInstantCoverSrc,
+  isKnownInvalidCoverUrl,
+  markCoverUrlInvalid
+} from '../books/bookUtils';
 
 /**
  * Authentic Apple iOS / macOS Toggle Switch (44px min touch target height).
@@ -1289,6 +1295,238 @@ export function HigSwipeSheet({
         )}
         {children}
       </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   BookCoverImg: Multi-CDN Self-Healing Cover Image (Zero Broken "?" Possible)
+   Cascades automatically through explicit & ISBN cover CDNs, rejects 1x1 pixels,
+   and keeps unloaded/failed <img> invisible over a warm cloth book cover card.
+   ============================================================================ */
+
+export interface BookCoverImgProps {
+  coverUrl?: string;
+  coverDataUrl?: string;
+  coverCandidates?: string[];
+  isbn?: string;
+  title?: string;
+  author?: string;
+  accentColor?: string;
+  isLight?: boolean;
+  width?: number | string;
+  height?: number | string;
+  borderRadius?: number | string;
+  loading?: 'eager' | 'lazy';
+  showTitleFallback?: boolean;
+  customFallback?: React.ReactNode;
+  style?: React.CSSProperties;
+  onResolvedUrl?: (workingUrl: string) => void;
+  onAllFailed?: () => void;
+}
+
+export function BookCoverImg({
+  coverUrl,
+  coverDataUrl,
+  coverCandidates,
+  isbn,
+  title,
+  author,
+  accentColor,
+  isLight = false,
+  width = '100%',
+  height = '100%',
+  borderRadius = 5,
+  loading,
+  showTitleFallback = false,
+  customFallback,
+  style,
+  onResolvedUrl,
+  onAllFailed
+}: BookCoverImgProps) {
+  const candidates = useMemo(() => {
+    const instant = getInstantCoverSrc({
+      coverDataUrl,
+      coverUrl: coverUrl || '',
+      isbn
+    });
+    const list = buildIsbnCoverCandidates(isbn, [
+      coverDataUrl,
+      instant,
+      coverUrl,
+      ...(coverCandidates || [])
+    ]);
+    return list.filter((u) => Boolean(u) && (u.startsWith('data:') || !isKnownInvalidCoverUrl(u)));
+  }, [coverDataUrl, coverUrl, coverCandidates, isbn]);
+
+  const candidatesKey = candidates.join('\n');
+  const [attempt, setAttempt] = useState<{
+    key: string;
+    idx: number;
+    loadedSrc: string | null;
+  }>(() => ({
+    key: candidatesKey,
+    idx: 0,
+    loadedSrc: null
+  }));
+
+  const activeIdx = attempt.key === candidatesKey ? attempt.idx : 0;
+  const activeSrc = candidates[activeIdx] || '';
+  const isDataUrl = activeSrc.startsWith('data:');
+  const isLoaded =
+    Boolean(activeSrc) &&
+    (isDataUrl || (attempt.key === candidatesKey && attempt.loadedSrc === activeSrc));
+  const allExhausted = !activeSrc;
+
+  const advanceCandidate = (failedSrc: string) => {
+    if (failedSrc && !failedSrc.startsWith('data:')) {
+      markCoverUrlInvalid(failedSrc);
+    }
+    const nextIdx = activeIdx + 1;
+    setAttempt({
+      key: candidatesKey,
+      idx: nextIdx,
+      loadedSrc: null
+    });
+    if (nextIdx >= candidates.length) {
+      onAllFailed?.();
+    }
+  };
+
+  const baseFill = accentColor || (isLight ? '#cfc3b2' : '#2f2721');
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width,
+        height,
+        borderRadius,
+        overflow: 'hidden',
+        background: baseFill,
+        flexShrink: 0,
+        boxSizing: 'border-box',
+        ...style
+      }}
+    >
+      {/* Underneath backdrop / bespoke fallback when no remote cover exists */}
+      {allExhausted && customFallback ? (
+        customFallback
+      ) : (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: `linear-gradient(145deg, ${baseFill} 0%, ${
+              isLight ? 'rgba(62, 48, 36, 0.22)' : 'rgba(0, 0, 0, 0.36)'
+            } 100%)`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: showTitleFallback ? 6 : 2,
+            textAlign: 'center',
+            boxSizing: 'border-box'
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              inset: '0 auto 0 0',
+              width: 3,
+              background:
+                'linear-gradient(90deg, rgba(0,0,0,0.34) 0%, rgba(255,255,255,0.16) 75%, transparent 100%)'
+            }}
+          />
+          {showTitleFallback && title ? (
+            <>
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontWeight: 700,
+                  lineHeight: 1.18,
+                  color: isLight ? '#2a2119' : '#f3eadc',
+                  display: '-webkit-box',
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                  wordBreak: 'break-word'
+                }}
+              >
+                {title.split(':')[0]}
+              </span>
+              {author && author !== 'Unknown Author' && (
+                <span
+                  style={{
+                    fontSize: 8,
+                    fontWeight: 500,
+                    marginTop: 3,
+                    color: isLight ? 'rgba(42, 33, 25, 0.72)' : 'rgba(243, 234, 220, 0.7)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: '100%'
+                  }}
+                >
+                  {author.split(',')[0]}
+                </span>
+              )}
+            </>
+          ) : (
+            <span
+              style={{
+                color: isLight ? 'rgba(54, 42, 31, 0.45)' : 'rgba(245, 236, 222, 0.36)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <IconBookClosed size={13} />
+            </span>
+          )}
+        </div>
+      )}
+
+      {activeSrc && (
+        <img
+          key={activeSrc}
+          src={activeSrc}
+          alt=""
+          draggable={false}
+          decoding="async"
+          loading={loading}
+          onLoad={(e) => {
+            const nw = e.currentTarget.naturalWidth || 0;
+            const nh = e.currentTarget.naturalHeight || 0;
+            if (!isDataUrl && (nw <= 8 || nh <= 8)) {
+              advanceCandidate(activeSrc);
+              return;
+            }
+            if (!isDataUrl) {
+              setAttempt({
+                key: candidatesKey,
+                idx: activeIdx,
+                loadedSrc: activeSrc
+              });
+            }
+            onResolvedUrl?.(activeSrc);
+          }}
+          onError={() => {
+            advanceCandidate(activeSrc);
+          }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block',
+            opacity: isLoaded ? 1 : 0,
+            transition: isDataUrl ? 'none' : 'opacity 0.14s ease'
+          }}
+        />
+      )}
     </div>
   );
 }

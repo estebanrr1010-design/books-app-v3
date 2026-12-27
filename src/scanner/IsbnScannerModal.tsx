@@ -10,6 +10,7 @@ import {
 import { HTMLCanvasElementLuminanceSource } from '@zxing/browser';
 import { audioManager } from '../audio/SoundSystem';
 import {
+  buildIsbnCoverCandidates,
   isValidBookBarcode,
   lookupBookByIsbn,
   searchBooksByQuery,
@@ -19,6 +20,7 @@ import type { BindingFinish, ReadingStatus, SavedBook } from '../db';
 import { SpineScannerModal } from './SpineScannerModal';
 import { getHigThemeTokens } from '../styles/higTheme';
 import {
+  BookCoverImg,
   HigCloseButton,
   HigSwipeSheet,
   IconBarcode,
@@ -567,13 +569,13 @@ function AddBookModalInner({
         isbn: cleanDigits || targetBook.isbn
       };
     } else if (showManualCreate && customTitle.trim()) {
+      const manualCandidates = cleanDigits ? buildIsbnCoverCandidates(cleanDigits) : [];
       targetBook = {
         title: customTitle.trim(),
         author: customAuthor.trim() || 'Unknown Author',
         isbn: cleanDigits,
-        coverUrl: cleanDigits
-          ? `https://covers.openlibrary.org/b/isbn/${cleanDigits}-M.jpg?default=false`
-          : '',
+        coverUrl: manualCandidates[0] || '',
+        coverCandidates: manualCandidates,
         blurb: '',
         pageCount: parseInt(fallbackPages, 10) || 300,
         format: fallbackFormat
@@ -840,30 +842,22 @@ function AddBookModalInner({
                   width: '100%'
                 }}
               >
-                {item.coverUrl ? (
-                  <img
-                    src={item.coverUrl}
-                    alt=""
-                    style={{
-                      width: 30,
-                      height: 44,
-                      objectFit: 'cover',
-                      borderRadius: 5,
-                      background: isLight ? '#dfd7cb' : '#2a2420',
-                      flexShrink: 0
-                    }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 30,
-                      height: 44,
-                      borderRadius: 5,
-                      background: isLight ? '#dfd7cb' : '#2a2420',
-                      flexShrink: 0
-                    }}
-                  />
-                )}
+                <BookCoverImg
+                  coverUrl={item.coverUrl}
+                  coverCandidates={item.coverCandidates}
+                  isbn={item.isbn}
+                  title={item.title}
+                  author={item.author}
+                  isLight={isLight}
+                  width={30}
+                  height={44}
+                  borderRadius={5}
+                  onResolvedUrl={(workingUrl) => {
+                    if (workingUrl && item.coverUrl !== workingUrl) {
+                      item.coverUrl = workingUrl;
+                    }
+                  }}
+                />
                 <div style={{ flex: 1, overflow: 'hidden' }}>
                   <div
                     style={{
@@ -901,27 +895,36 @@ function AddBookModalInner({
           >
             {/* Cover Preview + Editable Title & Author */}
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              {(isEditMode
-                ? bookToEdit?.coverDataUrl || bookToEdit?.coverUrl
-                : resolvedBook?.coverUrl) ? (
-                <img
-                  src={
-                    (isEditMode
-                      ? bookToEdit?.coverDataUrl || bookToEdit?.coverUrl
-                      : resolvedBook?.coverUrl) || ''
+              <BookCoverImg
+                coverDataUrl={isEditMode ? bookToEdit?.coverDataUrl : resolvedBook?.coverDataUrl}
+                coverUrl={isEditMode ? bookToEdit?.coverUrl : resolvedBook?.coverUrl}
+                coverCandidates={isEditMode ? undefined : resolvedBook?.coverCandidates}
+                isbn={
+                  isEditMode
+                    ? customIsbn || bookToEdit?.isbn
+                    : customIsbn || resolvedBook?.isbn || queryInput
+                }
+                title={customTitle || (isEditMode ? bookToEdit?.title : resolvedBook?.title)}
+                author={customAuthor || (isEditMode ? bookToEdit?.author : resolvedBook?.author)}
+                accentColor={
+                  isEditMode
+                    ? bookToEdit?.extractedColor || bookToEdit?.color
+                    : undefined
+                }
+                isLight={isLight}
+                width={58}
+                height={92}
+                borderRadius={7}
+                showTitleFallback
+                style={{
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.22)'
+                }}
+                onResolvedUrl={(workingUrl) => {
+                  if (!isEditMode && resolvedBook && workingUrl && resolvedBook.coverUrl !== workingUrl) {
+                    setResolvedBook((prev) => (prev ? { ...prev, coverUrl: workingUrl } : prev));
                   }
-                  alt="Cover"
-                  style={{
-                    width: 58,
-                    height: 92,
-                    objectFit: 'cover',
-                    borderRadius: 7,
-                    background: isLight ? '#dfd7cb' : '#2a2420',
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.22)',
-                    flexShrink: 0
-                  }}
-                />
-              ) : null}
+                }}
+              />
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
                 <input

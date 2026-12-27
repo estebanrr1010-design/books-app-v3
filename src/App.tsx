@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.5';
+const APP_BUILD_VERSION = 'v3.5.6';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -3772,8 +3772,13 @@ function MainShelfApp() {
       ...(resolvedBook.customThickness ? { customThickness: resolvedBook.customThickness } : {})
     });
 
-    if (resolvedBook.coverUrl && !resolvedBook.coverDataUrl) {
-      cacheBookCoverLocally(resolvedBook.coverUrl, newId).catch(() => {});
+    if ((resolvedBook.coverUrl || resolvedBook.isbn) && !resolvedBook.coverDataUrl) {
+      cacheBookCoverLocally(
+        resolvedBook.coverUrl || '',
+        newId,
+        resolvedBook.isbn,
+        resolvedBook.coverCandidates
+      ).catch(() => {});
     }
 
     const newlyAdded = await db.books.get(newId);
