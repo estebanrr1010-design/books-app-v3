@@ -4,14 +4,13 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  type CSSProperties,
+  type PointerEvent,
   type UIEvent
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { BookPageEntry, BookReadingSession, ReadingStatus, SavedBook } from '../db';
 import {
   getBookDimensions,
-  getBookHue,
   getFoilColors,
   prewarmBookCovers
 } from '../books/bookUtils';
@@ -21,17 +20,14 @@ import type {
 } from '../notifications/notificationManager';
 import { audioManager } from '../audio/SoundSystem';
 import { TypesetBookPageView } from '../components/OpenBookStudio';
-import {
-  FestiveTabBackdrop,
-  MiniBronzeTreeBookend,
-  MiniShelfGarlandTrim
-} from '../components/FestiveTabBackdrop';
-import { getHigThemeTokens } from '../styles/higTheme';
+import { FestiveTabBackdrop } from '../components/FestiveTabBackdrop';
+import { getHigThemeTokens, type HigThemeTokens } from '../styles/higTheme';
 import {
   AppLogoBadge,
   BookCoverImg,
   HigCloseButton,
   HigPullDownSelect,
+  HigSwipeSheet,
   IconBell,
   IconBookOpen,
   IconPlus,
@@ -49,7 +45,1974 @@ export interface ReadingRoomFocusTarget {
 }
 type SortMode = 'recent' | 'rating' | 'pages' | 'title' | 'shelf';
 type FilterMode = 'all' | 'with-pages' | 'hardcover' | ReadingStatus;
-type SpectrumSort = 'color' | 'time' | 'height' | 'pages' | 'rating';
+
+interface BookReadingStatsSummary {
+  totalSeconds: number;
+  sessionCount: number;
+  longestSeconds: number;
+  avgSeconds: number;
+  daysMap: Map<string, number>;
+  uniqueDaysCount: number;
+  lastPickedUpKey: string | null;
+  sessions: BookReadingSession[];
+}
+
+function modIndex(n: number, m: number): number {
+  return ((n % m) + m) % m;
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function formatCompactSessionDate(dateKey: string): string {
+  const todayKey = daysAgoDateKey(0);
+  const yesterdayKey = daysAgoDateKey(1);
+  if (dateKey === todayKey) return 'Today';
+  if (dateKey === yesterdayKey) return 'Yest';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return dateKey;
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function computePeakReadingWindow(sessions: BookReadingSession[]): string {
+  if (sessions.length === 0) return '—';
+  const buckets = { Morning: 0, Afternoon: 0, Evening: 0, Night: 0 };
+  for (const s of sessions) {
+    const hr = new Date(s.createdAt).getHours();
+    const w = Math.max(60, s.durationSeconds || 60);
+    if (hr >= 5 && hr <= 11) buckets.Morning += w;
+    else if (hr >= 12 && hr <= 16) buckets.Afternoon += w;
+    else if (hr >= 17 && hr <= 20) buckets.Evening += w;
+    else buckets.Night += w;
+  }
+  let best: keyof typeof buckets = 'Evening';
+  let bestVal = -1;
+  for (const k of ['Morning', 'Afternoon', 'Evening', 'Night'] as const) {
+    if (buckets[k] > bestVal) {
+      bestVal = buckets[k];
+      best = k;
+    }
+  }
+  return best;
+}
+
+function computeLongestLibraryStreak(sessions: BookReadingSession[]): number {
+  const uniqueKeys = Array.from(
+    new Set(sessions.filter((s) => s.durationSeconds > 0).map((s) => s.dateKey))
+  ).sort();
+  if (uniqueKeys.length === 0) return 0;
+  let best = 1;
+  let cur = 1;
+  for (let i = 1; i < uniqueKeys.length; i++) {
+    const [y1, m1, d1] = uniqueKeys[i - 1].split('-').map(Number);
+    const [y2, m2, d2] = uniqueKeys[i].split('-').map(Number);
+    const t1 = Date.UTC(y1, (m1 || 1) - 1, d1 || 1);
+    const t2 = Date.UTC(y2, (m2 || 1) - 1, d2 || 1);
+    const diffDays = Math.round((t2 - t1) / 86400000);
+    if (diffDays === 1) {
+      cur += 1;
+      if (cur > best) best = cur;
+    } else if (diffDays > 1) {
+      cur = 1;
+    }
+  }
+  return best;
+}
+
+function computeCurrentMondayWeek(sessions: BookReadingSession[]) {
+  const now = new Date();
+  now.setHours(12, 0, 0, 0);
+  const jsDay = now.getDay(); // 0=Sun..6=Sat
+  const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + mondayOffset);
+  const todayKey = toLocalDateKey(now.getTime());
+
+  const secByDate = new Map<string, number>();
+  for (const s of sessions) {
+    if (s.durationSeconds > 0) {
+      secByDate.set(s.dateKey, (secByDate.get(s.dateKey) || 0) + s.durationSeconds);
+    }
+  }
+
+  const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  return labels.map((lbl, idx) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + idx);
+    const key = toLocalDateKey(d.getTime());
+    const mins = Math.round((secByDate.get(key) || 0) / 60);
+    return { label: lbl, key, minutes: mins, isToday: key === todayKey };
+  });
+}
+
+const SPECTRUM_VIRTUAL_SLOTS = [-4, -3, -2, -1, 0, 1, 2, 3, 4] as const;
+const SCRUBBER_TICK_INDICES = Array.from({ length: 49 }, (_, i) => i - 24);
+
+function SpectrumInfiniteTab({
+  books,
+  entriesByBook,
+  statsByBookId,
+  readingSessions,
+  initialBookId,
+  isLight,
+  isMobile,
+  isFestive,
+  hig,
+  streakStats,
+  notifPrefs,
+  pushStatusMsg,
+  isPushBusy,
+  onToggleStreakPush,
+  onUpdateNotifPrefs,
+  onInspectOnShelf,
+  onOpenBookReader,
+  onStartBookTimer,
+  onAddManualReadingTime,
+  onUpdateBookCurrentPage
+}: {
+  books: SavedBook[];
+  entriesByBook: Map<number, BookPageEntry[]>;
+  statsByBookId: Map<number, BookReadingStatsSummary>;
+  readingSessions: BookReadingSession[];
+  initialBookId: number | null;
+  isLight: boolean;
+  isMobile: boolean;
+  isFestive: boolean;
+  hig: HigThemeTokens;
+  streakStats?: ReadingStreakStats;
+  notifPrefs?: NotificationPrefs;
+  pushStatusMsg?: string;
+  isPushBusy: boolean;
+  onToggleStreakPush?: () => void;
+  onUpdateNotifPrefs?: (patch: Partial<NotificationPrefs>) => void;
+  onInspectOnShelf: (bookId: number) => void;
+  onOpenBookReader: (bookId: number, entryIndex?: number) => void;
+  onStartBookTimer: (bookId: number) => void;
+  onAddManualReadingTime: (bookId: number, durationMinutes: number, dateKey: string) => void;
+  onUpdateBookCurrentPage?: (bookId: number, currentPage: number) => void;
+}) {
+  const initialIndex = useMemo(() => {
+    if (initialBookId === null) return 0;
+    const found = books.findIndex((b) => b.id === initialBookId);
+    return found >= 0 ? found : 0;
+  }, [books, initialBookId]);
+
+  const [anchorIdx, setAnchorIdx] = useState<number>(initialIndex);
+  const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
+  const [isRhythmSheetOpen, setIsRhythmSheetOpen] = useState<boolean>(false);
+  const [localPageMap, setLocalPageMap] = useState<Record<number, number>>({});
+
+  // Continuous 60/120fps physics refs (mutated inside rAF & pointer handlers — zero per-frame React re-renders!)
+  const currentPosRef = useRef<number>(initialIndex);
+  const targetPosRef = useRef<number>(initialIndex);
+  const velocityRef = useRef<number>(0);
+  const anchorRef = useRef<number>(initialIndex);
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startPos: number;
+    lastX: number;
+    lastTime: number;
+    pxPerBook: number;
+    movedPx: number;
+  }>({
+    active: false,
+    startX: 0,
+    startPos: 0,
+    lastX: 0,
+    lastTime: 0,
+    pxPerBook: 50,
+    movedPx: 0
+  });
+
+  const slotElsRef = useRef<Array<HTMLDivElement | null>>([]);
+  const slotSpineElsRef = useRef<Array<HTMLDivElement | null>>([]);
+  const slotCoverElsRef = useRef<Array<HTMLDivElement | null>>([]);
+  const ticksTrackRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    anchorRef.current = anchorIdx;
+  }, [anchorIdx]);
+
+  useEffect(() => {
+    if (!isRhythmSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsRhythmSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isRhythmSheetOpen]);
+
+  const activeSlots = useMemo(
+    () => (books.length <= 1 ? ([0] as const) : SPECTRUM_VIRTUAL_SLOTS),
+    [books.length]
+  );
+
+  // Compute compact proportional spine dimensions for each book
+  const bookMetrics = useMemo(() => {
+    const scale = isMobile ? 0.92 : 1.08;
+    return books.map((b) => {
+      const dim = getBookDimensions(b);
+      const sw = Math.max(15, Math.min(28, Math.round(dim.thickness * 62 * scale)));
+      const sh = Math.max(70, Math.min(96, Math.round(dim.height * 38 * scale)));
+      return { sw, sh };
+    });
+  }, [books, isMobile]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const coverW = isMobile ? 66 : 80;
+    const coverH = isMobile ? 100 : 120;
+    const spineStride = isMobile ? 25.5 : 30;
+    const singleBook = books.length <= 1;
+
+    const tick = () => {
+      if (singleBook) {
+        currentPosRef.current = 0;
+        targetPosRef.current = 0;
+        velocityRef.current = 0;
+      } else if (!dragRef.current.active) {
+        const force = (targetPosRef.current - currentPosRef.current) * 0.16;
+        velocityRef.current = (velocityRef.current + force) * 0.74;
+        currentPosRef.current += velocityRef.current;
+        if (
+          Math.abs(targetPosRef.current - currentPosRef.current) < 0.0008 &&
+          Math.abs(velocityRef.current) < 0.0008
+        ) {
+          currentPosRef.current = targetPosRef.current;
+          velocityRef.current = 0;
+        }
+      }
+
+      const nearestWorld = Math.round(currentPosRef.current);
+      if (nearestWorld !== anchorRef.current && books.length > 1) {
+        anchorRef.current = nearestWorld;
+        audioManager.playSpineTick();
+        setAnchorIdx(nearestWorld);
+        setIsQuickAddOpen(false);
+      }
+
+      if (ticksTrackRef.current) {
+        const tickOffset = -((currentPosRef.current * 21) % 21);
+        ticksTrackRef.current.style.transform = `translate3d(${tickOffset.toFixed(2)}px, 0, 0)`;
+      }
+
+      const slots = books.length <= 1 ? [0] : SPECTRUM_VIRTUAL_SLOTS;
+      for (let s = 0; s < slots.length; s++) {
+        const el = slotElsRef.current[s];
+        if (!el) continue;
+        const k = slots[s];
+        const bIdx = modIndex(anchorRef.current + k, Math.max(1, books.length));
+        const bm = bookMetrics[bIdx] || { sw: 20, sh: 82 };
+
+        const d = singleBook ? 0 : anchorRef.current + k - currentPosRef.current;
+        const absD = Math.abs(d);
+
+        if (absD > 4.25) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          continue;
+        }
+
+        const morph = smoothstep01(0.85, 0.0, absD);
+        const w = bm.sw + (coverW - bm.sw) * morph;
+        const h = bm.sh + (coverH - bm.sh) * morph;
+
+        const sign = d < 0 ? -1 : 1;
+        const extraSpread = smoothstep01(0.0, 0.85, absD) * (coverW * 0.5 + (isMobile ? 7.5 : 9.5));
+        const x = d === 0 ? 0 : sign * (extraSpread + Math.max(0, absD - 0.85) * spineStride);
+        const yLift = -2 * morph;
+        const depthScale = 1 - Math.min(0.22, Math.max(0, absD - 0.8) * 0.065);
+        const edgeFade = 1 - smoothstep01(2.65, 4.15, absD);
+
+        el.style.width = `${w.toFixed(1)}px`;
+        el.style.height = `${h.toFixed(1)}px`;
+        el.style.transform = `translate3d(calc(-50% + ${x.toFixed(2)}px), calc(-50% + ${yLift.toFixed(2)}px), 0) scale(${depthScale.toFixed(3)})`;
+        el.style.borderRadius = morph > 0.45 ? '3px 7px 7px 3px' : '3px 3px 2px 2px';
+        el.style.zIndex = String(Math.round(50 - absD * 10));
+        el.style.opacity = edgeFade.toFixed(3);
+        el.style.pointerEvents = edgeFade > 0.15 ? 'auto' : 'none';
+        el.style.boxShadow =
+          morph > 0.35
+            ? `-4px 8px 16px rgba(0,0,0,${(0.22 + 0.18 * morph).toFixed(2)}), 3px 1.5px 0 rgba(239,230,213,${morph.toFixed(2)})`
+            : '0 4px 10px rgba(0,0,0,0.20)';
+
+        const spineEl = slotSpineElsRef.current[s];
+        const coverEl = slotCoverElsRef.current[s];
+        if (spineEl) spineEl.style.opacity = (1 - morph).toFixed(3);
+        if (coverEl) coverEl.style.opacity = morph.toFixed(3);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [books.length, bookMetrics, isMobile]);
+
+  const beginScrubPointer = (
+    e: PointerEvent<HTMLDivElement>,
+    pxPerBook: number
+  ) => {
+    if (books.length <= 1) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startPos: currentPosRef.current,
+      lastX: e.clientX,
+      lastTime: performance.now(),
+      pxPerBook,
+      movedPx: 0
+    };
+    velocityRef.current = 0;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const moveScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
+    const st = dragRef.current;
+    if (!st.active) return;
+    const dx = e.clientX - st.startX;
+    st.movedPx = Math.max(st.movedPx, Math.abs(dx));
+    const now = performance.now();
+    const dt = Math.max(8, now - st.lastTime);
+    const stepDx = e.clientX - st.lastX;
+    velocityRef.current = (-stepDx / st.pxPerBook) * (16 / dt) * 0.45;
+    currentPosRef.current = st.startPos - dx / st.pxPerBook;
+    st.lastX = e.clientX;
+    st.lastTime = now;
+  };
+
+  const endScrubPointer = () => {
+    const st = dragRef.current;
+    if (!st.active) return;
+    st.active = false;
+    targetPosRef.current = Math.round(currentPosRef.current + velocityRef.current * 3.2);
+  };
+
+  const activeBookIndex = modIndex(anchorIdx, Math.max(1, books.length));
+  const activeBook = books[activeBookIndex] || books[0];
+
+  const last14Days = useMemo(() => {
+    return Array.from({ length: 14 }, (_, idx) => {
+      const daysAgo = 13 - idx;
+      const key = daysAgoDateKey(daysAgo);
+      return { key, label: formatFriendlyDateKey(key), daysAgo };
+    });
+  }, []);
+
+  const overallLibraryTotals = useMemo(() => {
+    const totalSec = readingSessions.reduce((acc, s) => acc + (s.durationSeconds || 0), 0);
+    const longestStreak = computeLongestLibraryStreak(readingSessions);
+    const finishedCount = books.filter((b) => b.readingStatus === 'finished').length;
+    const weekDays = computeCurrentMondayWeek(readingSessions);
+    const activeWeekDaysCount = weekDays.filter((d) => d.minutes > 0).length;
+    return {
+      totalSec,
+      longestStreak,
+      sessionsCount: readingSessions.length,
+      finishedCount,
+      weekDays,
+      activeWeekDaysCount
+    };
+  }, [books, readingSessions]);
+
+  if (!activeBook) return null;
+
+  const activeStats: BookReadingStatsSummary =
+    (activeBook.id !== undefined && statsByBookId.get(activeBook.id)) || {
+      totalSeconds: 0,
+      sessionCount: 0,
+      longestSeconds: 0,
+      avgSeconds: 0,
+      daysMap: new Map<string, number>(),
+      uniqueDaysCount: 0,
+      lastPickedUpKey: null,
+      sessions: []
+    };
+
+  const savedEntriesCount =
+    activeBook.id !== undefined ? entriesByBook.get(activeBook.id)?.length || 0 : 0;
+  const statusKey = activeBook.readingStatus || 'unread';
+  const statusLabel =
+    statusKey === 'reading'
+      ? 'Reading'
+      : statusKey === 'finished'
+      ? 'Finished'
+      : statusKey === 'favorite'
+      ? 'Favorite'
+      : 'To Read';
+
+  const cardBg = hig.cardBg;
+  const cardBorder = hig.cardBorder;
+  const primaryText = hig.labelPrimary;
+  const secondaryText = hig.labelSecondary;
+  const edgeFadeColor = isLight
+    ? isFestive
+      ? 'rgba(242, 245, 240, 0.94)'
+      : 'rgba(245, 241, 234, 0.94)'
+    : 'rgba(14, 11, 9, 0.94)';
+  const ringTrackColor = isLight ? 'rgba(92, 76, 58, 0.15)' : 'rgba(255, 248, 240, 0.14)';
+
+  const totalBookPages = Math.max(1, activeBook.pageCount || 300);
+  const rawBookmarkedPage =
+    activeBook.id !== undefined && localPageMap[activeBook.id] !== undefined
+      ? localPageMap[activeBook.id]
+      : activeBook.currentPage ?? (statusKey === 'finished' ? totalBookPages : 0);
+  const curBookPage = Math.min(totalBookPages, Math.max(0, rawBookmarkedPage));
+  const pagePct = Math.min(100, Math.round((curBookPage / totalBookPages) * 100));
+  const totalMinRead = activeStats.totalSeconds / 60;
+
+  let paceEtaText = `~${formatDurationHuman(totalBookPages * 66)} est.`;
+  let paceEtaColor = secondaryText;
+  let paceRateText = 'Slide to bookmark current page';
+  if (curBookPage >= totalBookPages) {
+    paceEtaText = 'Completed';
+    paceEtaColor = hig.accentWarm;
+    const rate = totalMinRead > 1 ? Math.round((totalBookPages / totalMinRead) * 60) : 0;
+    paceRateText = rate > 0 ? `Pace: ~${rate} pg/hr` : 'Finished';
+  } else if (curBookPage > 0 && totalMinRead >= 5) {
+    const pagesPerMin = curBookPage / totalMinRead;
+    const remPages = Math.max(0, totalBookPages - curBookPage);
+    const remSeconds = (remPages / pagesPerMin) * 60;
+    paceEtaText = `~${formatDurationHuman(remSeconds)} left`;
+    paceEtaColor = hig.accentPrimaryText;
+    paceRateText = `Pace: ~${Math.max(1, Math.round(pagesPerMin * 60))} pg/hr`;
+  } else if (curBookPage > 0) {
+    const remPages = Math.max(0, totalBookPages - curBookPage);
+    paceEtaText = `~${formatDurationHuman(remPages * 66)} left`;
+    paceEtaColor = hig.accentPrimaryText;
+    paceRateText = `${remPages} pages remaining`;
+  }
+
+  const peakWindowLabel = computePeakReadingWindow(activeStats.sessions);
+  const recentThreeSessions = activeStats.sessions.slice(0, 3);
+
+  // Top-Right Spectrum-Exclusive Streak & Weekly Goal Progress Circle
+  const streakCount = streakStats?.currentStreak ?? 0;
+  const weeklyReadMin = streakStats?.weeklyReadMinutes ?? 0;
+  const weeklyGoalMin = Math.max(1, notifPrefs?.weeklyGoalMinutes ?? 120);
+  const weeklyRatio = Math.min(1, weeklyReadMin / weeklyGoalMin);
+  const smallR = 15.6;
+  const smallCirc = 2 * Math.PI * smallR;
+  const smallDashOffset = smallCirc * (1 - weeklyRatio);
+  const ringStrokeColor =
+    weeklyRatio >= 1
+      ? hig.accentPrimary
+      : streakCount > 0 || weeklyReadMin > 0
+      ? hig.accentWarm
+      : secondaryText;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? 10 : 14 }}>
+      {/* UPPER BOOK SELECTOR UNIT: Spectrum Streak Circle + Smaller Infinite Spine-to-Cover Carousel + Caption + Wider Smooth Scroller */}
+      <div
+        style={{
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: isMobile ? 5 : 8
+        }}
+      >
+        {/* Rounded Streak & Weekly Goal Progress Circle (Exclusive to Spectrum Tab — Pure Numeral, Zero Emoji, Zero "d"!) */}
+        {streakStats && notifPrefs && (
+          <button
+            type="button"
+            onClick={() => {
+              audioManager.playButtonHum();
+              setIsRhythmSheetOpen(true);
+            }}
+            title="Reading Rhythm & Weekly Goal"
+            aria-label="Open Reading Rhythm and Weekly Goal"
+            className="hig-press"
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: 0,
+              zIndex: 30,
+              width: 40,
+              height: 40,
+              padding: 0,
+              borderRadius: '50%',
+              background: cardBg,
+              border: cardBorder,
+              boxShadow: hig.cardShadow,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer'
+            }}
+          >
+            <svg
+              width="40"
+              height="40"
+              viewBox="0 0 40 40"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                transform: 'rotate(-90deg)'
+              }}
+              aria-hidden="true"
+            >
+              <circle
+                cx="20"
+                cy="20"
+                r={smallR}
+                fill="none"
+                stroke={ringTrackColor}
+                strokeWidth="2.7"
+              />
+              <circle
+                cx="20"
+                cy="20"
+                r={smallR}
+                fill="none"
+                stroke={ringStrokeColor}
+                strokeWidth="2.7"
+                strokeLinecap="round"
+                strokeDasharray={smallCirc.toFixed(2)}
+                strokeDashoffset={smallDashOffset.toFixed(2)}
+              />
+            </svg>
+            <span
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                fontSize: 13.5,
+                fontWeight: 700,
+                letterSpacing: '-0.02em',
+                lineHeight: 1,
+                color: primaryText,
+                fontVariantNumeric: 'tabular-nums'
+              }}
+            >
+              {streakCount}
+            </span>
+          </button>
+        )}
+
+        {/* Smaller Infinite Spine-to-Cover Carousel Viewport */}
+        <div
+          onPointerDown={(e) => beginScrubPointer(e, isMobile ? 48 : 56)}
+          onPointerMove={moveScrubPointer}
+          onPointerUp={endScrubPointer}
+          onPointerCancel={endScrubPointer}
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: isMobile ? 108 : 132,
+            overflow: 'hidden',
+            touchAction: 'pan-y',
+            cursor: books.length > 1 ? 'grab' : 'default',
+            userSelect: 'none'
+          }}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: '0 auto 0 0',
+              width: isMobile ? 28 : 44,
+              background: `linear-gradient(90deg, ${edgeFadeColor}, transparent)`,
+              zIndex: 20,
+              pointerEvents: 'none'
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: '0 0 0 auto',
+              width: isMobile ? 44 : 56,
+              background: `linear-gradient(270deg, ${edgeFadeColor}, transparent)`,
+              zIndex: 20,
+              pointerEvents: 'none'
+            }}
+          />
+
+          <div style={{ position: 'absolute', inset: 0 }}>
+            {activeSlots.map((k, sIdx) => {
+              const bIdx = modIndex(anchorIdx + k, Math.max(1, books.length));
+              const slotBook = books[bIdx];
+              if (!slotBook) return null;
+              const bg = slotBook.extractedColor || slotBook.color || '#3d3028';
+              const foil = getFoilColors(bg, slotBook.foilStyle || 'auto');
+
+              return (
+                <div
+                  key={`slot-${k}`}
+                  ref={(el) => {
+                    slotElsRef.current[sIdx] = el;
+                  }}
+                  onClick={() => {
+                    if (dragRef.current.movedPx > 6) return;
+                    if (k === 0) return;
+                    targetPosRef.current = anchorRef.current + k;
+                  }}
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: '50%',
+                    overflow: 'hidden',
+                    transformOrigin: '50% 50%',
+                    border: `1px solid ${foil.border}`,
+                    cursor: books.length > 1 ? 'pointer' : 'default',
+                    willChange: 'transform, width, height, opacity'
+                  }}
+                >
+                  {/* Flanking Vertical Spine Layer */}
+                  <div
+                    ref={(el) => {
+                      slotSpineElsRef.current[sIdx] = el;
+                    }}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background: slotBook.spineUrl
+                        ? `url(${slotBook.spineUrl}) center / 100% 100% no-repeat`
+                        : `linear-gradient(90deg, rgba(0,0,0,0.36) 0%, rgba(255,255,255,0.12) 22%, transparent 52%, rgba(0,0,0,0.40) 100%), ${bg}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                  >
+                    {!slotBook.spineUrl && (
+                      <span
+                        style={{
+                          writingMode: 'vertical-rl',
+                          textOrientation: 'mixed',
+                          color: foil.text,
+                          fontWeight: 600,
+                          fontSize: 9.5,
+                          letterSpacing: '0.04em',
+                          maxHeight: '84%',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          pointerEvents: 'none'
+                        }}
+                      >
+                        {slotBook.title.split(':')[0].toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Center Unfolded Front Cover Layer */}
+                  <div
+                    ref={(el) => {
+                      slotCoverElsRef.current[sIdx] = el;
+                    }}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <BookCoverImg
+                      coverDataUrl={slotBook.coverDataUrl}
+                      coverUrl={slotBook.coverUrl}
+                      isbn={slotBook.isbn}
+                      title={slotBook.title}
+                      author={slotBook.author}
+                      accentColor={bg}
+                      isLight={isLight}
+                      width="100%"
+                      height="100%"
+                      borderRadius={0}
+                      showTitleFallback
+                    />
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: '0 auto 0 0',
+                        width: 5,
+                        background:
+                          'linear-gradient(90deg, rgba(0,0,0,0.38) 0%, rgba(255,255,255,0.18) 55%, transparent 100%)'
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Title, Author & Status Centered Right Below the Cover */}
+        <div
+          style={{
+            width: '100%',
+            padding: '0 10px',
+            textAlign: 'center',
+            boxSizing: 'border-box'
+          }}
+        >
+          <div
+            style={{
+              fontSize: isMobile ? 14.5 : 16,
+              fontWeight: 700,
+              letterSpacing: '-0.015em',
+              color: primaryText,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              lineHeight: 1.24
+            }}
+          >
+            {activeBook.title}
+          </div>
+          <div
+            style={{
+              fontSize: 12,
+              color: secondaryText,
+              marginTop: 2,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden'
+            }}
+          >
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: isMobile ? 210 : 320,
+                fontWeight: 500
+              }}
+            >
+              {activeBook.author}
+            </span>
+            <span style={{ opacity: 0.4 }}>·</span>
+            <span
+              style={{
+                fontWeight: 600,
+                flexShrink: 0,
+                color:
+                  statusKey === 'finished'
+                    ? hig.accentWarm
+                    : statusKey === 'reading'
+                    ? hig.accentPrimaryText
+                    : secondaryText
+              }}
+            >
+              {statusLabel}
+            </span>
+          </div>
+        </div>
+
+        {/* Wider Smooth Scroller Pill Directly Under the Books */}
+        <div
+          onPointerDown={(e) => beginScrubPointer(e, 28)}
+          onPointerMove={moveScrubPointer}
+          onPointerUp={endScrubPointer}
+          onPointerCancel={endScrubPointer}
+          style={{
+            width: isMobile ? 'min(268px, 82%)' : 304,
+            height: 28,
+            borderRadius: 999,
+            padding: '0 6px',
+            background: cardBg,
+            border: cardBorder,
+            boxShadow: hig.cardShadow,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            position: 'relative',
+            overflow: 'hidden',
+            touchAction: 'none',
+            cursor: books.length > 1 ? 'ew-resize' : 'default',
+            userSelect: 'none',
+            boxSizing: 'border-box'
+          }}
+        >
+          <button
+            type="button"
+            disabled={books.length <= 1}
+            aria-label="Previous book"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (books.length <= 1) return;
+              targetPosRef.current = Math.round(targetPosRef.current) - 1;
+            }}
+            style={{
+              width: 24,
+              height: 24,
+              padding: 0,
+              borderRadius: '50%',
+              border: 'none',
+              background: 'transparent',
+              color: secondaryText,
+              fontSize: 15,
+              fontWeight: 700,
+              lineHeight: 1,
+              cursor: books.length > 1 ? 'pointer' : 'default',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              zIndex: 20
+            }}
+          >
+            ‹
+          </button>
+
+          <div
+            style={{
+              position: 'relative',
+              flex: 1,
+              height: '100%',
+              overflow: 'hidden',
+              display: 'flex',
+              alignItems: 'center'
+            }}
+          >
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: '0 auto 0 0',
+                width: 16,
+                background: `linear-gradient(90deg, ${edgeFadeColor}, transparent)`,
+                zIndex: 10,
+                pointerEvents: 'none'
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: '0 0 0 auto',
+                width: 16,
+                background: `linear-gradient(270deg, ${edgeFadeColor}, transparent)`,
+                zIndex: 10,
+                pointerEvents: 'none'
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                transform: 'translate(-50%, -50%)',
+                width: 2,
+                height: 12,
+                borderRadius: 999,
+                background: hig.accentPrimary,
+                zIndex: 15,
+                pointerEvents: 'none'
+              }}
+            />
+            <div
+              ref={ticksTrackRef}
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: '50%',
+                pointerEvents: 'none',
+                willChange: 'transform'
+              }}
+            >
+              {SCRUBBER_TICK_INDICES.map((ti) => {
+                const major = modIndex(ti, 3) === 0;
+                return (
+                  <span
+                    key={ti}
+                    style={{
+                      position: 'absolute',
+                      left: ti * 7,
+                      top: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: major ? 1.5 : 1.1,
+                      height: major ? 9 : 5.5,
+                      borderRadius: 999,
+                      background: major
+                        ? isLight
+                          ? 'rgba(60, 46, 32, 0.34)'
+                          : 'rgba(255, 248, 240, 0.34)'
+                        : ringTrackColor
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={books.length <= 1}
+            aria-label="Next book"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (books.length <= 1) return;
+              targetPosRef.current = Math.round(targetPosRef.current) + 1;
+            }}
+            style={{
+              width: 24,
+              height: 24,
+              padding: 0,
+              borderRadius: '50%',
+              border: 'none',
+              background: 'transparent',
+              color: secondaryText,
+              fontSize: 15,
+              fontWeight: 700,
+              lineHeight: 1,
+              cursor: books.length > 1 ? 'pointer' : 'default',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              zIndex: 20
+            }}
+          >
+            ›
+          </button>
+        </div>
+      </div>
+
+      {/* LOWER INFORMATION CARD: Higher Up, Concise Single-Row Stats + Page Bookmark + Depth + 14-Day Circles */}
+      <div
+        style={{
+          background: cardBg,
+          border: cardBorder,
+          borderRadius: 22,
+          padding: isMobile ? '11px 12px' : '16px 20px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isMobile ? 8 : 11,
+          boxShadow: hig.cardShadow,
+          boxSizing: 'border-box'
+        }}
+      >
+        {/* 1. Concise Single-Row 4-Stat Strip (Total · Days · Avg · Last Read) */}
+        <div
+          style={{
+            borderRadius: 15,
+            padding: isMobile ? '7px 4px' : '10px 8px',
+            background: hig.groupedSectionBg,
+            border: cardBorder,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            textAlign: 'center'
+          }}
+        >
+          {[
+            { val: formatDurationHuman(activeStats.totalSeconds), lbl: 'Total' },
+            { val: String(activeStats.uniqueDaysCount), lbl: 'Days' },
+            {
+              val:
+                activeStats.sessionCount > 0
+                  ? formatDurationHuman(activeStats.avgSeconds)
+                  : '—',
+              lbl: 'Avg'
+            },
+            {
+              val: activeStats.lastPickedUpKey
+                ? formatFriendlyDateKey(activeStats.lastPickedUpKey)
+                : 'Not yet',
+              lbl: 'Last Read'
+            }
+          ].map((col, idx) => (
+            <div
+              key={col.lbl}
+              style={{
+                padding: '0 4px',
+                minWidth: 0,
+                borderLeft: idx > 0 ? cardBorder : 'none'
+              }}
+            >
+              <div
+                style={{
+                  fontSize: isMobile ? 13 : 14.5,
+                  fontWeight: 700,
+                  color: primaryText,
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {col.val}
+              </div>
+              <div style={{ fontSize: 10.5, color: secondaryText, marginTop: 2 }}>{col.lbl}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* 2. Interactive Page Bookmark + Live Reading Pace & Est. Time Left */}
+        <div
+          style={{
+            borderRadius: 15,
+            padding: isMobile ? '8px 11px' : '11px 14px',
+            background: hig.groupedSectionBg,
+            border: cardBorder,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 5
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 12
+            }}
+          >
+            <span style={{ color: primaryText, fontWeight: 600 }}>
+              Page{' '}
+              <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{curBookPage}</strong>{' '}
+              <span style={{ color: secondaryText, fontWeight: 400 }}>/ {totalBookPages}p</span>
+            </span>
+            <span
+              style={{
+                color: paceEtaColor,
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums'
+              }}
+            >
+              {paceEtaText}
+            </span>
+          </div>
+
+          <div style={{ position: 'relative', height: 14, display: 'flex', alignItems: 'center' }}>
+            <div
+              style={{
+                width: '100%',
+                height: 5,
+                borderRadius: 999,
+                background: ringTrackColor,
+                overflow: 'hidden'
+              }}
+            >
+              <div
+                style={{
+                  width: `${pagePct}%`,
+                  height: '100%',
+                  borderRadius: 999,
+                  background:
+                    curBookPage >= totalBookPages ? hig.accentWarm : hig.accentPrimary,
+                  transition: 'width 0.12s ease'
+                }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={totalBookPages}
+              value={curBookPage}
+              aria-label="Bookmark current page"
+              onChange={(e) => {
+                if (activeBook.id === undefined) return;
+                const nextP = Number(e.target.value) || 0;
+                setLocalPageMap((prev) => ({ ...prev, [activeBook.id!]: nextP }));
+                onUpdateBookCurrentPage?.(activeBook.id, nextP);
+              }}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                margin: 0,
+                opacity: 0,
+                cursor: 'pointer'
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: 10.5
+            }}
+          >
+            <span style={{ color: secondaryText, fontVariantNumeric: 'tabular-nums' }}>
+              {paceRateText}
+            </span>
+            <span
+              style={{
+                color: primaryText,
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums'
+              }}
+            >
+              {pagePct}% read
+            </span>
+          </div>
+        </div>
+
+        {/* 3. Automatic Session Depth & Peak Reading Window Row */}
+        <div
+          style={{
+            borderRadius: 15,
+            padding: isMobile ? '6.5px 4px' : '9px 8px',
+            background: hig.groupedSectionBg,
+            border: cardBorder,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            textAlign: 'center'
+          }}
+        >
+          {[
+            {
+              val:
+                activeStats.longestSeconds > 0
+                  ? formatDurationHuman(activeStats.longestSeconds)
+                  : '—',
+              lbl: 'Longest'
+            },
+            { val: String(activeStats.sessionCount), lbl: 'Sessions' },
+            { val: peakWindowLabel, lbl: 'Peak Time' },
+            { val: `${savedEntriesCount} pg`, lbl: 'Saved' }
+          ].map((col, idx) => (
+            <div
+              key={col.lbl}
+              onClick={
+                col.lbl === 'Saved' && savedEntriesCount > 0 && activeBook.id !== undefined
+                  ? () => onOpenBookReader(activeBook.id!, 0)
+                  : undefined
+              }
+              style={{
+                padding: '0 4px',
+                minWidth: 0,
+                borderLeft: idx > 0 ? cardBorder : 'none',
+                cursor:
+                  col.lbl === 'Saved' && savedEntriesCount > 0 ? 'pointer' : 'default'
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color:
+                    col.lbl === 'Saved' && savedEntriesCount > 0
+                      ? hig.accentPrimaryText
+                      : primaryText,
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {col.val}
+              </div>
+              <div style={{ fontSize: 10, color: secondaryText, marginTop: 1.5 }}>{col.lbl}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* 4. Last 14 Days Circular Dots + Non-Overflowing Recent Sessions Grid (No "% of library time"!) */}
+        <div
+          style={{
+            borderRadius: 15,
+            padding: isMobile ? '8px 11px' : '11px 14px',
+            background: hig.groupedSectionBg,
+            border: cardBorder,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: 11.5
+            }}
+          >
+            <span style={{ fontWeight: 600, color: primaryText }}>Last 14 Days</span>
+          </div>
+
+          {/* 14 Circular Day Indicators */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between'
+            }}
+          >
+            {last14Days.map((day) => {
+              const sec = activeStats.daysMap.get(day.key) || 0;
+              const lvl = sec <= 0 ? 0 : sec < 20 * 60 ? 1 : sec < 45 * 60 ? 2 : 3;
+              const fill =
+                lvl === 0
+                  ? hig.subtleFill
+                  : lvl === 1
+                  ? isLight
+                    ? 'rgba(45, 110, 68, 0.35)'
+                    : 'rgba(136, 196, 152, 0.35)'
+                  : lvl === 2
+                  ? isLight
+                    ? 'rgba(45, 110, 68, 0.66)'
+                    : 'rgba(136, 196, 152, 0.66)'
+                  : isLight
+                  ? 'rgba(45, 110, 68, 0.96)'
+                  : 'rgba(136, 196, 152, 0.96)';
+
+              return (
+                <span
+                  key={day.key}
+                  title={`${day.label}: ${sec > 0 ? formatDurationHuman(sec) : 'No session'}`}
+                  style={{
+                    width: isMobile ? 15 : 17,
+                    height: isMobile ? 15 : 17,
+                    borderRadius: '50%',
+                    background: fill,
+                    border:
+                      day.daysAgo === 0
+                        ? `1.5px solid ${hig.accentWarm}`
+                        : lvl > 0
+                        ? '1px solid transparent'
+                        : cardBorder,
+                    boxSizing: 'border-box',
+                    flexShrink: 0
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          {/* Additional Recent Sessions Info — Fitted Cleanly Inside Screen Width (Zero Clipping!) */}
+          {recentThreeSessions.length > 0 ? (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${recentThreeSessions.length}, minmax(0, 1fr))`,
+                gap: 5,
+                paddingTop: 2
+              }}
+            >
+              {recentThreeSessions.map((sess) => (
+                <div
+                  key={sess.id}
+                  style={{
+                    padding: '3.5px 6px',
+                    borderRadius: 999,
+                    background: hig.subtleFill,
+                    border: cardBorder,
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: primaryText,
+                    textAlign: 'center',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                  }}
+                >
+                  {formatCompactSessionDate(sess.dateKey)} ·{' '}
+                  <span style={{ color: hig.accentPrimaryText, fontWeight: 700 }}>
+                    {formatDurationHuman(sess.durationSeconds)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: secondaryText, paddingTop: 1 }}>
+              No sessions logged yet
+            </div>
+          )}
+        </div>
+
+        {/* 5. Compact Bottom Action Bar (Swaps inline to +15m / +30m / +45m / +60m without growing height) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 7
+          }}
+        >
+          {isQuickAddOpen && activeBook.id !== undefined ? (
+            <>
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: secondaryText,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                Add:
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flex: 1, justifyContent: 'flex-end' }}>
+                {[15, 30, 45, 60].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => {
+                      onAddManualReadingTime(activeBook.id!, mins, daysAgoDateKey(0));
+                      setIsQuickAddOpen(false);
+                    }}
+                    className="hig-press"
+                    style={{
+                      height: 36,
+                      padding: '0 10px',
+                      borderRadius: 10,
+                      border: hig.accentPrimaryBorder,
+                      background: hig.accentPrimarySoft,
+                      color: hig.accentPrimaryText,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    +{mins}m
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  aria-label="Cancel quick add"
+                  onClick={() => setIsQuickAddOpen(false)}
+                  className="hig-press"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    padding: 0,
+                    borderRadius: 10,
+                    border: cardBorder,
+                    background: hig.subtleFill,
+                    color: secondaryText,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <IconXMark size={13} />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => activeBook.id !== undefined && onStartBookTimer(activeBook.id)}
+                className="hig-press"
+                style={{
+                  flex: 1,
+                  height: isMobile ? 38 : 42,
+                  padding: '0 14px',
+                  borderRadius: 12,
+                  border: isFestive
+                    ? '1px solid rgba(223, 180, 106, 0.52)'
+                    : isLight
+                    ? '1px solid #1c1815'
+                    : hig.accentPrimaryBorder,
+                  background: isFestive
+                    ? isLight
+                      ? '#1f3d28'
+                      : 'rgba(38, 76, 48, 0.62)'
+                    : isLight
+                    ? '#1c1815'
+                    : hig.accentPrimarySoft,
+                  color: isLight ? '#faf6ef' : hig.accentPrimaryText,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.15"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <line x1="10" y1="2" x2="14" y2="2" />
+                  <line x1="12" y1="2" x2="12" y2="5" />
+                  <circle cx="12" cy="13.5" r="8" />
+                  <polyline points="12 9.5 12 13.5 14.8 15.2" />
+                </svg>
+                <span>Start Timer</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  audioManager.playButtonHum();
+                  setIsQuickAddOpen(true);
+                }}
+                className="hig-press"
+                style={{
+                  height: isMobile ? 38 : 42,
+                  padding: '0 13px',
+                  borderRadius: 12,
+                  border: cardBorder,
+                  background: hig.subtleFill,
+                  color: primaryText,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                + Add Time
+              </button>
+
+              {savedEntriesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => activeBook.id !== undefined && onOpenBookReader(activeBook.id, 0)}
+                  title="Open Saved Pages"
+                  aria-label="Open Saved Pages"
+                  className="hig-press"
+                  style={{
+                    width: isMobile ? 38 : 42,
+                    height: isMobile ? 38 : 42,
+                    padding: 0,
+                    flexShrink: 0,
+                    borderRadius: 12,
+                    border: hig.accentPrimaryBorder,
+                    background: hig.accentPrimarySoft,
+                    color: hig.accentPrimaryText,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  <IconBookOpen size={15} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => activeBook.id !== undefined && onInspectOnShelf(activeBook.id)}
+                title="Locate on 3D Shelf"
+                aria-label="Locate on 3D Shelf"
+                className="hig-press"
+                style={{
+                  width: isMobile ? 38 : 42,
+                  height: isMobile ? 38 : 42,
+                  padding: 0,
+                  flexShrink: 0,
+                  borderRadius: 12,
+                  border: cardBorder,
+                  background: hig.subtleFill,
+                  color: primaryText,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                <IconShelf3D size={15} />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* FULL-SCREEN EXPANDED READING RHYTHM & WEEKLY GOAL SHEET (Covers whole screen like User Settings!) */}
+      {isRhythmSheetOpen &&
+        streakStats &&
+        notifPrefs &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <HigSwipeSheet
+            isMobile={isMobile}
+            zIndex={1050}
+            maxWidth={412}
+            maxHeightDesktop="88vh"
+            uiPillBorder={hig.glassBorder}
+            scrimBg={hig.scrimBg}
+            ariaLabel="Reading Rhythm and Weekly Goal"
+            onClose={() => setIsRhythmSheetOpen(false)}
+          >
+            {/* Pinned Sheet Header */}
+            <div
+              style={{
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '15px 18px 11px',
+                borderBottom: `1px solid ${hig.separator}`
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    setIsRhythmSheetOpen(false);
+                  }}
+                  className="hig-press"
+                  style={{
+                    background: hig.subtleFill,
+                    border: cardBorder,
+                    color: primaryText,
+                    borderRadius: 999,
+                    height: 28,
+                    padding: '0 11px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4
+                  }}
+                >
+                  ‹ Spectrum
+                </button>
+                <span
+                  style={{
+                    fontSize: 15.5,
+                    fontWeight: 700,
+                    letterSpacing: '-0.012em',
+                    color: primaryText
+                  }}
+                >
+                  Reading Rhythm
+                </span>
+              </div>
+
+              <HigCloseButton
+                isLight={isLight}
+                onClick={() => {
+                  audioManager.playButtonHum();
+                  setIsRhythmSheetOpen(false);
+                }}
+              />
+            </div>
+
+            {/* Scrollable Full-Sheet Body */}
+            <div
+              className="seamless-glass-scroll"
+              style={{
+                flex: '1 1 auto',
+                minHeight: 0,
+                overflowY: 'auto',
+                overflowX: 'hidden',
+                WebkitOverflowScrolling: 'touch',
+                padding: '14px 18px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 13
+              }}
+            >
+              {/* Hero Circular Weekly Goal Ring + Clean Streak Pill (No Fire Emoji, No "d"!) */}
+              {(() => {
+                const bigR = 45;
+                const bigCirc = 2 * Math.PI * bigR;
+                const bigPct = Math.min(100, Math.round(weeklyRatio * 100));
+                const bigOffset = bigCirc * (1 - weeklyRatio);
+
+                return (
+                  <div
+                    style={{
+                      borderRadius: 18,
+                      padding: 16,
+                      background: hig.groupedSectionBg,
+                      border: cardBorder,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 16
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'relative',
+                        width: 110,
+                        height: 110,
+                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      <svg
+                        width="110"
+                        height="110"
+                        viewBox="0 0 110 110"
+                        style={{ transform: 'rotate(-90deg)' }}
+                        aria-hidden="true"
+                      >
+                        <circle
+                          cx="55"
+                          cy="55"
+                          r={bigR}
+                          fill="none"
+                          stroke={ringTrackColor}
+                          strokeWidth="7.5"
+                        />
+                        <circle
+                          cx="55"
+                          cy="55"
+                          r={bigR}
+                          fill="none"
+                          stroke={ringStrokeColor}
+                          strokeWidth="7.5"
+                          strokeLinecap="round"
+                          strokeDasharray={bigCirc.toFixed(2)}
+                          strokeDashoffset={bigOffset.toFixed(2)}
+                        />
+                      </svg>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          textAlign: 'center'
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 17,
+                            fontWeight: 700,
+                            color: primaryText,
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        >
+                          {bigPct}%
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: secondaryText,
+                            fontVariantNumeric: 'tabular-nums',
+                            marginTop: 1
+                          }}
+                        >
+                          {weeklyReadMin}/{weeklyGoalMin}m
+                        </span>
+                      </div>
+                    </div>
+
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div
+                        style={{
+                           alignSelf: 'flex-start',
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          background: streakCount > 0 ? hig.accentWarmSoft : hig.subtleFill,
+                          border: streakCount > 0 ? hig.accentWarmBorder : cardBorder,
+                          color:
+                            streakCount > 0
+                              ? isLight
+                                ? '#7d5010'
+                                : '#f2cf94'
+                              : secondaryText
+                        }}
+                      >
+                        Streak · {streakCount}
+                      </div>
+                      <div style={{ fontSize: 14.5, fontWeight: 700, color: primaryText }}>
+                        Weekly Goal
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                        {[60, 120, 180, 300].map((goalMin) => {
+                          const active = notifPrefs.weeklyGoalMinutes === goalMin;
+                          return (
+                            <button
+                              key={goalMin}
+                              type="button"
+                              onClick={() => {
+                                audioManager.playButtonHum();
+                                onUpdateNotifPrefs?.({ weeklyGoalMinutes: goalMin });
+                              }}
+                              className="hig-press"
+                              style={{
+                                height: 30,
+                                padding: '0 10px',
+                                borderRadius: 9,
+                                border: active ? hig.accentPrimaryBorder : cardBorder,
+                                background: active ? hig.accentPrimarySoft : 'transparent',
+                                color: active ? hig.accentPrimaryText : secondaryText,
+                                fontSize: 12,
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {goalMin / 60}h
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* This Week's 7 Circular Day Rings */}
+              <div
+                style={{
+                  borderRadius: 18,
+                  padding: '13px 15px',
+                  background: hig.groupedSectionBg,
+                  border: cardBorder,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontSize: 12.5
+                  }}
+                >
+                  <span style={{ fontWeight: 700, color: primaryText }}>This Week</span>
+                  <span style={{ color: secondaryText, fontVariantNumeric: 'tabular-nums' }}>
+                    {overallLibraryTotals.activeWeekDaysCount} of 7 active
+                  </span>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  {overallLibraryTotals.weekDays.map((wd) => {
+                    const done = wd.minutes > 0;
+                    return (
+                      <div
+                        key={wd.key}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 5
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: '50%',
+                            background: done ? hig.accentPrimarySoft : 'transparent',
+                            border: done
+                              ? `1.5px solid ${hig.accentPrimary}`
+                              : wd.isToday
+                              ? `1.5px solid ${hig.accentWarm}`
+                              : cardBorder,
+                            color: done ? hig.accentPrimaryText : secondaryText,
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center'
+                          }}
+                        >
+                          {done ? `${wd.minutes}m` : '–'}
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: wd.isToday ? hig.accentWarm : secondaryText
+                          }}
+                        >
+                          {wd.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Overall Library Stats 2x2 Grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 10
+                }}
+              >
+                {[
+                  {
+                    lbl: 'Total Library Time',
+                    val: formatDurationHuman(overallLibraryTotals.totalSec)
+                  },
+                  {
+                    lbl: 'Longest Streak',
+                    val: String(overallLibraryTotals.longestStreak)
+                  },
+                  {
+                    lbl: 'Sessions Logged',
+                    val: String(overallLibraryTotals.sessionsCount)
+                  },
+                  {
+                    lbl: 'Books Finished',
+                    val: `${overallLibraryTotals.finishedCount} / ${books.length}`
+                  }
+                ].map((tile) => (
+                  <div
+                    key={tile.lbl}
+                    style={{
+                      borderRadius: 16,
+                      padding: '12px 14px',
+                      background: hig.groupedSectionBg,
+                      border: cardBorder
+                    }}
+                  >
+                    <div style={{ fontSize: 11.5, color: secondaryText, fontWeight: 500 }}>
+                      {tile.lbl}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 18,
+                        fontWeight: 700,
+                        color: primaryText,
+                        fontVariantNumeric: 'tabular-nums',
+                        marginTop: 4
+                      }}
+                    >
+                      {tile.val}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Daily Reading Reminder Controls */}
+              <div
+                style={{
+                  borderRadius: 18,
+                  padding: '13px 15px',
+                  background: hig.groupedSectionBg,
+                  border: cardBorder,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: primaryText }}>
+                      Daily Reading Reminder
+                    </div>
+                    <div style={{ fontSize: 11.5, color: secondaryText, marginTop: 1 }}>
+                      Notification check-in
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
+                    <input
+                      type="time"
+                      aria-label="Daily reminder time"
+                      value={notifPrefs.reminderTime}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          onUpdateNotifPrefs?.({ reminderTime: e.target.value });
+                        }
+                      }}
+                      style={{
+                        height: 36,
+                        padding: '0 8px',
+                        borderRadius: 10,
+                        border: cardBorder,
+                        background: hig.subtleFill,
+                        color: primaryText,
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                        colorScheme: isLight ? 'light' : 'dark',
+                        outline: 'none'
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onToggleStreakPush?.()}
+                      disabled={isPushBusy}
+                      className="hig-press"
+                      style={{
+                        height: 36,
+                        padding: '0 13px',
+                        borderRadius: 999,
+                        border: notifPrefs.streakReminderEnabled
+                          ? hig.accentPrimaryBorder
+                          : cardBorder,
+                        background: notifPrefs.streakReminderEnabled
+                          ? hig.accentPrimarySoft
+                          : hig.subtleFill,
+                        color: notifPrefs.streakReminderEnabled
+                          ? hig.accentPrimaryText
+                          : secondaryText,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: isPushBusy ? 'default' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5
+                      }}
+                    >
+                      <IconBell size={13} />
+                      <span>
+                        {isPushBusy
+                          ? '…'
+                          : notifPrefs.streakReminderEnabled
+                          ? 'On'
+                          : 'Off'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {pushStatusMsg && (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: pushStatusMsg.startsWith('✓')
+                        ? hig.accentPrimaryText
+                        : secondaryText,
+                      fontWeight: 500
+                    }}
+                  >
+                    {pushStatusMsg}
+                  </div>
+                )}
+              </div>
+            </div>
+          </HigSwipeSheet>,
+          document.body
+        )}
+    </div>
+  );
+}
 
 function toLocalDateKey(ts: number): string {
   const d = new Date(ts);
@@ -114,6 +2077,7 @@ export function ReadingRoomView({
   onOpenBookReader,
   onStartBookTimer,
   onAddManualReadingTime,
+  onUpdateBookCurrentPage,
   onAddBookClick,
   onScrollCompactChange
 }: {
@@ -139,6 +2103,7 @@ export function ReadingRoomView({
   onOpenBookReader: (bookId: number, entryIndex?: number) => void;
   onStartBookTimer: (bookId: number) => void;
   onAddManualReadingTime: (bookId: number, durationMinutes: number, dateKey: string) => void;
+  onUpdateBookCurrentPage?: (bookId: number, currentPage: number) => void;
   onAddBookClick: () => void;
   onScrollCompactChange?: (compact: boolean) => void;
 }) {
@@ -170,15 +2135,11 @@ export function ReadingRoomView({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
-  const [spectrumSort, setSpectrumSort] = useState<SpectrumSort>('color');
   const [selectedSpectrumId, setSelectedSpectrumId] = useState<number | null>(
     () => initialFocus?.bookId ?? null
   );
+  const [spectrumFocusNonce, setSpectrumFocusNonce] = useState<number>(0);
   const [failedCoverIds, setFailedCoverIds] = useState<Record<number, boolean>>({});
-  const [isAddTimeOpen, setIsAddTimeOpen] = useState(false);
-  const [isSpectrumInfoExpanded, setIsSpectrumInfoExpanded] = useState(false);
-  const [manualMinutes, setManualMinutes] = useState<number>(25);
-  const [manualDateKey, setManualDateKey] = useState<string>(() => daysAgoDateKey(0));
   const [expandedEntry, setExpandedEntry] = useState<{
     entry: BookPageEntry;
     book: SavedBook;
@@ -203,24 +2164,24 @@ export function ReadingRoomView({
     return () => ro.disconnect();
   }, [subView, isMobile, unseenSavedCount]);
 
+  const [prevFocusNonce, setPrevFocusNonce] = useState<number | undefined>(
+    () => initialFocus?.nonce
+  );
+  if (initialFocus && initialFocus.nonce !== prevFocusNonce) {
+    setPrevFocusNonce(initialFocus.nonce);
+    if (initialFocus.subView) {
+      setSubView(initialFocus.subView);
+    }
+    if (initialFocus.bookId !== undefined) {
+      setSelectedSpectrumId(initialFocus.bookId);
+      setSpectrumFocusNonce((n) => n + 1);
+    }
+  }
+
   useEffect(() => {
     if (!initialFocus) return;
-    if (initialFocus.bookId !== undefined) {
-      const targetBookId = initialFocus.bookId;
-      window.requestAnimationFrame(() => {
-        const el = document.querySelector(`[data-spine-book-id="${targetBookId}"]`);
-        if (el && 'scrollIntoView' in el) {
-          (el as HTMLElement).scrollIntoView({
-            behavior: 'smooth',
-            inline: 'center',
-            block: 'nearest'
-          });
-        }
-      });
-    }
     onConsumeInitialFocus?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFocus?.nonce]);
+  }, [initialFocus, onConsumeInitialFocus]);
 
   useEffect(() => {
     prewarmBookCovers(books);
@@ -354,36 +2315,6 @@ export function ReadingRoomView({
     return map;
   }, [books, readingSessions]);
 
-  const last28Days = useMemo(() => {
-    return Array.from({ length: 28 }, (_, idx) => {
-      const daysAgo = 27 - idx;
-      const key = daysAgoDateKey(daysAgo);
-      return { key, label: formatFriendlyDateKey(key), daysAgo };
-    });
-  }, []);
-
-  const spectrumBooks = useMemo(() => {
-    const arr = [...books];
-    arr.sort((a, b) => {
-      if (spectrumSort === 'time') {
-        const ta = (a.id !== undefined && statsByBookId.get(a.id)?.totalSeconds) || 0;
-        const tb = (b.id !== undefined && statsByBookId.get(b.id)?.totalSeconds) || 0;
-        return tb - ta;
-      }
-      if (spectrumSort === 'color') {
-        return getBookHue(a.extractedColor || a.color) - getBookHue(b.extractedColor || b.color);
-      }
-      if (spectrumSort === 'height') {
-        return getBookDimensions(b).height - getBookDimensions(a).height;
-      }
-      if (spectrumSort === 'pages') {
-        return (b.pageCount || 300) - (a.pageCount || 300);
-      }
-      return (b.rating || 0) - (a.rating || 0);
-    });
-    return arr;
-  }, [books, spectrumSort, statsByBookId]);
-
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const sorted = [...entries].sort((a, b) => b.createdAt - a.createdAt);
@@ -398,9 +2329,6 @@ export function ReadingRoomView({
       );
     });
   }, [entries, searchQuery, booksById]);
-
-  const activeSpectrumBook =
-    spectrumBooks.find((b) => b.id === selectedSpectrumId) || spectrumBooks[0] || null;
 
   const darkPageGradient = isFestive
     ? 'radial-gradient(circle at 50% 0%, #17221a 0%, #120f0d 58%, #0e0b09 100%)'
@@ -428,7 +2356,9 @@ export function ReadingRoomView({
         WebkitOverflowScrolling: 'touch',
         paddingTop: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 76px)' : 92,
         paddingBottom: isMobile
-          ? 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
+          ? subView === 'spectrum'
+            ? 'calc(env(safe-area-inset-bottom, 12px) + 64px)'
+            : 'calc(env(safe-area-inset-bottom, 16px) + var(--kb-inset, 0px) + 92px)'
           : 64,
         paddingLeft: isMobile
           ? 'max(16px, calc(env(safe-area-inset-left, 0px) + 16px))'
@@ -477,7 +2407,7 @@ export function ReadingRoomView({
       />
 
       <div style={{ maxWidth: 1180, margin: '0 auto', position: 'relative', zIndex: 2 }}>
-        {/* Apple HIG Large Title Header + Inline Summary */}
+        {/* Apple HIG Large Title Header + Inline Summary (No App Logo Badge beside title) */}
         <div
           style={{
             display: 'flex',
@@ -485,11 +2415,10 @@ export function ReadingRoomView({
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: 12,
-            marginBottom: 20
+            marginBottom: subView === 'spectrum' && isMobile ? 11 : 20
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <AppLogoBadge size={isMobile ? 34 : 38} isLight={isLight} />
             <div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                 <h1
@@ -542,7 +2471,7 @@ export function ReadingRoomView({
           </div>
         </div>
 
-        {/* Unified 44pt Control Bar: Segmented Sub-Tabs + Search + Filter/Sort */}
+        {/* Unified 44pt Control Bar: Segmented Sub-Tabs + Search + Filter/Sort (Search & Sort hidden on Spectrum!) */}
         <div
           style={{
             display: 'flex',
@@ -550,7 +2479,7 @@ export function ReadingRoomView({
             justifyContent: 'space-between',
             alignItems: isMobile ? 'stretch' : 'center',
             gap: 12,
-            marginBottom: 22
+            marginBottom: subView === 'spectrum' ? (isMobile ? 10 : 16) : 22
           }}
         >
           {/* Apple iOS Segmented Control (44pt outer height) */}
@@ -660,7 +2589,8 @@ export function ReadingRoomView({
             })}
           </div>
 
-          {/* Search + Dropdown Filter & Sort (44pt height) */}
+          {/* Search + Dropdown Filter & Sort (Hidden on Spectrum so Spectrum stays clean & single-screen) */}
+          {subView !== 'spectrum' && (
           <div
             style={{
               display: 'flex',
@@ -766,27 +2696,8 @@ export function ReadingRoomView({
                 />
               </>
             )}
-
-            {subView === 'spectrum' && (
-              <HigPullDownSelect<SpectrumSort>
-                value={spectrumSort}
-                ariaLabel="Sort Spine Spectrum"
-                isLight={isLight}
-                align="right"
-                onChange={(next) => {
-                  audioManager.playButtonHum();
-                  setSpectrumSort(next);
-                }}
-                options={[
-                  { value: 'color', label: 'By Color' },
-                  { value: 'time', label: 'By Reading Time' },
-                  { value: 'height', label: 'By Height' },
-                  { value: 'pages', label: 'By Thickness' },
-                  { value: 'rating', label: 'By Rating' }
-                ]}
-              />
-            )}
           </div>
+          )}
         </div>
 
         {/* Empty Library */}
@@ -1120,1164 +3031,31 @@ export function ReadingRoomView({
           </div>
         )}
 
-        {/* 2. SPINE SPECTRUM */}
+        {/* 2. SPINE SPECTRUM (Infinite Spine-to-Cover Carousel + Under-Book Scroller + Spectrum Streak Circle + Single-Screen Stats) */}
         {books.length > 0 && subView === 'spectrum' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div
-              className="seamless-glass-scroll"
-              style={{
-                position: 'relative',
-                background: cardBg,
-                border: cardBorder,
-                borderRadius: 22,
-                padding: '24px 20px 0',
-                overflowX: 'auto',
-                boxShadow: hig.cardShadow
-              }}
-            >
-              {isFestive && <MiniShelfGarlandTrim isLight={isLight} />}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-end',
-                  gap: 4,
-                  minHeight: isMobile ? 228 : 265,
-                  paddingBottom: 2
-                }}
-              >
-                {spectrumBooks.map((book) => {
-                  const dim = getBookDimensions(book);
-                  const mobileSpineScale = isMobile ? 0.86 : 1;
-                  const wPx = Math.max(
-                    24,
-                    Math.min(66, Math.round(dim.thickness * 102 * mobileSpineScale))
-                  );
-                  const hPx = Math.max(
-                    144,
-                    Math.min(258, Math.round(dim.height * 98 * mobileSpineScale))
-                  );
-                  const bg = book.extractedColor || book.color || '#3d3028';
-                  const foil = getFoilColors(bg, book.foilStyle || 'auto');
-                  const isChosen = activeSpectrumBook?.id === book.id;
-                  const hasPages =
-                    book.id !== undefined && (entriesByBook.get(book.id)?.length || 0) > 0;
-                  const bStats = book.id !== undefined ? statsByBookId.get(book.id) : undefined;
-                  const hasReadTime = (bStats?.totalSeconds || 0) > 0;
-
-                  return (
-                    <div
-                      key={book.id}
-                      data-spine-book-id={book.id}
-                      onClick={() => {
-                        audioManager.playSpineTick();
-                        setSelectedSpectrumId(book.id ?? null);
-                        setIsAddTimeOpen(false);
-                        setIsSpectrumInfoExpanded(false);
-                      }}
-                      title={`${book.title} — ${book.author}${hasReadTime ? ` · ${formatDurationHuman(bStats?.totalSeconds || 0)} read` : ''}`}
-                      style={{
-                        width: wPx,
-                        height: hPx,
-                        flexShrink: 0,
-                        borderRadius: dim.isHardcover ? '5px 5px 2px 2px' : '3px 3px 2px 2px',
-                        background: book.spineUrl
-                          ? `url(${book.spineUrl}) center / 100% 100% no-repeat`
-                          : `linear-gradient(90deg, rgba(0,0,0,0.34) 0%, rgba(255,255,255,0.09) 20%, transparent 50%, rgba(0,0,0,0.38) 100%), ${bg}`,
-                        border: isChosen
-                          ? isFestive
-                            ? '2px solid #dfb46a'
-                            : '2px solid #88c298'
-                          : `1px solid ${foil.border}`,
-                        transform: isChosen ? 'translateY(-12px)' : 'translateY(0)',
-                        transition: 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1)',
-                        cursor: 'pointer',
-                        position: 'relative',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}
-                    >
-                      {!book.spineUrl && (
-                        <div
-                          style={{
-                            writingMode: 'vertical-rl',
-                            textOrientation: 'mixed',
-                            color: foil.text,
-                            fontWeight: 600,
-                            fontSize: Math.max(11, Math.min(13, Math.round(wPx * 0.32))),
-                            letterSpacing: '0.05em',
-                            maxHeight: hPx - 26,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            userSelect: 'none'
-                          }}
-                        >
-                          {book.title.split(':')[0].toUpperCase()}
-                        </div>
-                      )}
-
-                      {hasReadTime && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: 0,
-                            left: 5,
-                            width: 5,
-                            height: 14,
-                            background: '#d9a962',
-                            borderRadius: '0 0 2px 2px'
-                          }}
-                        />
-                      )}
-
-                      {hasPages && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: 0,
-                            right: 5,
-                            width: 5,
-                            height: 14,
-                            background: '#8fb999',
-                            borderRadius: '0 0 2px 2px'
-                          }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-                {isFestive && spectrumBooks.length > 0 && (
-                  <div style={{ marginLeft: 4, paddingBottom: 1 }}>
-                    <MiniBronzeTreeBookend height={isMobile ? 68 : 82} />
-                  </div>
-                )}
-              </div>
-              <div
-                style={{
-                  position: 'relative',
-                  height: 14,
-                  margin: '0 -20px',
-                  backgroundColor: isLight ? '#cbb394' : '#2f2118',
-                  backgroundImage:
-                    'linear-gradient(180deg, rgba(255, 250, 242, 0.14) 0%, rgba(0, 0, 0, 0.16) 100%)',
-                  borderRadius: '0 0 22px 22px'
-                }}
-              >
-                {isFestive && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        left: 16,
-                        top: -3,
-                        width: 64,
-                        height: 5,
-                        borderRadius: '8px 8px 2px 2px',
-                        background: isLight ? '#ffffff' : 'rgba(238, 234, 226, 0.86)'
-                      }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        right: 18,
-                        top: -3,
-                        width: 54,
-                        height: 5,
-                        borderRadius: '8px 8px 2px 2px',
-                        background: isLight ? '#ffffff' : 'rgba(238, 234, 226, 0.86)'
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Streak, Weekly Reading Goal & Daily Reminder Bar */}
-            {streakStats && notifPrefs && (
-              <div
-                style={{
-                  background: cardBg,
-                  border: cardBorder,
-                  borderRadius: 20,
-                  padding: isMobile ? '14px 16px' : '16px 20px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                  boxShadow: hig.cardShadow
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12
-                  }}
-                >
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        minHeight: 36,
-                        gap: 6,
-                        padding: '0 12px',
-                        borderRadius: 999,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                        background:
-                          streakStats.currentStreak > 0 ? hig.accentWarmSoft : hig.subtleFill,
-                        border:
-                          streakStats.currentStreak > 0 ? hig.accentWarmBorder : cardBorder,
-                        color:
-                          streakStats.currentStreak > 0
-                            ? isLight
-                              ? '#7d5010'
-                              : '#f2cf94'
-                            : secondaryText
-                      }}
-                    >
-                      <span>Streak:</span>
-                      <strong>
-                        {streakStats.currentStreak}{' '}
-                        {streakStats.currentStreak === 1 ? 'day' : 'days'}
-                      </strong>
-                      {streakStats.hasReadToday && (
-                        <span style={{ opacity: 0.85 }}>· Read today</span>
-                      )}
-                    </span>
-
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        minHeight: 36,
-                        gap: 8,
-                        padding: '0 12px',
-                        borderRadius: 999,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                        background: hig.subtleFill,
-                        border: cardBorder,
-                        color: primaryText
-                      }}
-                    >
-                      <span>
-                        Week: {streakStats.weeklyReadMinutes}m / {notifPrefs.weeklyGoalMinutes}m
-                      </span>
-                      <select
-                        aria-label="Weekly reading goal"
-                        value={notifPrefs.weeklyGoalMinutes}
-                        onChange={(e) => {
-                          audioManager.playButtonHum();
-                          onUpdateNotifPrefs?.({
-                            weeklyGoalMinutes: Number(e.target.value) || 120
-                          });
-                        }}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: hig.accentPrimaryText,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          outline: 'none',
-                          padding: '4px 0'
-                        }}
-                      >
-                        <option value={60} style={{ color: '#1a1613' }}>
-                          1h goal
-                        </option>
-                        <option value={120} style={{ color: '#1a1613' }}>
-                          2h goal
-                        </option>
-                        <option value={180} style={{ color: '#1a1613' }}>
-                          3h goal
-                        </option>
-                        <option value={300} style={{ color: '#1a1613' }}>
-                          5h goal
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Daily Streak Push Toggle & Time Picker (40-44pt touch height) */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <input
-                      type="time"
-                      aria-label="Daily reminder time"
-                      value={notifPrefs.reminderTime}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          onUpdateNotifPrefs?.({ reminderTime: e.target.value });
-                        }
-                      }}
-                      style={{
-                        height: 40,
-                        padding: '0 10px',
-                        borderRadius: 10,
-                        border: cardBorder,
-                        background: hig.subtleFill,
-                        color: primaryText,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                        colorScheme: isLight ? 'light' : 'dark',
-                        outline: 'none'
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onToggleStreakPush?.()}
-                      disabled={isPushBusy}
-                      className="hig-press"
-                      style={{
-                        minHeight: 40,
-                        padding: '0 14px',
-                        borderRadius: 999,
-                        border: notifPrefs.streakReminderEnabled
-                          ? hig.accentPrimaryBorder
-                          : cardBorder,
-                        background: notifPrefs.streakReminderEnabled
-                          ? hig.accentPrimarySoft
-                          : hig.subtleFill,
-                        color: notifPrefs.streakReminderEnabled
-                          ? hig.accentPrimaryText
-                          : secondaryText,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        cursor: isPushBusy ? 'default' : 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6
-                      }}
-                    >
-                      <IconBell size={14} />
-                      <span>
-                        {isPushBusy
-                          ? 'Connecting…'
-                          : notifPrefs.streakReminderEnabled
-                          ? 'Reminders On'
-                          : 'Reminders Off'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Weekly Goal Progress Track */}
-                <div
-                  style={{
-                    width: '100%',
-                    height: 6,
-                    borderRadius: 999,
-                    background: hig.subtleFill,
-                    overflow: 'hidden'
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.round(
-                          (streakStats.weeklyReadMinutes /
-                            Math.max(1, notifPrefs.weeklyGoalMinutes)) *
-                            100
-                        )
-                      )}%`,
-                      height: '100%',
-                      borderRadius: 999,
-                      background:
-                        streakStats.weeklyReadMinutes >= notifPrefs.weeklyGoalMinutes
-                          ? hig.accentPrimary
-                          : hig.accentWarm,
-                      transition: 'width 0.35s cubic-bezier(0.32, 0.72, 0, 1)'
-                    }}
-                  />
-                </div>
-
-                {pushStatusMsg && (
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: pushStatusMsg.startsWith('✓')
-                        ? hig.accentPrimaryText
-                        : secondaryText,
-                      fontWeight: 500
-                    }}
-                  >
-                    {pushStatusMsg}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeSpectrumBook &&
-              (() => {
-                const activeStats =
-                  (activeSpectrumBook.id !== undefined &&
-                    statsByBookId.get(activeSpectrumBook.id)) || {
-                    totalSeconds: 0,
-                    sessionCount: 0,
-                    longestSeconds: 0,
-                    avgSeconds: 0,
-                    daysMap: new Map<string, number>(),
-                    uniqueDaysCount: 0,
-                    lastPickedUpKey: null,
-                    sessions: []
-                  };
-
-                const activeDim = getBookDimensions(activeSpectrumBook);
-                const savedEntriesCount =
-                  activeSpectrumBook.id !== undefined
-                    ? entriesByBook.get(activeSpectrumBook.id)?.length || 0
-                    : 0;
-                const statusKey = activeSpectrumBook.readingStatus || 'unread';
-                const statusLabel =
-                  statusKey === 'reading'
-                    ? 'Currently Reading'
-                    : statusKey === 'finished'
-                    ? 'Finished'
-                    : statusKey === 'favorite'
-                    ? 'Favorite'
-                    : 'To Read';
-                const userReviewText = (activeSpectrumBook.personalNotes || '').trim();
-                const pubSynopsisText =
-                  activeSpectrumBook.review &&
-                  activeSpectrumBook.review.trim() !== 'No publisher synopsis recorded.'
-                    ? activeSpectrumBook.review.trim()
-                    : '';
-                const combinedSpectrumText = userReviewText || pubSynopsisText;
-                const hasRealSynopsis = Boolean(combinedSpectrumText);
-
-                const pillBadgeStyle: CSSProperties = {
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  padding: '3.5px 10px',
-                  borderRadius: 999,
-                  background: hig.subtleFill,
-                  border: cardBorder,
-                  color: secondaryText,
-                  whiteSpace: 'nowrap'
-                };
-
-                return (
-                  <div
-                    style={{
-                      background: cardBg,
-                      border: cardBorder,
-                      borderRadius: 22,
-                      padding: isMobile ? 18 : 24,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 18,
-                      boxShadow: hig.cardShadow
-                    }}
-                  >
-                    {/* Header Block */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: isMobile ? 'column' : 'row',
-                        flexWrap: isMobile ? 'nowrap' : 'wrap',
-                        justifyContent: 'space-between',
-                        alignItems: isMobile ? 'stretch' : 'flex-start',
-                        gap: 16
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          gap: 14,
-                          alignItems: 'flex-start',
-                          minWidth: isMobile ? 0 : 260,
-                          flex: isMobile ? 'none' : '1 1 280px'
-                        }}
-                      >
-                        <BookCoverImg
-                          coverDataUrl={activeSpectrumBook.coverDataUrl}
-                          coverUrl={activeSpectrumBook.coverUrl}
-                          isbn={activeSpectrumBook.isbn}
-                          title={activeSpectrumBook.title}
-                          author={activeSpectrumBook.author}
-                          accentColor={
-                            activeSpectrumBook.extractedColor ||
-                            activeSpectrumBook.color ||
-                            '#4a372c'
-                          }
-                          isLight={isLight}
-                          width={isMobile ? 66 : 72}
-                          height={isMobile ? 98 : 108}
-                          borderRadius={8}
-                          showTitleFallback
-                          style={{
-                            boxShadow: '0 6px 16px rgba(0, 0, 0, 0.28)'
-                          }}
-                        />
-
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontSize: isMobile ? 17.5 : 20,
-                              fontWeight: 700,
-                              letterSpacing: '-0.018em',
-                              color: primaryText,
-                              lineHeight: 1.25,
-                              display: '-webkit-box',
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: 'vertical',
-                              overflow: 'hidden',
-                              wordBreak: 'break-word'
-                            }}
-                          >
-                            {activeSpectrumBook.title}
-                          </div>
-
-                          <div
-                            style={{
-                              fontSize: 13.5,
-                              color: secondaryText,
-                              marginTop: 4,
-                              display: 'flex',
-                              flexWrap: 'wrap',
-                              alignItems: 'center',
-                              gap: 6
-                            }}
-                          >
-                            <span style={{ fontWeight: 500 }}>{activeSpectrumBook.author}</span>
-                            {activeSpectrumBook.rating > 0 && (
-                              <>
-                                <span style={{ opacity: 0.45 }}>·</span>
-                                <span style={{ color: hig.accentWarm, fontSize: 12.5 }}>
-                                  {'★'.repeat(activeSpectrumBook.rating)}
-                                </span>
-                              </>
-                            )}
-                          </div>
-
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-                            <span
-                              style={{
-                                ...pillBadgeStyle,
-                                background:
-                                  statusKey === 'reading'
-                                    ? hig.accentPrimarySoft
-                                    : statusKey === 'finished'
-                                    ? hig.accentWarmSoft
-                                    : pillBadgeStyle.background,
-                                border:
-                                  statusKey === 'reading'
-                                    ? hig.accentPrimaryBorder
-                                    : statusKey === 'finished'
-                                    ? hig.accentWarmBorder
-                                    : cardBorder,
-                                color:
-                                  statusKey === 'reading'
-                                    ? hig.accentPrimaryText
-                                    : statusKey === 'finished'
-                                    ? isLight
-                                      ? '#7d5010'
-                                      : '#edd09d'
-                                    : secondaryText
-                              }}
-                            >
-                              {statusLabel}
-                            </span>
-
-                            {(activeSpectrumBook.isFavorite ||
-                              activeSpectrumBook.readingStatus === 'favorite') && (
-                              <span
-                                style={{
-                                  ...pillBadgeStyle,
-                                  background: 'rgba(232, 111, 140, 0.16)',
-                                  border: '1px solid rgba(232, 111, 140, 0.42)',
-                                  color: isLight ? '#9c2444' : '#f9c2d1'
-                                }}
-                              >
-                                ♥ Favorite
-                              </span>
-                            )}
-
-                            <span style={pillBadgeStyle}>
-                              {activeSpectrumBook.pageCount || 300} p ·{' '}
-                              {activeDim.isHardcover ? 'Hardcover' : 'Paperback'}
-                            </span>
-
-                            {savedEntriesCount > 0 && (
-                              <span
-                                style={{
-                                  ...pillBadgeStyle,
-                                  color: hig.accentPrimaryText,
-                                  background: hig.accentPrimarySoft,
-                                  border: hig.accentPrimaryBorder
-                                }}
-                              >
-                                {savedEntriesCount} saved
-                              </span>
-                            )}
-
-                            {activeSpectrumBook.isbn && (
-                              <span style={pillBadgeStyle}>ISBN {activeSpectrumBook.isbn}</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* 44pt Action Buttons Bar (2x2 grid on phones so labels never clip) */}
-                      <div
-                        style={{
-                          display: isMobile ? 'grid' : 'flex',
-                          gridTemplateColumns: isMobile ? '1fr 1fr' : undefined,
-                          flexWrap: 'nowrap',
-                          gap: 8,
-                          alignItems: 'center',
-                          width: isMobile ? '100%' : 'auto'
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            activeSpectrumBook.id !== undefined &&
-                            onStartBookTimer(activeSpectrumBook.id)
-                          }
-                          className="hig-press"
-                          style={{
-                            flex: isMobile ? 1 : 'initial',
-                            height: 44,
-                            padding: isMobile ? '0 12px' : '0 16px',
-                            borderRadius: 12,
-                            border: isFestive
-                              ? '1px solid rgba(223, 180, 106, 0.52)'
-                              : isLight
-                              ? '1px solid #1c1815'
-                              : hig.accentPrimaryBorder,
-                            background: isFestive
-                              ? isLight
-                                ? '#1f3d28'
-                                : 'rgba(38, 76, 48, 0.62)'
-                              : isLight
-                              ? '#1c1815'
-                              : hig.accentPrimarySoft,
-                            color: isLight ? '#faf6ef' : hig.accentPrimaryText,
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 7,
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.05"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <line x1="10" y1="2" x2="14" y2="2" />
-                            <line x1="12" y1="2" x2="12" y2="5" />
-                            <circle cx="12" cy="13.5" r="8" />
-                            <polyline points="12 9.5 12 13.5 14.8 15.2" />
-                          </svg>
-                          <span>Start Timer</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            audioManager.playButtonHum();
-                            setIsAddTimeOpen((v) => !v);
-                          }}
-                          className="hig-press"
-                          style={{
-                            flex: isMobile ? 1 : 'initial',
-                            height: 44,
-                            padding: isMobile ? '0 12px' : '0 15px',
-                            borderRadius: 12,
-                            border: cardBorder,
-                            background: hig.subtleFill,
-                            color: primaryText,
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          {isAddTimeOpen ? 'Cancel' : '+ Add Time'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            activeSpectrumBook.id !== undefined &&
-                            onOpenBookReader(activeSpectrumBook.id, 0)
-                          }
-                          title="Open Saved Pages"
-                          aria-label="Open Saved Pages"
-                          className="hig-press"
-                          style={{
-                            width: isMobile ? '100%' : 44,
-                            height: 44,
-                            flexShrink: 0,
-                            borderRadius: 12,
-                            border: hig.accentPrimaryBorder,
-                            background: hig.accentPrimarySoft,
-                            color: hig.accentPrimaryText,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                          }}
-                        >
-                          <IconBookOpen size={17} />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            activeSpectrumBook.id !== undefined &&
-                            onInspectOnShelf(activeSpectrumBook.id)
-                          }
-                          title="Locate on 3D Shelf"
-                          aria-label="Locate on 3D Shelf"
-                          className="hig-press"
-                          style={{
-                            width: isMobile ? '100%' : 44,
-                            height: 44,
-                            flexShrink: 0,
-                            borderRadius: 12,
-                            border: cardBorder,
-                            background: hig.subtleFill,
-                            color: primaryText,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center'
-                          }}
-                        >
-                          <IconShelf3D size={17} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Expandable Synopsis Preview */}
-                    {hasRealSynopsis && (
-                      <div
-                        onClick={() => setIsSpectrumInfoExpanded((v) => !v)}
-                        style={{
-                          padding: '12px 15px',
-                          borderRadius: 14,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: 13.5,
-                            lineHeight: 1.52,
-                            color: secondaryText,
-                            ...(isSpectrumInfoExpanded
-                              ? {}
-                              : {
-                                  display: '-webkit-box',
-                                  WebkitLineClamp: 2,
-                                  WebkitBoxOrient: 'vertical',
-                                  overflow: 'hidden'
-                                })
-                          }}
-                        >
-                          {combinedSpectrumText}
-                        </div>
-                        {combinedSpectrumText.length > 135 && (
-                          <div
-                            style={{
-                              fontSize: 12,
-                              fontWeight: 600,
-                              color: hig.accentPrimaryText,
-                              marginTop: 5
-                            }}
-                          >
-                            {isSpectrumInfoExpanded ? 'Show less' : 'Read synopsis'}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Inline Manual "+ Add Time" Drawer */}
-                    {isAddTimeOpen && activeSpectrumBook.id !== undefined && (
-                      <div
-                        className="hig-popover-enter"
-                        style={{
-                          padding: isMobile ? 14 : 16,
-                          borderRadius: 16,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder,
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            gap: 8
-                          }}
-                        >
-                          <span style={{ fontSize: 13, fontWeight: 600, color: secondaryText }}>
-                            Quick log:
-                          </span>
-                          {[15, 30, 45, 60].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setManualMinutes(preset)}
-                              className="hig-press"
-                              style={{
-                                minHeight: 38,
-                                padding: '0 12px',
-                                borderRadius: 9,
-                                border:
-                                  manualMinutes === preset
-                                    ? hig.accentPrimaryBorder
-                                    : cardBorder,
-                                background:
-                                  manualMinutes === preset
-                                    ? hig.accentPrimarySoft
-                                    : 'transparent',
-                                color:
-                                  manualMinutes === preset
-                                    ? hig.accentPrimaryText
-                                    : primaryText,
-                                fontSize: 13,
-                                fontWeight: 600,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              +{preset}m
-                            </button>
-                          ))}
-                        </div>
-
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            gap: 8
-                          }}
-                        >
-                          <input
-                            type="number"
-                            min={1}
-                            max={720}
-                            value={manualMinutes}
-                            onChange={(e) => setManualMinutes(Number(e.target.value) || 1)}
-                            style={{
-                              width: 74,
-                              height: 42,
-                              padding: '0 10px',
-                              borderRadius: 10,
-                              border: hig.inputBorder,
-                              background: isLight ? '#ffffff' : '#181411',
-                              color: primaryText,
-                              fontSize: 14,
-                              fontWeight: 600,
-                              fontVariantNumeric: 'tabular-nums'
-                            }}
-                          />
-                          <span style={{ fontSize: 13, color: secondaryText }}>min on</span>
-                          <input
-                            type="date"
-                            value={manualDateKey}
-                            onChange={(e) => setManualDateKey(e.target.value)}
-                            style={{
-                              height: 42,
-                              padding: '0 11px',
-                              borderRadius: 10,
-                              border: hig.inputBorder,
-                              background: isLight ? '#ffffff' : '#181411',
-                              color: primaryText,
-                              fontSize: 13,
-                              colorScheme: isLight ? 'light' : 'dark'
-                            }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onAddManualReadingTime(
-                                activeSpectrumBook.id!,
-                                manualMinutes,
-                                manualDateKey
-                              );
-                              setIsAddTimeOpen(false);
-                            }}
-                            className="hig-press"
-                            style={{
-                              height: 42,
-                              padding: '0 16px',
-                              borderRadius: 10,
-                              border: 'none',
-                              background: isLight ? '#1c1815' : '#faf5ec',
-                              color: isLight ? '#faf6ef' : '#181411',
-                              fontSize: 13.5,
-                              fontWeight: 600,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            Save Time
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 4 Key Reading Progress Statistics Cards */}
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)',
-                        gap: 12
-                      }}
-                    >
-                      <div
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 15,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder
-                        }}
-                      >
-                        <div style={{ fontSize: 12, color: secondaryText, fontWeight: 600 }}>
-                          Total Time Read
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 22,
-                            fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums',
-                            color: primaryText,
-                            marginTop: 5
-                          }}
-                        >
-                          {formatDurationHuman(activeStats.totalSeconds)}
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 15,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder
-                        }}
-                      >
-                        <div style={{ fontSize: 12, color: secondaryText, fontWeight: 600 }}>
-                          Days Picked Up
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 22,
-                            fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums',
-                            color: primaryText,
-                            marginTop: 5
-                          }}
-                        >
-                          {activeStats.uniqueDaysCount}{' '}
-                          <span style={{ fontSize: 13.5, fontWeight: 500, color: secondaryText }}>
-                            {activeStats.uniqueDaysCount === 1 ? 'day' : 'days'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 15,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder
-                        }}
-                      >
-                        <div style={{ fontSize: 12, color: secondaryText, fontWeight: 600 }}>
-                          Sessions · Average
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 22,
-                            fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums',
-                            color: primaryText,
-                            marginTop: 5
-                          }}
-                        >
-                          {activeStats.sessionCount}{' '}
-                          <span style={{ fontSize: 13, fontWeight: 500, color: secondaryText }}>
-                            · {formatDurationHuman(activeStats.avgSeconds)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 15,
-                          background: hig.groupedSectionBg,
-                          border: cardBorder
-                        }}
-                      >
-                        <div style={{ fontSize: 12, color: secondaryText, fontWeight: 600 }}>
-                          Last Picked Up
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 19,
-                            fontWeight: 700,
-                            color: primaryText,
-                            marginTop: 7
-                          }}
-                        >
-                          {activeStats.lastPickedUpKey
-                            ? formatFriendlyDateKey(activeStats.lastPickedUpKey)
-                            : 'Not yet'}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Visual 28-Day Pickup Strip + Recent Reading Days Chips */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 11,
-                        padding: '16px 18px',
-                        borderRadius: 16,
-                        background: hig.groupedSectionBg,
-                        border: cardBorder
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: 6
-                        }}
-                      >
-                        <span style={{ fontSize: 13, fontWeight: 600, color: primaryText }}>
-                          Activity (Last 28 Days)
-                        </span>
-                        {activeStats.longestSeconds > 0 && (
-                          <span
-                            style={{
-                              fontSize: 12,
-                              color: secondaryText,
-                              fontVariantNumeric: 'tabular-nums'
-                            }}
-                          >
-                            Longest session: {formatDurationHuman(activeStats.longestSeconds)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: isMobile ? 'repeat(14, 1fr)' : 'repeat(28, 1fr)',
-                          gap: 5
-                        }}
-                      >
-                        {last28Days.map((day) => {
-                          const sec = activeStats.daysMap.get(day.key) || 0;
-                          const intensity =
-                            sec <= 0 ? 0 : sec < 20 * 60 ? 0.42 : sec < 45 * 60 ? 0.72 : 0.96;
-
-                          return (
-                            <div
-                              key={day.key}
-                              title={`${day.label}: ${sec > 0 ? formatDurationHuman(sec) : 'No session'}`}
-                              style={{
-                                height: 24,
-                                borderRadius: 6,
-                                background:
-                                  intensity === 0
-                                    ? hig.subtleFill
-                                    : isFestive
-                                    ? `rgba(46, 114, 64, ${Math.min(1, intensity + 0.08)})`
-                                    : `rgba(88, 156, 106, ${intensity})`,
-                                border:
-                                  day.daysAgo === 0
-                                    ? `1.5px solid ${hig.accentWarm}`
-                                    : '1px solid transparent',
-                                transition: 'all 0.15s ease'
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-
-                      {activeStats.sessions.length > 0 ? (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
-                          {activeStats.sessions.slice(0, 10).map((sess) => (
-                            <div
-                              key={sess.id}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: 999,
-                                background: hig.subtleFill,
-                                border: cardBorder,
-                                fontSize: 12,
-                                fontVariantNumeric: 'tabular-nums',
-                                color: primaryText,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 6
-                              }}
-                            >
-                              <span style={{ fontWeight: 600 }}>
-                                {formatFriendlyDateKey(sess.dateKey)}
-                              </span>
-                              <span style={{ opacity: 0.45 }}>·</span>
-                              <span
-                                style={{
-                                  color: hig.accentPrimaryText,
-                                  fontWeight: 700
-                                }}
-                              >
-                                {formatDurationHuman(sess.durationSeconds)}
-                              </span>
-                              <span style={{ fontSize: 11, color: secondaryText }}>
-                                ({sess.mode === 'manual' ? 'added' : sess.mode})
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: 13, color: secondaryText, marginTop: 2 }}>
-                          No reading sessions logged yet — tap <strong>Start Timer</strong> or{' '}
-                          <strong>+ Add Time</strong> above.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()}
-          </div>
+          <SpectrumInfiniteTab
+            key={`spectrum-${spectrumFocusNonce}`}
+            books={books}
+            entriesByBook={entriesByBook}
+            statsByBookId={statsByBookId}
+            readingSessions={readingSessions}
+            initialBookId={selectedSpectrumId}
+            isLight={isLight}
+            isMobile={isMobile}
+            isFestive={isFestive}
+            hig={hig}
+            streakStats={streakStats}
+            notifPrefs={notifPrefs}
+            pushStatusMsg={pushStatusMsg}
+            isPushBusy={isPushBusy}
+            onToggleStreakPush={onToggleStreakPush}
+            onUpdateNotifPrefs={onUpdateNotifPrefs}
+            onInspectOnShelf={onInspectOnShelf}
+            onOpenBookReader={onOpenBookReader}
+            onStartBookTimer={onStartBookTimer}
+            onAddManualReadingTime={onAddManualReadingTime}
+            onUpdateBookCurrentPage={onUpdateBookCurrentPage}
+          />
         )}
 
         {/* 3. SAVED PAGES */}

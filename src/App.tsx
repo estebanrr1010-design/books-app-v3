@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.6';
+const APP_BUILD_VERSION = 'v3.5.7';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -1481,6 +1481,7 @@ function MainShelfApp() {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [isChronoRunning, setIsChronoRunning] = useState<boolean>(false);
   const [timerAlarmTriggered, setTimerAlarmTriggered] = useState<boolean>(false);
+  const [finishPageDraft, setFinishPageDraft] = useState<string>('');
   const [isTableMinimized, setIsTableMinimized] = useState<boolean>(false);
   const [isSceneChronoMinimized, setIsSceneChronoMinimized] = useState<boolean>(false);
   const tableSessionCounterRef = useRef(1);
@@ -4085,12 +4086,43 @@ function MainShelfApp() {
     [allSessions, allBooks, notifPrefs, showFloatingAlert, activeReadingBookTitle]
   );
 
+  const handleUpdateBookCurrentPage = useCallback(
+    async (bookId: number, nextPage: number) => {
+      const existing = await db.books.get(bookId);
+      if (!existing) return;
+      const maxPages = existing.pageCount && existing.pageCount > 0 ? existing.pageCount : 0;
+      const clamped =
+        maxPages > 0
+          ? Math.min(maxPages, Math.max(0, Math.round(nextPage)))
+          : Math.max(0, Math.round(nextPage));
+      const statusPatch: Partial<SavedBook> = {};
+      if (maxPages > 0 && clamped >= maxPages && existing.readingStatus !== 'finished') {
+        statusPatch.readingStatus = 'finished';
+      } else if (
+        clamped > 0 &&
+        (!existing.readingStatus || existing.readingStatus === 'unread')
+      ) {
+        statusPatch.readingStatus = 'reading';
+      }
+      await db.books.update(bookId, {
+        currentPage: clamped,
+        updatedAt: Date.now(),
+        ...statusPatch
+      });
+    },
+    []
+  );
+
   const handleConfirmFinishReading = useCallback(async () => {
     const bookId = tableSession?.book.id;
     const loggedSec = Math.round(elapsedSecondsRef.current || elapsedSeconds);
+    const trimmedPage = finishPageDraft.trim();
+    const parsedPage = trimmedPage !== '' ? parseInt(trimmedPage, 10) : NaN;
+
     setIsChronoRunning(false);
     setIsPickingTimerDuration(false);
     setTimerAlarmTriggered(false);
+    setFinishPageDraft('');
     setIsTableMinimized(false);
     setFloatingAlertBanner(null);
     clearPersistedReadingSession();
@@ -4098,6 +4130,10 @@ function MainShelfApp() {
     audioManager.playPageTurn();
     audioManager.playDeepSoftWhoosh();
     setTableStage('flying-to-shelf');
+
+    if (bookId !== undefined && Number.isFinite(parsedPage) && parsedPage >= 0) {
+      await handleUpdateBookCurrentPage(bookId, parsedPage);
+    }
 
     if (bookId !== undefined && loggedSec >= 1) {
       await recordSessionAndCheckMilestones({
@@ -4108,7 +4144,14 @@ function MainShelfApp() {
         createdAt: Date.now()
       });
     }
-  }, [tableSession, elapsedSeconds, chronoMode, recordSessionAndCheckMilestones]);
+  }, [
+    tableSession,
+    elapsedSeconds,
+    finishPageDraft,
+    chronoMode,
+    handleUpdateBookCurrentPage,
+    recordSessionAndCheckMilestones
+  ]);
 
   const handleAddManualReadingTime = useCallback(
     async (bookId: number, durationMinutes: number, dateKey: string) => {
@@ -5880,6 +5923,7 @@ function MainShelfApp() {
             if (b) handleLaunchReadingTable(b, false);
           }}
           onAddManualReadingTime={handleAddManualReadingTime}
+          onUpdateBookCurrentPage={handleUpdateBookCurrentPage}
           onAddBookClick={() => setIsModalOpen(true)}
         />
       )}
@@ -7899,6 +7943,57 @@ function MainShelfApp() {
                     </div>
                   )}
 
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 9px',
+                      borderRadius: 999,
+                      background: 'rgba(var(--lg-ink), 0.08)',
+                      border: '1px solid rgba(var(--lg-ink), 0.16)'
+                    }}
+                  >
+                    <span style={{ fontSize: 11, color: 'var(--lg-label-2)', fontWeight: 600 }}>
+                      Page
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={tableSession.book.pageCount || 9999}
+                      placeholder={
+                        tableSession.book.currentPage
+                          ? `${tableSession.book.currentPage}`
+                          : 'opt.'
+                      }
+                      value={finishPageDraft}
+                      onChange={(e) => setFinishPageDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          void handleConfirmFinishReading();
+                        }
+                      }}
+                      aria-label="Current page reached (optional)"
+                      style={{
+                        width: 52,
+                        background: 'transparent',
+                        border: 'none',
+                        outline: 'none',
+                        color: 'var(--lg-label)',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        fontVariantNumeric: 'tabular-nums'
+                      }}
+                    />
+                    {tableSession.book.pageCount ? (
+                      <span style={{ fontSize: 10.5, color: 'var(--lg-label-2)' }}>
+                        / {tableSession.book.pageCount}
+                      </span>
+                    ) : null}
+                  </div>
+
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                     {!(timerAlarmTriggered && chronoMode === 'timer') && (
                       <button
@@ -8265,104 +8360,150 @@ function MainShelfApp() {
                     </div>
                   )
                 ) : (
-                  /* Stop Confirmation / Timer 00:00 Alarm Prompt Below Book */
+                  /* Stop Confirmation / Timer 00:00 Alarm Prompt Below Book (with optional page bookmark prompt!) */
                   <div
                     className="lg-fresnel"
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexWrap: 'wrap',
-                      rowGap: 8,
-                      gap: 12,
-                      padding: '8px 10px 8px 16px',
-                      borderRadius: 26,
+                      flexDirection: 'column',
+                      alignItems: 'stretch',
+                      gap: 9,
+                      padding: '10px 12px 10px 15px',
+                      borderRadius: 24,
                       background: uiPillBg,
                       backdropFilter: 'var(--lg-backdrop-strong)',
                       WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
                       border: uiPillBorder,
-                      boxShadow: uiPillShadow
+                      boxShadow: uiPillShadow,
+                      minWidth: 282,
+                      maxWidth: 'calc(100vw - 28px)'
                     }}
                   >
-                    <span
+                    <div
                       style={{
-                        fontSize: 13,
-                        fontWeight: 600,
-                        color: 'var(--lg-label)',
-                        whiteSpace: 'nowrap',
-                        display: 'inline-flex',
+                        display: 'flex',
                         alignItems: 'center',
-                        gap: 6
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 10
                       }}
                     >
-                      {timerAlarmTriggered && chronoMode === 'timer' ? (
-                        <>
-                          <IconBell size={14} />
-                          <span>Time is up!</span>
-                        </>
-                      ) : (
-                        'Stopped reading?'
-                      )}
-                    </span>
+                      <span
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color: 'var(--lg-label)',
+                          whiteSpace: 'nowrap',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6
+                        }}
+                      >
+                        {timerAlarmTriggered && chronoMode === 'timer' ? (
+                          <>
+                            <IconBell size={14} />
+                            <span>Time is up!</span>
+                          </>
+                        ) : (
+                          'Stopped reading?'
+                        )}
+                      </span>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {timerAlarmTriggered && chronoMode === 'timer' ? (
-                        <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                        {timerAlarmTriggered && chronoMode === 'timer' ? (
+                          <>
+                            <button
+                              onClick={() => handleExtendReadingTimer(5)}
+                              title="Add 5 minutes"
+                              style={{
+                                height: 36,
+                                padding: '0 11px',
+                                borderRadius: 999,
+                                border: '1px solid rgba(var(--lg-ink), 0.24)',
+                                background: 'rgba(var(--lg-ink), 0.10)',
+                                color: 'var(--lg-label)',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              +5m
+                            </button>
+                            <button
+                              onClick={() => handleExtendReadingTimer(10)}
+                              title="Add 10 minutes"
+                              style={{
+                                height: 36,
+                                padding: '0 11px',
+                                borderRadius: 999,
+                                border: '1px solid rgba(var(--lg-ink), 0.24)',
+                                background: 'rgba(var(--lg-ink), 0.10)',
+                                color: 'var(--lg-label)',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              +10m
+                            </button>
+                          </>
+                        ) : (
                           <button
-                            onClick={() => handleExtendReadingTimer(5)}
-                            title="Add 5 minutes"
+                            onClick={() => {
+                              audioManager.playButtonHum();
+                              setTableStage('reading-active');
+                              setIsChronoRunning(true);
+                            }}
+                            title="Keep Reading"
                             style={{
-                              height: 38,
-                              padding: '0 11px',
-                              borderRadius: 999,
-                              border: '1px solid rgba(var(--lg-ink), 0.24)',
-                              background: 'rgba(var(--lg-ink), 0.10)',
+                              width: 40,
+                              height: 40,
+                              borderRadius: '50%',
+                              border: '1px solid rgba(var(--lg-ink), 0.22)',
+                              background: 'rgba(var(--lg-ink), 0.09)',
                               color: 'var(--lg-label)',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer'
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              padding: 0
                             }}
                           >
-                            +5m
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                            >
+                              <line x1="18" y1="6" x2="6" y2="18" />
+                              <line x1="6" y1="6" x2="18" y2="18" />
+                            </svg>
                           </button>
-                          <button
-                            onClick={() => handleExtendReadingTimer(10)}
-                            title="Add 10 minutes"
-                            style={{
-                              height: 38,
-                              padding: '0 11px',
-                              borderRadius: 999,
-                              border: '1px solid rgba(var(--lg-ink), 0.24)',
-                              background: 'rgba(var(--lg-ink), 0.10)',
-                              color: 'var(--lg-label)',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            +10m
-                          </button>
-                        </>
-                      ) : (
+                        )}
+
                         <button
-                          onClick={() => {
-                            audioManager.playButtonHum();
-                            setTableStage('reading-active');
-                            setIsChronoRunning(true);
-                          }}
-                          title="Keep Reading"
+                          onClick={handleConfirmFinishReading}
+                          title="Save & Return Book"
                           style={{
-                            width: 42,
-                            height: 42,
-                            borderRadius: '50%',
-                            border: '1px solid rgba(var(--lg-ink), 0.22)',
-                            background: 'rgba(var(--lg-ink), 0.09)',
-                            color: 'var(--lg-label)',
+                            height: 38,
+                            width:
+                              timerAlarmTriggered && chronoMode === 'timer' ? 'auto' : 42,
+                            padding:
+                              timerAlarmTriggered && chronoMode === 'timer' ? '0 14px' : 0,
+                            borderRadius: 999,
+                            border: '1px solid rgba(var(--lg-ink), 0.65)',
+                            background: 'var(--lg-label)',
+                            color: 'var(--lg-label-inv)',
+                            fontSize: 12.5,
+                            fontWeight: 700,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            cursor: 'pointer',
-                            padding: 0
+                            gap: 5,
+                            cursor: 'pointer'
                           }}
                         >
                           <svg
@@ -8371,51 +8512,93 @@ function MainShelfApp() {
                             viewBox="0 0 24 24"
                             fill="none"
                             stroke="currentColor"
-                            strokeWidth="2.2"
+                            strokeWidth="2.5"
                             strokeLinecap="round"
+                            strokeLinejoin="round"
                           >
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
+                            <polyline points="20 6 9 17 4 12" />
                           </svg>
+                          {timerAlarmTriggered && chronoMode === 'timer' && <span>Finish</span>}
                         </button>
-                      )}
+                      </div>
+                    </div>
 
-                      <button
-                        onClick={handleConfirmFinishReading}
-                        title="Save & Return Book"
+                    {/* Optional Current Page Bookmark Prompt */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        paddingTop: 7,
+                        borderTop: '1px solid rgba(var(--lg-ink), 0.10)'
+                      }}
+                    >
+                      <span
                         style={{
-                          height: 40,
-                          width:
-                            timerAlarmTriggered && chronoMode === 'timer' ? 'auto' : 42,
-                          padding:
-                            timerAlarmTriggered && chronoMode === 'timer' ? '0 14px' : 0,
-                          borderRadius: 999,
-                          border: '1px solid rgba(var(--lg-ink), 0.65)',
-                          background: 'var(--lg-label)',
-                          color: 'var(--lg-label-inv)',
-                          fontSize: 12.5,
-                          fontWeight: 700,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 5,
-                          cursor: 'pointer'
+                          fontSize: 12,
+                          fontWeight: 500,
+                          color: 'var(--lg-label-2)',
+                          whiteSpace: 'nowrap'
                         }}
                       >
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                        {timerAlarmTriggered && chronoMode === 'timer' && <span>Finish</span>}
-                      </button>
+                        What page are you on?
+                      </span>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          height: 32,
+                          padding: '0 10px',
+                          borderRadius: 10,
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          border: '1px solid rgba(var(--lg-ink), 0.16)'
+                        }}
+                      >
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={tableSession.book.pageCount || 9999}
+                          placeholder={
+                            tableSession.book.currentPage
+                              ? `p. ${tableSession.book.currentPage}`
+                              : 'Optional'
+                          }
+                          value={finishPageDraft}
+                          onChange={(e) => setFinishPageDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              void handleConfirmFinishReading();
+                            }
+                          }}
+                          aria-label="What page are you on (optional)"
+                          style={{
+                            width: 64,
+                            background: 'transparent',
+                            border: 'none',
+                            outline: 'none',
+                            color: 'var(--lg-label)',
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            textAlign: 'right',
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        />
+                        {tableSession.book.pageCount ? (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--lg-label-2)',
+                              fontVariantNumeric: 'tabular-nums',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            / {tableSession.book.pageCount}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 )}

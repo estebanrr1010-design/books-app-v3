@@ -71,6 +71,7 @@ export interface SavedBook {
   review: string;
   personalNotes?: string;
   pageCount?: number;
+  currentPage?: number;
   customHeight?: number;
   customThickness?: number;
   customDepth?: number;

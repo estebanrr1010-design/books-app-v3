@@ -9,7 +9,6 @@ import {
 } from '../components/FestiveTabBackdrop';
 import { getHigThemeTokens } from '../styles/higTheme';
 import {
-  AppLogoBadge,
   HigCloseButton,
   IconPencil,
   IconPlus,
@@ -188,7 +187,6 @@ export function ShelvesView({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-            <AppLogoBadge size={isMobile ? 34 : 38} isLight={isLight} />
             <div style={{ minWidth: 0 }}>
               <h1
                 style={{

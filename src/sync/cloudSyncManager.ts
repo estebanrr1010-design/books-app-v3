@@ -1325,6 +1325,7 @@ class CloudSyncManager {
           review: String(p.review || ''),
           personalNotes: typeof p.personalNotes === 'string' ? p.personalNotes : undefined,
           pageCount: typeof p.pageCount === 'number' ? p.pageCount : undefined,
+          currentPage: typeof p.currentPage === 'number' ? p.currentPage : undefined,
           customHeight: typeof p.customHeight === 'number' ? p.customHeight : undefined,
           customThickness: typeof p.customThickness === 'number' ? p.customThickness : undefined,
           customDepth: typeof p.customDepth === 'number' ? p.customDepth : undefined,
