@@ -1,5 +1,5 @@
 /**
- * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.3)
+ * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.4)
  * ------------------------------------------------------------------------------
  * - 100% real copyright-free (CC0 1.0 Universal & Public Domain) studio acoustic
  *   recordings and physical book/wood/lamp/hearth Foley mastered into ./audio/.
@@ -18,6 +18,8 @@ interface InlineSplashBootState {
   started: boolean;
   mode: 'none' | 'html-audio' | 'webaudio';
   cuesPlayed: number;
+  gateActive?: boolean;
+  gateDone?: boolean;
   ctx: AudioContext | null;
   audioEl: HTMLAudioElement | null;
 }

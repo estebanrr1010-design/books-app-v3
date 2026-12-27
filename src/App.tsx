@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.3';
+const APP_BUILD_VERSION = 'v3.5.4';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -490,7 +490,13 @@ function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0;
   const prefersReduced =
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  const targetMs = prefersReduced ? 160 : 2100;
+  const boot = (
+    window as Window & {
+      __SHELF_SPLASH_START__?: number;
+      __SHELF_SPLASH_BOOT__?: { gateActive?: boolean };
+    }
+  ).__SHELF_SPLASH_BOOT__;
+  const targetMs = prefersReduced ? 160 : boot?.gateActive ? 820 : 2100;
   const startMs =
     (window as Window & { __SHELF_SPLASH_START__?: number }).__SHELF_SPLASH_START__ ?? 0;
   const elapsed = Math.max(0, performance.now() - startMs);
@@ -1307,7 +1313,31 @@ function MainShelfApp() {
   );
   const [dbWaitTimedOut, setDbWaitTimedOut] = useState(false);
   const [isFirstSceneFramePainted, setIsFirstSceneFramePainted] = useState(false);
+  const [isSplashAudioGateDone, setIsSplashAudioGateDone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const boot = (
+      window as Window & { __SHELF_SPLASH_BOOT__?: { gateDone?: boolean } }
+    ).__SHELF_SPLASH_BOOT__;
+    return boot?.gateDone !== false;
+  });
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (isSplashAudioGateDone) return;
+    const onGateDone = () => setIsSplashAudioGateDone(true);
+    window.addEventListener('shelf-splash-gate-done', onGateDone);
+    const boot = (
+      window as Window & { __SHELF_SPLASH_BOOT__?: { gateDone?: boolean } }
+    ).__SHELF_SPLASH_BOOT__;
+    let fallbackId = 0;
+    if (boot?.gateDone !== false) {
+      fallbackId = window.setTimeout(onGateDone, 0);
+    }
+    return () => {
+      if (fallbackId) window.clearTimeout(fallbackId);
+      window.removeEventListener('shelf-splash-gate-done', onGateDone);
+    };
+  }, [isSplashAudioGateDone]);
 
   const [graphicsPref, setGraphicsPref] = useState<GraphicsPreference>(() => loadGraphicsPreference());
   const [autoQualityTier, setAutoQualityTier] = useState<QualityTier>(() => {
@@ -1408,11 +1438,12 @@ function MainShelfApp() {
     return () => window.clearTimeout(timer);
   }, [isSceneMounted, isFirstSceneFramePainted]);
 
-  const loadingFadeOut = isSceneMounted && isFirstSceneFramePainted;
+  const loadingFadeOut = isSceneMounted && isFirstSceneFramePainted && isSplashAudioGateDone;
 
-  // 4. Fade out #initial-loader smoothly on the GPU compositor once 3D shaders & first 2 frames have painted
+  // 4. Fade out #initial-loader smoothly on the GPU compositor once 3D shaders, first 2 frames & splash tilt complete
   useEffect(() => {
     if (!loadingFadeOut) return;
+    document.documentElement.removeAttribute('data-splash-gate');
     const loaderEl = document.getElementById('initial-loader');
     if (loaderEl) {
       loaderEl.classList.add('is-fading-out');
@@ -2822,7 +2853,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v36');
+          const shellCache = await window.caches.open('books-app-v3-shell-v37');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');

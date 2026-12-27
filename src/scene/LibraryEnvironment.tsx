@@ -232,28 +232,29 @@ function computeIsometricFarCameraPose(
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const lookX = isMobile ? -0.28 : -0.18;
-  const lookY = midY - (isMobile ? 0.14 : 0.16);
-  const lookZ = 1.35;
+  const lookX = 0.05;
+  const lookY = midY - (isMobile ? 0.04 : 0.05);
+  const lookZ = 0.12;
 
-  // Frame the bookcase & feathered radial floor stage noticeably closer (~12.5% closer than v3.5.1)
-  // while centering the floor ellipse so its outer fade stays cleanly inside narrow phone borders!
-  const floorRadiusX = 18.8;
-  const floorRadiusZ = 17.0;
-  const floorCenterShiftX = Math.max(0, Math.abs(2.4 - lookZ) * sinYaw - Math.abs(lookX) * cosYaw);
+  // Aim directly through the 3D bookcase centroid so the bookshelf sits dead-center horizontally
+  // and move ~7% closer than v3.5.3 while keeping the balanced floor halo cleanly inside phone borders!
+  const floorCenterZ = 0.75;
+  const floorRadiusX = 18.1;
+  const floorRadiusZ = 16.4;
+  const floorCenterShiftX = Math.abs(floorCenterZ - lookZ) * sinYaw;
   const floorProjHalfW =
     Math.hypot(floorRadiusX * cosYaw, floorRadiusZ * sinYaw) + floorCenterShiftX;
 
-  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 3.55 : 4.55);
-  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.22 : 0.72));
+  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 3.35 : 4.25);
+  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.24 : 0.62));
   const projHalfH =
     fullHeight * 0.5 * cosPitch +
     Math.max(halfW * sinYaw + halfD * cosYaw, floorRadiusZ * cosYaw) * sinPitch +
-    (isMobile ? 2.95 : 3.45);
+    (isMobile ? 2.65 : 3.15);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.00 : 1.025);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 0.995 : 1.015);
 
   const horizDist = dist * cosPitch;
   const camX = lookX + horizDist * Math.sin(yawRad);
@@ -2758,10 +2759,10 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 
   return (
     <group userData={{ isSpotlightBg: true }}>
-      {/* Feathered Radial Wide-Plank Hardwood Floor Stage surrounding the bookcase */}
+      {/* Feathered Radial Wide-Plank Hardwood Floor Stage balanced around the bookcase */}
       <mesh
         userData={{ isLibraryFloor: true }}
-        position={[0, floorY, 2.4]}
+        position={[0, floorY, 0.75]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={floorMaterial}
         receiveShadow={shadowsEnabled}

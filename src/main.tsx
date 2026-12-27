@@ -8,7 +8,15 @@ function getRemainingSplashMotionMs(): number {
   if (typeof window === 'undefined') return 0
   const prefersReduced =
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-  const targetMs = prefersReduced ? 160 : 2120
+  const boot = (
+    window as Window & {
+      __SHELF_SPLASH_START__?: number
+      __SHELF_SPLASH_BOOT__?: { gateActive?: boolean }
+    }
+  ).__SHELF_SPLASH_BOOT__
+  // When waiting for a tap on iOS/strict-autoplay browsers, pre-mount the 3D scene right after
+  // the 3 books finish rising (820ms) so the 3D library is 100% compiled before the user taps!
+  const targetMs = prefersReduced ? 160 : boot?.gateActive ? 820 : 2120
   const startMs =
     (window as Window & { __SHELF_SPLASH_START__?: number }).__SHELF_SPLASH_START__ ?? 0
   const elapsed = Math.max(0, performance.now() - startMs)

@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.5.3" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.5.3" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.5.3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.5.3" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.5.3" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.5.4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.5.4" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.5.4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.5.4" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.5.4" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -454,6 +454,57 @@
       html[data-splash-theme='light'] .init-splash-label {
         color: #26201a;
       }
+      .init-splash-tap-hint {
+        color: rgba(247, 243, 236, 0.52);
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+        font-size: 11.5px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        margin-top: -14px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+      }
+      html[data-splash-theme='light'] .init-splash-tap-hint {
+        color: rgba(38, 32, 26, 0.48);
+      }
+      /* When OS/browser blocks un-gestured audio on cold open/refresh (e.g. iOS Safari/PWA):
+         let the 3 upright books rise cleanly onto screen and poise until tapped, then trigger
+         the tilt + nudge + label reveal in 0.0ms lockstep with the unlocked whoosh & click! */
+      html[data-splash-gate='waiting'] #initial-loader {
+        cursor: pointer;
+      }
+      html[data-splash-gate='waiting'] .init-splash-book-mid,
+      html[data-splash-gate='waiting'] .init-splash-book-left,
+      html[data-splash-gate='waiting'] .init-splash-book-right {
+        animation: none !important;
+        transform: translate3d(0, 0, 0) rotate(0deg) !important;
+      }
+      html[data-splash-gate='waiting'] .init-splash-label {
+        animation: initSplashLabel 0.48s 0.52s cubic-bezier(0.32, 0.72, 0, 1) both;
+      }
+      html[data-splash-gate='waiting'] .init-splash-tap-hint {
+        opacity: 1;
+        transition-delay: 0.62s;
+      }
+      html[data-splash-gate='tilting'] .init-splash-book-mid {
+        animation: initSplashTilt 1.26s 0s cubic-bezier(0.42, 0, 0.2, 1) both !important;
+      }
+      html[data-splash-gate='tilting'] .init-splash-book-left {
+        animation: initSplashNudgeLeft 0.73s 0.57s cubic-bezier(0.25, 0.8, 0.25, 1) both !important;
+      }
+      html[data-splash-gate='tilting'] .init-splash-book-right {
+        animation: initSplashNudgeRight 0.73s 0.57s cubic-bezier(0.25, 0.8, 0.25, 1) both !important;
+      }
+      html[data-splash-gate='tilting'] .init-splash-label {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: translate3d(0, 0, 0) scale3d(1, 1, 1) !important;
+      }
+      html[data-splash-gate='tilting'] .init-splash-tap-hint {
+        opacity: 0 !important;
+        transition-delay: 0s !important;
+      }
       @keyframes initSplashRise {
         0% {
           opacity: 0;
@@ -579,6 +630,7 @@
         </div>
       </div>
       <div class="init-splash-label">Shelf</div>
+      <div class="init-splash-tap-hint" aria-hidden="true">Tap anywhere</div>
     </div>
     <script>
       (function () {
@@ -594,10 +646,20 @@
           started: false,
           mode: 'none',
           cuesPlayed: 0,
+          gateActive: false,
+          gateDone: true,
           ctx: null,
           audioEl: null
         };
         window.__SHELF_SPLASH_BOOT__ = boot;
+
+        var markGateDone = function () {
+          if (boot.gateDone) return;
+          boot.gateDone = true;
+          try {
+            window.dispatchEvent(new Event('shelf-splash-gate-done'));
+          } catch (e) {}
+        };
 
         try {
           if (
@@ -628,7 +690,56 @@
           for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
 
           var gainVal = Math.max(0, Math.min(1, Math.pow(sfxVol, 2.15) * 1.05));
+          var sr = 24000;
+
+          // Helper: slices a canonical 44-byte zero-seek PCM WAV Blob starting at offsetSec
+          // (avoids iOS WebKit's pre-play audioEl.currentTime seek bug AND forces AVAudioSessionCategoryPlayback
+          // so sound plays audibly even when the iPhone hardware 🔕 Silent Switch is ON!)
+          var buildSlicedWavUrl = function (offsetSec, addTapTick) {
+            var sampleOffset = Math.max(0, Math.floor(offsetSec * sr));
+            var totalSamples = (len - 44) >> 1;
+            var remSamples = Math.max(64, totalSamples - sampleOffset);
+            var remBytes = remSamples * 2;
+            var out = new Uint8Array(44 + remBytes);
+            out.set(bytes.subarray(0, 44), 0);
+            var hdr = new DataView(out.buffer);
+            hdr.setUint32(4, 36 + remBytes, true);
+            hdr.setUint32(40, remBytes, true);
+            out.set(bytes.subarray(44 + sampleOffset * 2, 44 + (sampleOffset + remSamples) * 2), 44);
+            // Optionally prepend the crisp Book-1 tactile wooden tick right at sample 0 on tap!
+            if (addTapTick && totalSamples > 4000) {
+              var tickStart = Math.floor(0.070 * sr);
+              var tickLen = Math.min(1400, remSamples);
+              var srcDv = new DataView(bytes.buffer, 44, totalSamples * 2);
+              for (var t = 0; t < tickLen; t++) {
+                var a = hdr.getInt16(44 + t * 2, true);
+                var b = Math.round(srcDv.getInt16((tickStart + t) * 2, true) * 0.55);
+                var m = Math.max(-32767, Math.min(32767, a + b));
+                hdr.setInt16(44 + t * 2, m, true);
+              }
+            }
+            return URL.createObjectURL(new Blob([out.buffer], { type: 'audio/wav' }));
+          };
+
+          var fullWavUrl = URL.createObjectURL(new Blob([bytes.buffer], { type: 'audio/wav' }));
+          var tiltWavUrl = buildSlicedWavUrl(0.795, true);
+
           var decodedBuf = null;
+          var AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            try {
+              boot.ctx = new AudioCtx();
+              if (len > 44) {
+                var numSamples = (len - 44) >> 1;
+                decodedBuf = boot.ctx.createBuffer(1, numSamples, sr);
+                var ch = decodedBuf.getChannelData(0);
+                var dv = new DataView(bytes.buffer, 44, numSamples * 2);
+                for (var s = 0; s < numSamples; s++) {
+                  ch[s] = dv.getInt16(s * 2, true) / 32768;
+                }
+              }
+            } catch (e) {}
+          }
 
           var isSplashVisible = function () {
             var el = document.getElementById('initial-loader');
@@ -644,26 +755,18 @@
             return Math.max(0, (now - startMs) / 1000);
           };
 
-          var AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) {
-            try {
-              boot.ctx = new AudioCtx();
-            } catch (e) {}
-          }
+          var createInlineAudioEl = function (url) {
+            var el = new Audio(url);
+            el.preload = 'auto';
+            el.volume = gainVal;
+            el.setAttribute('playsinline', 'true');
+            el.setAttribute('webkit-playsinline', 'true');
+            return el;
+          };
 
-          var tryPlayWebAudio = function () {
-            if (boot.started || !boot.ctx || boot.ctx.state !== 'running' || !decodedBuf) return;
-            if (!isSplashVisible()) return;
-            var off = getElapsedSec();
-            if (off >= 1.82 || off >= decodedBuf.duration - 0.05) return;
-            boot.started = true;
-            boot.mode = 'webaudio';
-            boot.cuesPlayed = 6;
-            if (boot.audioEl) {
-              try {
-                boot.audioEl.pause();
-              } catch (e) {}
-            }
+          var playWebAudioFrom = function (offsetSec) {
+            if (!boot.ctx || boot.ctx.state !== 'running' || !decodedBuf) return false;
+            if (offsetSec >= decodedBuf.duration - 0.04) return false;
             var src = boot.ctx.createBufferSource();
             src.buffer = decodedBuf;
             var g = boot.ctx.createGain();
@@ -671,104 +774,172 @@
             src.connect(g);
             g.connect(boot.ctx.destination);
             try {
-              src.start(0, off);
+              src.start(0, Math.max(0, offsetSec));
+              return true;
             } catch (e) {
-              boot.started = false;
-              boot.mode = 'none';
-              boot.cuesPlayed = 0;
+              return false;
             }
           };
 
-          var tryPlayHtmlAudio = function () {
-            if (boot.started || !isSplashVisible()) return;
-            var off = getElapsedSec();
-            if (off >= 1.82) return;
-            if (!boot.audioEl && typeof Audio !== 'undefined') {
-              var blob = new Blob([bytes.buffer], { type: 'audio/wav' });
-              var el = new Audio(URL.createObjectURL(blob));
-              el.preload = 'auto';
-              el.setAttribute('playsinline', 'true');
-              el.setAttribute('webkit-playsinline', 'true');
-              boot.audioEl = el;
-            }
-            if (!boot.audioEl) return;
-            boot.audioEl.volume = gainVal;
-            if (off > 0.045) {
-              try {
-                boot.audioEl.currentTime = off;
-              } catch (e) {}
-            }
-            var p = boot.audioEl.play();
-            if (p && typeof p.then === 'function') {
-              p.then(function () {
+          var enterWaitingForTapGate = function () {
+            if (boot.started || boot.gateActive || !isSplashVisible()) return;
+            boot.gateActive = true;
+            boot.gateDone = false;
+            document.documentElement.setAttribute('data-splash-gate', 'waiting');
+            // Safety fallback after 9.5s if device is left completely untouched on a desk
+            setTimeout(function () {
+              if (!boot.gateDone && !boot.started) {
+                document.documentElement.setAttribute('data-splash-gate', 'tilting');
+                setTimeout(markGateDone, 1280);
+              }
+            }, 9500);
+          };
+
+          // 1. Attempt immediate t=0ms un-gestured autoplay first!
+          var autoEl = createInlineAudioEl(fullWavUrl);
+          boot.audioEl = autoEl;
+          var autoPromise = autoEl.play();
+          if (autoPromise && typeof autoPromise.then === 'function') {
+            autoPromise
+              .then(function () {
                 if (boot.started) {
                   try {
-                    boot.audioEl.pause();
-                  } catch (e) {}
-                  return;
-                }
-                if (!isSplashVisible() || getElapsedSec() >= 1.85) {
-                  try {
-                    boot.audioEl.pause();
+                    autoEl.pause();
                   } catch (e) {}
                   return;
                 }
                 boot.started = true;
                 boot.mode = 'html-audio';
                 boot.cuesPlayed = 6;
-              }).catch(function () {});
-            }
-          };
-
-          if (boot.ctx && len > 44) {
-            // Synchronous 0.1ms PCM WAV -> AudioBuffer construction (zero async codec latency!)
-            var numSamples = (len - 44) >> 1;
-            decodedBuf = boot.ctx.createBuffer(1, numSamples, 24000);
-            var ch = decodedBuf.getChannelData(0);
-            var dv = new DataView(bytes.buffer, 44, numSamples * 2);
-            for (var s = 0; s < numSamples; s++) {
-              ch[s] = dv.getInt16(s * 2, true) / 32768;
-            }
-
-            boot.ctx.addEventListener('statechange', function () {
-              if (boot.ctx && boot.ctx.state === 'running') {
-                tryPlayWebAudio();
-              }
-            });
-            tryPlayWebAudio();
-            if (boot.ctx.state === 'suspended') {
-              try {
-                var rp = boot.ctx.resume();
-                if (rp && typeof rp.then === 'function') {
-                  rp.then(tryPlayWebAudio).catch(function () {});
+                if (boot.gateActive) {
+                  boot.gateActive = false;
+                  document.documentElement.removeAttribute('data-splash-gate');
+                  markGateDone();
                 }
-              } catch (e) {}
-            }
+              })
+              .catch(function () {
+                // Un-gestured <audio>.play() blocked by OS/browser policy (iPhone / Safari / Chrome cold load)!
+                if (boot.ctx && boot.ctx.state === 'running' && playWebAudioFrom(getElapsedSec())) {
+                  boot.started = true;
+                  boot.mode = 'webaudio';
+                  boot.cuesPlayed = 6;
+                  return;
+                }
+                enterWaitingForTapGate();
+              });
           }
 
-          tryPlayHtmlAudio();
+          if (boot.ctx && boot.ctx.state === 'suspended') {
+            try {
+              boot.ctx
+                .resume()
+                .then(function () {
+                  if (!boot.started && !boot.gateActive && isSplashVisible()) {
+                    if (playWebAudioFrom(getElapsedSec())) {
+                      boot.started = true;
+                      boot.mode = 'webaudio';
+                      boot.cuesPlayed = 6;
+                    }
+                  }
+                })
+                .catch(function () {});
+            } catch (e) {}
+          }
 
-          var unlockEvs = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
-          var onSplashTouch = function () {
+          // 2. Gesture handler: on touchend / pointerup / click / keydown (true iOS UserGestureIndicator!),
+          // triggers BOTH <audio playsinline> (bypassing the iPhone 🔕 Silent Switch!) and the synchronized tilt!
+          var prewarmedTiltEl = createInlineAudioEl(tiltWavUrl);
+          var tiltTriggered = false;
+          var audioPlayInFlight = false;
+          var triggerSynchronizedTiltFromGesture = function (isFullMediaGesture) {
             if (boot.ctx && boot.ctx.state === 'suspended') {
               try {
-                boot.ctx.resume().then(tryPlayWebAudio).catch(function () {});
+                boot.ctx.resume().catch(function () {});
               } catch (e) {}
             }
-            if (!boot.started && isSplashVisible()) {
-              tryPlayWebAudio();
-              tryPlayHtmlAudio();
+            if (boot.started || !isSplashVisible()) return;
+
+            var elap = getElapsedSec();
+            var useImmediateTilt = boot.gateActive && elap >= 0.58;
+
+            // Start the visual tilt choreography immediately on the first finger gesture
+            if (!tiltTriggered) {
+              tiltTriggered = true;
+              if (useImmediateTilt) {
+                document.documentElement.setAttribute('data-splash-gate', 'tilting');
+                setTimeout(markGateDone, 1280);
+              } else if (boot.gateActive) {
+                document.documentElement.removeAttribute('data-splash-gate');
+                setTimeout(markGateDone, Math.max(400, Math.round((2.10 - elap) * 1000)));
+              }
             }
-            if (boot.started || !isSplashVisible()) {
-              for (var k = 0; k < unlockEvs.length; k++) {
-                window.removeEventListener(unlockEvs[k], onSplashTouch, true);
+
+            // On touchend / pointerup / click / keydown, iOS WebKit allows <audio playsinline>.play(),
+            // which promotes AVAudioSession to Playback (audible even with iPhone 🔕 Silent Switch ON!).
+            // Guard with audioPlayInFlight so touchend + pointerup + click never spawn 3 overlapping tracks!
+            if (isFullMediaGesture && !audioPlayInFlight) {
+              audioPlayInFlight = true;
+              var tapEl = useImmediateTilt
+                ? prewarmedTiltEl
+                : createInlineAudioEl(buildSlicedWavUrl(elap, false));
+              boot.audioEl = tapEl;
+              var tp = tapEl.play();
+              if (tp && typeof tp.then === 'function') {
+                tp.then(function () {
+                  boot.started = true;
+                  boot.mode = 'html-audio';
+                  boot.cuesPlayed = 6;
+                  cleanupGestureListeners();
+                }).catch(function () {
+                  audioPlayInFlight = false;
+                  if (boot.ctx && boot.ctx.state === 'running') {
+                    if (playWebAudioFrom(useImmediateTilt ? 0.795 : elap)) {
+                      boot.started = true;
+                      boot.mode = 'webaudio';
+                      boot.cuesPlayed = 6;
+                      cleanupGestureListeners();
+                    }
+                  }
+                });
+              } else {
+                boot.started = true;
+                boot.mode = 'html-audio';
+                boot.cuesPlayed = 6;
+                cleanupGestureListeners();
               }
             }
           };
-          for (var k = 0; k < unlockEvs.length; k++) {
-            window.addEventListener(unlockEvs[k], onSplashTouch, { capture: true, passive: true });
+
+          var onDownGesture = function () {
+            if (boot.ctx && boot.ctx.state === 'suspended') {
+              try {
+                boot.ctx.resume().catch(function () {});
+              } catch (e) {}
+            }
+          };
+          var onFullGesture = function () {
+            triggerSynchronizedTiltFromGesture(true);
+          };
+
+          var downEvs = ['touchstart', 'pointerdown'];
+          var fullEvs = ['touchend', 'pointerup', 'click', 'keydown'];
+          var cleanupGestureListeners = function () {
+            for (var i = 0; i < downEvs.length; i++) {
+              window.removeEventListener(downEvs[i], onDownGesture, true);
+            }
+            for (var j = 0; j < fullEvs.length; j++) {
+              window.removeEventListener(fullEvs[j], onFullGesture, true);
+            }
+          };
+          for (var i = 0; i < downEvs.length; i++) {
+            window.addEventListener(downEvs[i], onDownGesture, { capture: true, passive: true });
           }
-        } catch (e) {}
+          for (var j = 0; j < fullEvs.length; j++) {
+            window.addEventListener(fullEvs[j], onFullGesture, { capture: true, passive: true });
+          }
+        } catch (e) {
+          markGateDone();
+        }
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
