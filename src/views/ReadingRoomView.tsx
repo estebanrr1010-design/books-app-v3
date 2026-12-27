@@ -67,6 +67,32 @@ function turnMorph01(absD: number): number {
   return 0.5 * (1 - Math.cos(absD * Math.PI));
 }
 
+function smoothStep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function resolveBookDisplayStatus(book: SavedBook): {
+  statusKey: 'reading' | 'unread' | 'finished';
+  statusLabel: 'Reading' | 'To Read' | 'Finished';
+  isFavorite: boolean;
+} {
+  const isFavorite = Boolean(book.isFavorite || book.readingStatus === 'favorite');
+  const statusKey: 'reading' | 'unread' | 'finished' =
+    book.readingStatus === 'finished'
+      ? 'finished'
+      : book.readingStatus === 'reading' || book.readingStatus === 'favorite'
+      ? 'reading'
+      : 'unread';
+  const statusLabel =
+    statusKey === 'reading'
+      ? 'Reading'
+      : statusKey === 'finished'
+      ? 'Finished'
+      : 'To Read';
+  return { statusKey, statusLabel, isFavorite };
+}
+
 function formatCompactSessionDate(dateKey: string): string {
   const todayKey = daysAgoDateKey(0);
   const yesterdayKey = daysAgoDateKey(1);
@@ -150,16 +176,16 @@ function computeCurrentMondayWeek(sessions: BookReadingSession[]) {
 }
 
 const SPECTRUM_BOOK_OFFSETS = [-4, -3, -2, -1, 0, 1, 2, 3, 4] as const;
-const SPECTRUM_CARD_OFFSETS = [-2, -1, 0, 1, 2] as const;
+const SPECTRUM_CARD_OFFSETS = [-4, -3, -2, -1, 0, 1, 2, 3, 4] as const;
 const RADIAL_TICK_SLOTS = Array.from({ length: 21 }, (_, i) => i - 10);
 
-// Concentric flat-ended radial sector around (cx=113, cy=242), R_out=236, R_in=204, +-24.5deg
+// Concentric rounded-corner radial arch sector around (cx=113, cy=242), R_out=236, R_in=204, +-24.5deg, r_top=9, r_bot=8
 const RADIAL_SECTOR_PATH =
-  'M 15.13 27.25 A 236 236 0 0 1 210.87 27.25 L 197.60 56.37 A 204 204 0 0 0 28.40 56.37 Z';
-const RADIAL_RIM_PATH = 'M 16.6 27.8 A 235 235 0 0 1 209.4 27.8';
-// Inset concentric clip path (R_out=230, R_in=210, +-22.2deg) guaranteeing ticks never touch or overlap sector borders
+  'M 23.72 23.54 A 236 236 0 0 1 202.28 23.54 A 9 9 0 0 1 207.06 35.60 L 200.85 49.22 A 8 8 0 0 1 190.53 53.31 A 204 204 0 0 0 35.47 53.31 A 8 8 0 0 1 25.15 49.22 L 18.94 35.60 A 9 9 0 0 1 23.72 23.54 Z';
+const RADIAL_RIM_PATH = 'M 24.8 24.0 A 235 235 0 0 1 201.2 24.0';
+// Inset concentric clip path (R_out=230, R_in=210, +-20.4deg) guaranteeing ticks never touch or overlap the rounded arch corners
 const RADIAL_INNER_CLIP_PATH =
-  'M 26.10 29.06 A 230 230 0 0 1 199.90 29.06 L 192.34 47.58 A 210 210 0 0 0 33.66 47.58 Z';
+  'M 32.8 26.8 A 230 230 0 0 1 193.2 26.8 L 186.2 45.2 A 210 210 0 0 0 39.8 45.2 Z';
 
 interface VirtualBookNode3D {
   root: HTMLDivElement;
@@ -170,6 +196,7 @@ interface VirtualBookNode3D {
 interface VirtualInfoCardNode3D {
   slot: HTMLDivElement;
   body: HTMLDivElement | null;
+  content: HTMLDivElement | null;
   scrim: HTMLDivElement | null;
   lastZ: number;
 }
@@ -246,14 +273,132 @@ function SpectrumBookInfoCardContent({
   const peakWindowLabel = computePeakReadingWindow(stats.sessions);
   const recentThreeSessions = stats.sessions.slice(0, 3);
   const subBoxBg = isLight ? 'rgba(60, 46, 32, 0.042)' : 'rgba(255, 248, 240, 0.042)';
+  const { statusKey, statusLabel, isFavorite } = resolveBookDisplayStatus(book);
+  const unratedStarColor = isLight ? 'rgba(60, 46, 32, 0.18)' : 'rgba(255, 248, 240, 0.18)';
 
   return (
     <>
+      {/* 0. Integrated Card Header: Title -> Author (smaller) -> Status + Star Rating + Favourite Heart */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          paddingBottom: isMobile ? 5.5 : 8,
+          borderBottom: cardBorder
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            fontSize: isMobile ? 14.5 : 16.5,
+            fontWeight: 700,
+            letterSpacing: '-0.015em',
+            color: primaryText,
+            lineHeight: 1.22,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          {book.title}
+        </div>
+        <div
+          style={{
+            width: '100%',
+            fontSize: isMobile ? 11.5 : 12.5,
+            fontWeight: 500,
+            color: secondaryText,
+            marginTop: 1.5,
+            lineHeight: 1.22,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          {book.author || 'Unknown Author'}
+        </div>
+        <div
+          style={{
+            marginTop: 4,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7,
+            fontSize: 11,
+            lineHeight: 1
+          }}
+        >
+          <span
+            style={{
+              fontWeight: 600,
+              padding: '2.5px 8px',
+              borderRadius: 999,
+              background:
+                statusKey === 'reading'
+                  ? hig.accentPrimarySoft
+                  : statusKey === 'finished'
+                  ? isLight
+                    ? 'rgba(184, 125, 42, 0.14)'
+                    : 'rgba(224, 168, 88, 0.16)'
+                  : hig.subtleFill,
+              border: statusKey === 'reading' ? hig.accentPrimaryBorder : cardBorder,
+              color:
+                statusKey === 'finished'
+                  ? hig.accentWarm
+                  : statusKey === 'reading'
+                  ? hig.accentPrimaryText
+                  : secondaryText
+            }}
+          >
+            {statusLabel}
+          </span>
+
+          <span
+            aria-label={`Rated ${book.rating || 0} out of 5 stars`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 1,
+              fontSize: 12,
+              letterSpacing: '0.02em'
+            }}
+          >
+            {[1, 2, 3, 4, 5].map((s) => (
+              <span
+                key={s}
+                style={{
+                  color: s <= (book.rating || 0) ? hig.accentWarm : unratedStarColor
+                }}
+              >
+                ★
+              </span>
+            ))}
+          </span>
+
+          {isFavorite && (
+            <span
+              title="Favorite"
+              aria-label="Favorite"
+              style={{
+                color: '#e86f8c',
+                fontSize: 12.5,
+                lineHeight: 1,
+                marginLeft: -1
+              }}
+            >
+              ♥
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* 1. Concise Single-Row 4-Stat Strip (Total · Days · Avg · Last Read) */}
       <div
         style={{
-          borderRadius: 15,
-          padding: isMobile ? '7px 4px' : '10px 8px',
+          borderRadius: 14,
+          padding: isMobile ? '6px 4px' : '9px 8px',
           background: subBoxBg,
           border: cardBorder,
           display: 'grid',
@@ -302,13 +447,13 @@ function SpectrumBookInfoCardContent({
       {/* 2. Interactive Page Bookmark + Live Reading Pace & Est. Time Left */}
       <div
         style={{
-          borderRadius: 15,
-          padding: isMobile ? '8px 11px' : '11px 14px',
+          borderRadius: 14,
+          padding: isMobile ? '7px 10px' : '10px 14px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 5
+          gap: 4.5
         }}
       >
         <div
@@ -459,13 +604,13 @@ function SpectrumBookInfoCardContent({
       {/* 4. Last 14 Days Circular Dots + Non-Overflowing Recent Sessions Grid */}
       <div
         style={{
-          borderRadius: 15,
-          padding: isMobile ? '8px 11px' : '11px 14px',
+          borderRadius: 14,
+          padding: isMobile ? '7px 10px' : '10px 14px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 6
+          gap: 5
         }}
       >
         <div
@@ -846,6 +991,9 @@ function SpectrumInfiniteTab({
   const wheelSnapTimerRef = useRef<number | undefined>(undefined);
   const windowCenterRef = useRef<number>(initialIndex);
   const activeWorldRef = useRef<number>(initialIndex);
+  const prevCardPosRef = useRef<number>(initialIndex);
+  const shuffleIntervalFloorRef = useRef<number>(initialIndex);
+  const shuffleDirRef = useRef<1 | -1>(1);
   const syncVisualsRef = useRef<(() => void) | null>(null);
   const cardDeckRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -952,7 +1100,7 @@ function SpectrumInfiniteTab({
         const angleDeg = relTick * degPerTick;
         const absAngle = Math.abs(angleDeg);
 
-        if (absAngle > 21.6) {
+        if (absAngle > 19.6) {
           line.setAttribute('opacity', '0');
           continue;
         }
@@ -969,7 +1117,7 @@ function SpectrumInfiniteTab({
         const x2 = pivotX + r2 * sinA;
         const y2 = pivotY - r2 * cosA;
 
-        const proximity = Math.max(0, 1 - absAngle / 21.6);
+        const proximity = Math.max(0, 1 - absAngle / 19.6);
         const alpha = isMajor ? 0.24 + 0.62 * proximity : 0.12 + 0.30 * proximity;
 
         line.setAttribute('x1', x1.toFixed(2));
@@ -1030,51 +1178,133 @@ function SpectrumInfiniteTab({
         }
       }
 
-      // 3. Update 3D Rotating Stacked Information Cards (Planar isolated zIndex slots + full horizontal clearance at |d|=0.5 -> ZERO clipping!)
+      // 3. Update 3D Bidirectional "Shuffle to the Back" Stacked Info Cards
+      // Pulls LEFT & tucks to back when scrolling forward (pos increasing), and pulls RIGHT & tucks to back when scrolling backward (pos decreasing)!
       const deckW = cardDeckRef.current?.clientWidth || (isMobile ? 358 : 496);
-      // At |d|=0.5 (zIndex crossover), each card rotates to 52deg & scales to 0.85, projecting to ~0.322 * deckW half-width.
-      // Swinging out to 0.356 * deckW creates an open air gap between the two cards right as zIndex swaps — zero overlap or clipping!
-      const peakClearanceX = Math.max(118, Math.min(186, deckW * 0.356));
+      const prevPos = prevCardPosRef.current;
+      const distToNearestInt = Math.abs(pos - Math.round(pos));
+      const prevDistToNearestInt = Math.abs(prevPos - Math.round(prevPos));
+
+      if (!singleBook && distToNearestInt >= 0.002) {
+        const curFloor = Math.floor(pos);
+        if (curFloor !== shuffleIntervalFloorRef.current || prevDistToNearestInt < 0.002) {
+          if (Math.abs(pos - prevPos) > 0.0001) {
+            shuffleDirRef.current = pos >= prevPos ? 1 : -1;
+          }
+          shuffleIntervalFloorRef.current = curFloor;
+        }
+      } else if (!singleBook) {
+        shuffleIntervalFloorRef.current = Math.round(pos);
+      }
+      prevCardPosRef.current = pos;
+
+      const shuffleDir: 1 | -1 = singleBook ? 1 : shuffleDirRef.current;
+      const nearestInt = Math.round(pos);
+      const onIntegerRest = singleBook || distToNearestInt < 0.002;
+      const frontIdx = onIntegerRest
+        ? nearestInt
+        : shuffleDir === 1
+        ? Math.floor(pos)
+        : Math.ceil(pos);
+      const frac = onIntegerRest ? 0 : Math.max(0, Math.min(0.9999, Math.abs(pos - frontIdx)));
+
+      // pullSide = -1 pulls LEFT (when pos increases / swiping left); pullSide = +1 pulls RIGHT (when pos decreases / swiping right)
+      const pullSide = shuffleDir === 1 ? -1 : 1;
+      const oppSide = -pullSide;
+      const bell = Math.sin(frac * Math.PI);
+      const tuckRamp = smoothStep01(frac);
+      const backSlot = 3; // 4-card vertical stack (slots 0, 1, 2, 3)
+
+      const slotY = isMobile ? 6.0 : 7.0;
+      const slotScale = 0.032;
+      const pullX = pullSide * deckW * 0.452;
+      const pullY = -8;
+      const pullRotY = -pullSide * 79;
+      const pullRotZ = pullSide * 4.0;
+      const pullScaleDip = 0.21;
+      const deckShiftX = oppSide * deckW * 0.142;
+      const deckRotY = pullSide * 22;
+      const deckRotZ = oppSide * 1.4;
+      const deckScaleDip = 0.075;
 
       for (const [worldIdx, node] of virtualCardsRef.current) {
-        const d = singleBook ? 0 : worldIdx - pos;
-        const absD = Math.abs(d);
+        // relRank: 0 = front shuffling card; 1, 2, 3 = the 3 locked remaining stack cards stepping forward!
+        const relRank = singleBook ? worldIdx : (worldIdx - frontIdx) * shuffleDir;
 
-        if (absD > 2.05) {
+        if (relRank < 0 || relRank > backSlot) {
           node.slot.style.visibility = 'hidden';
           node.slot.style.pointerEvents = 'none';
           continue;
         }
         node.slot.style.visibility = 'visible';
 
-        const sign = d < 0 ? -1 : d > 0 ? 1 : 0;
-        const clampedAbs = Math.min(2, absD);
-        const shuffleArc = absD < 1 ? Math.sin(absD * Math.PI) : 0;
+        if (relRank === 0) {
+          const tx = bell * pullX;
+          const ty = tuckRamp * (backSlot * slotY) + bell * pullY;
+          const rotY = bell * pullRotY;
+          const rotZ = bell * pullRotZ;
+          const cardScale = 1 - tuckRamp * (backSlot * slotScale) - bell * pullScaleDip;
+          const zOrder = frac < 0.5 ? 96 : 50;
 
-        const stackRestX = Math.min(1.6, clampedAbs) * 7.0;
-        const stackRestY = Math.min(1.8, clampedAbs) * 7.5;
+          if (zOrder !== node.lastZ) {
+            node.slot.style.zIndex = String(zOrder);
+            node.lastZ = zOrder;
+          }
 
-        const tx = sign * (stackRestX * (1 - shuffleArc) + shuffleArc * peakClearanceX);
-        const ty = stackRestY - shuffleArc * 6;
-        const rotY = -sign * (Math.min(1.5, clampedAbs) * 5 * (1 - shuffleArc) + shuffleArc * 52);
-        const rotZ = sign * (Math.min(1.5, clampedAbs) * 1.5 + shuffleArc * 4.8);
-        const rotX = -shuffleArc * 2.4;
-        const cardScale = 1 - Math.min(0.075, clampedAbs * 0.034) - shuffleArc * 0.132;
-        const zOrder = Math.round(80 - absD * 25);
+          if (node.content) {
+            const contentAlpha = frac <= 0.52 ? 1 : Math.max(0, 1 - (frac - 0.52) / 0.36);
+            node.content.style.opacity = contentAlpha.toFixed(3);
+          }
 
-        if (zOrder !== node.lastZ) {
-          node.slot.style.zIndex = String(zOrder);
-          node.lastZ = zOrder;
-        }
+          if (node.scrim) {
+            const scrimAlpha =
+              frac <= 0.5
+                ? bell * 0.22
+                : 0.22 + smoothStep01((frac - 0.5) / 0.5) * (0.62 - 0.22);
+            node.scrim.style.opacity = scrimAlpha.toFixed(3);
+          }
 
-        if (node.scrim) {
-          const dim = Math.min(0.66, Math.max(0, (absD - 0.12) * 0.42));
-          node.scrim.style.opacity = dim.toFixed(3);
-        }
+          node.slot.style.pointerEvents = frac < 0.45 ? 'auto' : 'none';
+          if (node.body) {
+            node.body.style.transform = `perspective(1160px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) rotateZ(${rotZ.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) scale(${cardScale.toFixed(3)})`;
+          }
+        } else {
+          // Locked 3-card stack (relRank = 1, 2, 3) moves together as one solid deck so deeper cards never peek through!
+          const slotDepth = relRank - tuckRamp;
+          const tx = bell * deckShiftX;
+          const ty = slotDepth * slotY;
+          const rotY = bell * deckRotY;
+          const rotZ = bell * deckRotZ;
+          const cardScale = 1 - slotDepth * slotScale - bell * deckScaleDip;
+          const zOrder = Math.round(90 - relRank * 10);
 
-        node.slot.style.pointerEvents = absD < 0.45 ? 'auto' : 'none';
-        if (node.body) {
-          node.body.style.transform = `perspective(1180px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) rotateZ(${rotZ.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) rotateX(${rotX.toFixed(2)}deg) scale(${cardScale.toFixed(3)})`;
+          if (zOrder !== node.lastZ) {
+            node.slot.style.zIndex = String(zOrder);
+            node.lastZ = zOrder;
+          }
+
+          if (node.content) {
+            const contentAlpha =
+              relRank === 1
+                ? frac < 0.015
+                  ? 0
+                  : Math.min(1, (frac - 0.015) / 0.08)
+                : 0;
+            node.content.style.opacity = contentAlpha.toFixed(3);
+          }
+
+          if (node.scrim) {
+            const scrimAlpha = Math.min(
+              0.64,
+              slotDepth * 0.21 + (relRank === 1 ? bell * 0.08 : 0.18)
+            );
+            node.scrim.style.opacity = scrimAlpha.toFixed(3);
+          }
+
+          node.slot.style.pointerEvents = relRank === 1 && frac >= 0.45 ? 'auto' : 'none';
+          if (node.body) {
+            node.body.style.transform = `perspective(1160px) translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0px) rotateZ(${rotZ.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) scale(${cardScale.toFixed(3)})`;
+          }
         }
       }
     };
@@ -1108,7 +1338,7 @@ function SpectrumInfiniteTab({
           velocityRef.current = rem * mu;
         }
       } else {
-        const omega = 15.8;
+        const omega = 13.8;
         const xDiff = currentPosRef.current - targetPosRef.current;
         if (Math.abs(xDiff) < 0.0006 && Math.abs(velocityRef.current) < 0.004) {
           currentPosRef.current = targetPosRef.current;
@@ -1412,16 +1642,6 @@ function SpectrumInfiniteTab({
   }, [books, readingSessions]);
 
   if (!activeBook) return null;
-
-  const statusKey = activeBook.readingStatus || 'unread';
-  const statusLabel =
-    statusKey === 'reading'
-      ? 'Reading'
-      : statusKey === 'finished'
-      ? 'Finished'
-      : statusKey === 'favorite'
-      ? 'Favorite'
-      : 'To Read';
 
   const cardBg = hig.cardBg;
   const cardBorder = hig.cardBorder;
@@ -1826,73 +2046,9 @@ function SpectrumInfiniteTab({
             </div>
           </div>
         </div>
-
-        {/* Title, Author & Status Centered Right Below the Hero Bookcard */}
-        <div
-          style={{
-            width: '100%',
-            padding: '0 10px',
-            textAlign: 'center',
-            boxSizing: 'border-box'
-          }}
-        >
-          <div
-            style={{
-              fontSize: isMobile ? 15 : 16.5,
-              fontWeight: 700,
-              letterSpacing: '-0.015em',
-              color: primaryText,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              lineHeight: 1.24
-            }}
-          >
-            {activeBook.title}
-          </div>
-          <div
-            style={{
-              fontSize: 12,
-              color: secondaryText,
-              marginTop: 2,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden'
-            }}
-          >
-            <span
-              style={{
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                maxWidth: isMobile ? 215 : 320,
-                fontWeight: 500
-              }}
-            >
-              {activeBook.author}
-            </span>
-            <span style={{ opacity: 0.4 }}>·</span>
-            <span
-              style={{
-                fontWeight: 600,
-                flexShrink: 0,
-                color:
-                  statusKey === 'finished'
-                    ? hig.accentWarm
-                    : statusKey === 'reading'
-                    ? hig.accentPrimaryText
-                    : secondaryText
-              }}
-            >
-              {statusLabel}
-            </span>
-          </div>
-        </div>
       </div>
 
-      {/* LOWER 3D ROTATING STACKED INFORMATION CARDS (Isolated planar zIndex slots + full horizontal clearance -> zero clipping, 1-card-at-a-time swipe!) */}
+      {/* LOWER 3D BIDIRECTIONAL SHUFFLE-TO-BACK INFORMATION CARDS (Pulls left or right depending on scroll direction & tucks to back, 1-card-at-a-time swipe!) */}
       <div
         ref={cardDeckRef}
         data-spectrum-card-deck="1"
@@ -1940,6 +2096,7 @@ function SpectrumInfiniteTab({
                     virtualCardsRef.current.set(worldIdx, {
                       slot: el,
                       body: el.querySelector<HTMLDivElement>('[data-card-body="1"]'),
+                      content: el.querySelector<HTMLDivElement>('[data-card-content="1"]'),
                       scrim: el.querySelector<HTMLDivElement>('[data-card-scrim="1"]'),
                       lastZ: -1
                     });
@@ -1965,14 +2122,11 @@ function SpectrumInfiniteTab({
                     ? '1px solid rgba(60, 46, 32, 0.11)'
                     : '1px solid rgba(255, 248, 240, 0.11)',
                   borderRadius: 22,
-                  padding: isMobile ? '11px 12px' : '16px 20px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: isMobile ? 8 : 11,
+                  padding: isMobile ? '10px 12px' : '15px 20px',
                   boxShadow: isLight
                     ? '0 14px 32px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
                     : '0 16px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
-                  transformOrigin: '50% 55%',
+                  transformOrigin: '50% 52%',
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
                   willChange: 'transform',
@@ -1994,27 +2148,38 @@ function SpectrumInfiniteTab({
                     zIndex: 25
                   }}
                 />
-                <SpectrumBookInfoCardContent
-                  book={cardBook}
-                  stats={cardStats}
-                  savedEntriesCount={cardSavedCount}
-                  last14Days={last14Days}
-                  curBookPage={cardCurPage}
-                  isQuickAddOpen={isActiveCard && isQuickAddOpen}
-                  onToggleQuickAdd={setIsQuickAddOpen}
-                  isLight={isLight}
-                  isMobile={isMobile}
-                  isFestive={isFestive}
-                  hig={hig}
-                  onInspectOnShelf={onInspectOnShelf}
-                  onOpenBookReader={onOpenBookReader}
-                  onStartBookTimer={onStartBookTimer}
-                  onAddManualReadingTime={onAddManualReadingTime}
-                  onPageChange={(bookId, nextP) => {
-                    setLocalPageMap((prev) => ({ ...prev, [bookId]: nextP }));
-                    onUpdateBookCurrentPage?.(bookId, nextP);
+                <div
+                  data-card-content="1"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: isMobile ? 6.5 : 10,
+                    position: 'relative',
+                    zIndex: 10
                   }}
-                />
+                >
+                  <SpectrumBookInfoCardContent
+                    book={cardBook}
+                    stats={cardStats}
+                    savedEntriesCount={cardSavedCount}
+                    last14Days={last14Days}
+                    curBookPage={cardCurPage}
+                    isQuickAddOpen={isActiveCard && isQuickAddOpen}
+                    onToggleQuickAdd={setIsQuickAddOpen}
+                    isLight={isLight}
+                    isMobile={isMobile}
+                    isFestive={isFestive}
+                    hig={hig}
+                    onInspectOnShelf={onInspectOnShelf}
+                    onOpenBookReader={onOpenBookReader}
+                    onStartBookTimer={onStartBookTimer}
+                    onAddManualReadingTime={onAddManualReadingTime}
+                    onPageChange={(bookId, nextP) => {
+                      setLocalPageMap((prev) => ({ ...prev, [bookId]: nextP }));
+                      onUpdateBookCurrentPage?.(bookId, nextP);
+                    }}
+                  />
+                </div>
               </div>
             </div>
           );
@@ -3490,26 +3655,82 @@ export function ReadingRoomView({
                     >
                       {book.author}
                     </div>
-                    <div
-                      style={{
-                        minHeight: 18,
-                        fontSize: 12,
-                        color: hig.accentWarm,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        marginBottom: 12,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden'
-                      }}
-                    >
-                      <span>{'★'.repeat(book.rating)}</span>
-                      {(book.isFavorite || book.readingStatus === 'favorite') && (
-                        <span style={{ color: '#e86f8c', fontSize: 13 }} title="Favorite">
-                          ♥
-                        </span>
-                      )}
-                    </div>
+                    {(() => {
+                      const { statusKey, statusLabel, isFavorite } = resolveBookDisplayStatus(book);
+                      const unratedColor = isLight
+                        ? 'rgba(60, 46, 32, 0.18)'
+                        : 'rgba(255, 248, 240, 0.18)';
+                      return (
+                        <div
+                          style={{
+                            minHeight: 20,
+                            fontSize: 11,
+                            display: 'flex',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 5,
+                            marginBottom: 11
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background:
+                                statusKey === 'reading'
+                                  ? hig.accentPrimarySoft
+                                  : statusKey === 'finished'
+                                  ? isLight
+                                    ? 'rgba(184, 125, 42, 0.14)'
+                                    : 'rgba(224, 168, 88, 0.16)'
+                                  : hig.subtleFill,
+                              border:
+                                statusKey === 'reading' ? hig.accentPrimaryBorder : cardBorder,
+                              color:
+                                statusKey === 'finished'
+                                  ? hig.accentWarm
+                                  : statusKey === 'reading'
+                                  ? hig.accentPrimaryText
+                                  : secondaryText,
+                              lineHeight: 1.15,
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {statusLabel}
+                          </span>
+                          <span
+                            aria-label={`Rated ${book.rating || 0} out of 5 stars`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 0.5,
+                              fontSize: 11.5,
+                              lineHeight: 1
+                            }}
+                          >
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <span
+                                key={s}
+                                style={{
+                                  color: s <= (book.rating || 0) ? hig.accentWarm : unratedColor
+                                }}
+                              >
+                                ★
+                              </span>
+                            ))}
+                          </span>
+                          {isFavorite && (
+                            <span
+                              style={{ color: '#e86f8c', fontSize: 12.5, lineHeight: 1 }}
+                              title="Favorite"
+                            >
+                              ♥
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Full-width 44pt footer actions (no edge-hugging, never overlaps rating) */}

@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.0';
+const APP_BUILD_VERSION = 'v3.6.1';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -7947,52 +7947,76 @@ function MainShelfApp() {
                   <div
                     style={{
                       display: 'flex',
+                      flexDirection: 'column',
                       alignItems: 'center',
-                      gap: 6,
-                      padding: '4px 9px',
-                      borderRadius: 999,
-                      background: 'rgba(var(--lg-ink), 0.08)',
-                      border: '1px solid rgba(var(--lg-ink), 0.16)'
+                      gap: 2
                     }}
                   >
-                    <span style={{ fontSize: 11, color: 'var(--lg-label-2)', fontWeight: 600 }}>
-                      Page
-                    </span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={tableSession.book.pageCount || 9999}
-                      placeholder={
-                        tableSession.book.currentPage
-                          ? `${tableSession.book.currentPage}`
-                          : 'opt.'
-                      }
-                      value={finishPageDraft}
-                      onChange={(e) => setFinishPageDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          void handleConfirmFinishReading();
-                        }
-                      }}
-                      aria-label="Current page reached (optional)"
+                    <div
                       style={{
-                        width: 52,
-                        background: 'transparent',
-                        border: 'none',
-                        outline: 'none',
-                        color: 'var(--lg-label)',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        textAlign: 'center',
-                        fontVariantNumeric: 'tabular-nums'
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6
                       }}
-                    />
-                    {tableSession.book.pageCount ? (
-                      <span style={{ fontSize: 10.5, color: 'var(--lg-label-2)' }}>
-                        / {tableSession.book.pageCount}
+                    >
+                      <span style={{ fontSize: 11, color: 'var(--lg-label-2)', fontWeight: 600 }}>
+                        Page
                       </span>
-                    ) : null}
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          height: 28,
+                          padding: '0 8px',
+                          borderRadius: 9,
+                          background: 'rgba(var(--lg-ink), 0.08)',
+                          border: '1px solid rgba(var(--lg-ink), 0.16)'
+                        }}
+                      >
+                        <input
+                          className="hig-page-dash-input"
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={tableSession.book.pageCount || 9999}
+                          placeholder="-"
+                          value={finishPageDraft}
+                          onChange={(e) => setFinishPageDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              void handleConfirmFinishReading();
+                            }
+                          }}
+                          aria-label="Current page reached (optional)"
+                          style={{
+                            width: 44,
+                            background: 'transparent',
+                            border: 'none',
+                            outline: 'none',
+                            color: 'var(--lg-label)',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            textAlign: 'center',
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        />
+                      </div>
+                      {tableSession.book.pageCount ? (
+                        <span style={{ fontSize: 10.5, color: 'var(--lg-label-2)' }}>
+                          / {tableSession.book.pageCount}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        color: 'var(--lg-label-3)',
+                        lineHeight: 1.1
+                      }}
+                    >
+                      (optional)
+                    </span>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -8528,7 +8552,7 @@ function MainShelfApp() {
                     <div
                       style={{
                         display: 'flex',
-                        alignItems: 'center',
+                        alignItems: 'flex-start',
                         justifyContent: 'space-between',
                         gap: 10,
                         paddingTop: 7,
@@ -8540,65 +8564,89 @@ function MainShelfApp() {
                           fontSize: 12,
                           fontWeight: 500,
                           color: 'var(--lg-label-2)',
-                          whiteSpace: 'nowrap'
+                          whiteSpace: 'nowrap',
+                          paddingTop: 6
                         }}
                       >
                         What page are you on?
                       </span>
                       <div
                         style={{
-                          display: 'inline-flex',
+                          display: 'flex',
+                          flexDirection: 'column',
                           alignItems: 'center',
-                          gap: 5,
-                          height: 32,
-                          padding: '0 10px',
-                          borderRadius: 10,
-                          background: 'rgba(var(--lg-ink), 0.08)',
-                          border: '1px solid rgba(var(--lg-ink), 0.16)'
+                          gap: 3
                         }}
                       >
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          max={tableSession.book.pageCount || 9999}
-                          placeholder={
-                            tableSession.book.currentPage
-                              ? `p. ${tableSession.book.currentPage}`
-                              : 'Optional'
-                          }
-                          value={finishPageDraft}
-                          onChange={(e) => setFinishPageDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              void handleConfirmFinishReading();
-                            }
-                          }}
-                          aria-label="What page are you on (optional)"
+                        <div
                           style={{
-                            width: 64,
-                            background: 'transparent',
-                            border: 'none',
-                            outline: 'none',
-                            color: 'var(--lg-label)',
-                            fontSize: 12.5,
-                            fontWeight: 700,
-                            textAlign: 'right',
-                            fontVariantNumeric: 'tabular-nums'
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6
                           }}
-                        />
-                        {tableSession.book.pageCount ? (
-                          <span
+                        >
+                          <div
                             style={{
-                              fontSize: 11.5,
-                              color: 'var(--lg-label-2)',
-                              fontVariantNumeric: 'tabular-nums',
-                              whiteSpace: 'nowrap'
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              height: 30,
+                              padding: '0 8px',
+                              borderRadius: 10,
+                              background: 'rgba(var(--lg-ink), 0.08)',
+                              border: '1px solid rgba(var(--lg-ink), 0.16)'
                             }}
                           >
-                            / {tableSession.book.pageCount}
-                          </span>
-                        ) : null}
+                            <input
+                              className="hig-page-dash-input"
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              max={tableSession.book.pageCount || 9999}
+                              placeholder="-"
+                              value={finishPageDraft}
+                              onChange={(e) => setFinishPageDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  void handleConfirmFinishReading();
+                                }
+                              }}
+                              aria-label="What page are you on (optional)"
+                              style={{
+                                width: 52,
+                                background: 'transparent',
+                                border: 'none',
+                                outline: 'none',
+                                color: 'var(--lg-label)',
+                                fontSize: 12.5,
+                                fontWeight: 700,
+                                textAlign: 'center',
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            />
+                          </div>
+                          {tableSession.book.pageCount ? (
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--lg-label-2)',
+                                fontVariantNumeric: 'tabular-nums',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              / {tableSession.book.pageCount}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            color: 'var(--lg-label-3)',
+                            lineHeight: 1.1
+                          }}
+                        >
+                          (optional)
+                        </span>
                       </div>
                     </div>
                   </div>

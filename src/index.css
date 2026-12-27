@@ -1056,3 +1056,18 @@ button.hig-grouped-row:active:not(:disabled) {
 [data-ob-carousel="1"] * {
   touch-action: pan-x;
 }
+
+.hig-page-dash-input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.hig-page-dash-input::-webkit-outer-spin-button,
+.hig-page-dash-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.hig-page-dash-input::placeholder {
+  color: rgba(var(--lg-ink), 0.34);
+  font-weight: 500;
+  opacity: 1;
+}
