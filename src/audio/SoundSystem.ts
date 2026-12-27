@@ -1,14 +1,15 @@
 /**
- * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.0)
+ * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.1)
  * ------------------------------------------------------------------------------
  * - 100% real copyright-free (CC0 1.0 Universal & Public Domain) studio acoustic
  *   recordings and physical book/wood/lamp/hearth Foley mastered into ./audio/.
  * - Sample-accurate circular-guarded infinite stereo loops for Night Piano
  *   (Erik Satie: Gymnopédie No. 1), Morning Oak Study (Robert Schumann: Träumerei +
  *   distant sunny birdsong), and Reading Table Fireplace Hearth.
- * - Multi-take round-robin Foley playback with sub-millisecond onset trimming,
- *   anti-flam rate limiting, subtle organic micro-pitch humanization, iOS WebKit
- *   first-gesture unlock, and background tab suspension.
+ * - Full iOS Silent-Switch (AVAudioSessionCategoryPlayback) unlock on first user
+ *   gesture via navigator.audioSession + foreground silent HTMLAudioElement bridge
+ *   so iPhones with Silent Mode (🔕) play music & Foley immediately without needing
+ *   a timer to start first.
  */
 
 type SfxKey =
@@ -70,6 +71,43 @@ function resolveAudioAssetUrl(fileName: string): string {
   return `${normalizedBase}audio/${fileName}`;
 }
 
+let cachedSilentUnlockWavUrl: string | null = null;
+/**
+ * Builds a tiny 0.25s zero-amplitude PCM WAV Blob URL used by a foreground-only
+ * <audio playsinline loop> bridge so iOS Safari & Home Screen PWAs promote the
+ * webview's AVAudioSession from SoloAmbient (muted by the iPhone 🔕 Silent Switch!)
+ * to Playback on the very first touch anywhere in the app.
+ */
+function getOrCreateSilentUnlockWavUrl(): string {
+  if (cachedSilentUnlockWavUrl) return cachedSilentUnlockWavUrl;
+  const sampleRate = 8000;
+  const numSamples = 2000; // 0.25s mono 16-bit PCM silence
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  cachedSilentUnlockWavUrl = URL.createObjectURL(blob);
+  return cachedSilentUnlockWavUrl;
+}
+
 function stripLeadingMp3DecoderSilence(ctx: AudioContext, buf: AudioBuffer): AudioBuffer {
   const chCount = buf.numberOfChannels;
   const len = buf.length;
@@ -125,6 +163,9 @@ export class SoundSystem {
   private fireplaceActive = false;
   private isInitialized = false;
   private isGestureUnlocked = false;
+  private iosPlaybackBridgeUnlocked = false;
+  private iosBridgeAudioEl: HTMLAudioElement | null = null;
+  private webAudioPrimerPlayed = false;
   private currentTheme: 'dark' | 'light' = 'dark';
 
   private bgEnabled = true;
@@ -151,18 +192,121 @@ export class SoundSystem {
 
   private installFirstGestureUnlock() {
     if (typeof window === 'undefined') return;
-    const events = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
-    const onFirstGesture = () => {
+    // Include touchend / pointerup / click (where iOS WebKit grants UserGestureIndicator for HTMLAudioElement.play()!)
+    // alongside touchstart / pointerdown / keydown, and stay attached until BOTH WebAudio & the iOS Playback Session bridge are active!
+    const events = ['touchend', 'pointerup', 'click', 'touchstart', 'pointerdown', 'keydown'];
+    const onGesture = () => {
       this.isGestureUnlocked = true;
+      this.unlockIOSPlaybackSessionFromGesture();
       this.resume();
-      if (this.ctx && this.ctx.state === 'running') {
+      if (
+        this.ctx &&
+        this.ctx.state === 'running' &&
+        this.iosPlaybackBridgeUnlocked
+      ) {
         for (const ev of events) {
-          window.removeEventListener(ev, onFirstGesture, true);
+          window.removeEventListener(ev, onGesture, true);
         }
       }
     };
     for (const ev of events) {
-      window.addEventListener(ev, onFirstGesture, { capture: true, passive: true });
+      window.addEventListener(ev, onGesture, { capture: true, passive: true });
+    }
+  }
+
+  private syncNavigatorAudioSessionCategory() {
+    if (typeof navigator === 'undefined') return;
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (!nav.audioSession) return;
+    try {
+      const wantsAudio =
+        (this.bgEnabled && this.bgVolume > 0.005) ||
+        (this.sfxEnabled && this.sfxVolume > 0.005);
+      nav.audioSession.type = wantsAudio ? 'playback' : 'ambient';
+    } catch {
+      // ignore on unsupported browsers
+    }
+  }
+
+  private ensureIOSBridgeAudioElement(): HTMLAudioElement | null {
+    if (typeof document === 'undefined') return null;
+    if (this.iosBridgeAudioEl) return this.iosBridgeAudioEl;
+
+    const el = document.createElement('audio');
+    el.src = getOrCreateSilentUnlockWavUrl();
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 0.01;
+    el.setAttribute('playsinline', 'true');
+    el.setAttribute('webkit-playsinline', 'true');
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    this.iosBridgeAudioEl = el;
+    return el;
+  }
+
+  /**
+   * Synchronously invoked inside user touch/click gestures to switch iOS WebKit's
+   * AVAudioSession into Playback category (bypassing the iPhone 🔕 hardware mute switch)
+   * and prime the WebAudio hardware output graph.
+   */
+  private unlockIOSPlaybackSessionFromGesture() {
+    this.syncNavigatorAudioSessionCategory();
+
+    const wantsAudio =
+      (this.bgEnabled && this.bgVolume > 0.005) ||
+      (this.sfxEnabled && this.sfxVolume > 0.005);
+    if (!wantsAudio) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    const bridgeEl = this.ensureIOSBridgeAudioElement();
+    if (bridgeEl && bridgeEl.paused) {
+      const playPromise = bridgeEl.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            this.iosPlaybackBridgeUnlocked = true;
+          })
+          .catch(() => {
+            // touchstart may be rejected by WebKit before touchend/click; listener stays armed for touchend!
+          });
+      } else {
+        this.iosPlaybackBridgeUnlocked = true;
+      }
+    } else if (bridgeEl && !bridgeEl.paused) {
+      this.iosPlaybackBridgeUnlocked = true;
+    }
+
+    if (!this.isInitialized) {
+      this.init();
+    }
+    if (this.ctx && !this.webAudioPrimerPlayed) {
+      try {
+        const primer = this.ctx.createBuffer(1, 1, 22050);
+        const src = this.ctx.createBufferSource();
+        src.buffer = primer;
+        src.connect(this.ctx.destination);
+        src.start(0);
+        this.webAudioPrimerPlayed = true;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private syncIOSBridgePauseState() {
+    this.syncNavigatorAudioSessionCategory();
+    const el = this.iosBridgeAudioEl;
+    if (!el) return;
+    const isHidden = typeof document !== 'undefined' && document.hidden;
+    const wantsAudio =
+      !isHidden &&
+      ((this.bgEnabled && this.bgVolume > 0.005) ||
+        (this.sfxEnabled && this.sfxVolume > 0.005));
+    if (!wantsAudio && !el.paused) {
+      el.pause();
+    } else if (wantsAudio && this.isGestureUnlocked && el.paused) {
+      el.play().catch(() => {});
     }
   }
 
@@ -246,6 +390,7 @@ export class SoundSystem {
 
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
+          this.syncIOSBridgePauseState();
           if (!this.ctx) return;
           if (document.hidden && this.ctx.state === 'running') {
             this.ctx.suspend().catch(() => {});
@@ -494,6 +639,10 @@ export class SoundSystem {
     if (!this.isInitialized) {
       this.init();
     }
+    this.syncNavigatorAudioSessionCategory();
+    if (this.isGestureUnlocked) {
+      this.syncIOSBridgePauseState();
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -527,6 +676,7 @@ export class SoundSystem {
 
   public setBgEnabled(enabled: boolean) {
     this.bgEnabled = enabled;
+    this.syncIOSBridgePauseState();
     this.resume();
     if (!this.ctx || !this.bgMasterGain) return;
     const now = this.ctx.currentTime;
@@ -552,6 +702,7 @@ export class SoundSystem {
 
   public setSfxEnabled(enabled: boolean) {
     this.sfxEnabled = enabled;
+    this.syncIOSBridgePauseState();
     this.resume();
     if (!this.ctx || !this.sfxMasterGain) return;
     const now = this.ctx.currentTime;

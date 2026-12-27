@@ -233,10 +233,11 @@ function computeIsometricFarCameraPose(
   const tanHalfH = tanHalfV * safeAspect;
 
   const lookX = 0;
-  const lookY = midY - (isMobile ? 0.15 : 0.18);
-  const lookZ = 1.2;
+  const lookY = midY - (isMobile ? 0.14 : 0.16);
+  const lookZ = 1.35;
 
-  // Frame the entire 20.6 x 18.6 radial floor stage (centered at z = 2.4) with clean breathing margin inside narrow phone screens
+  // Frame the 20.6 x 18.6 feathered radial floor stage (centered at z = 2.4) a smidge closer
+  // while keeping its outer fade strictly inside narrow phone screen borders!
   const floorRadiusX = 20.6;
   const floorRadiusZ = 18.6;
   const floorCenterShiftX = Math.abs(2.4 - lookZ) * sinYaw;
@@ -244,15 +245,15 @@ function computeIsometricFarCameraPose(
     Math.hypot(floorRadiusX * cosYaw, floorRadiusZ * sinYaw) + floorCenterShiftX;
 
   const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 4.05 : 5.25);
-  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 2.6 : 3.4));
+  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.35 : 1.1));
   const projHalfH =
     fullHeight * 0.5 * cosPitch +
     Math.max(halfW * sinYaw + halfD * cosYaw, floorRadiusZ * cosYaw) * sinPitch +
-    (isMobile ? 4.4 : 4.8);
+    (isMobile ? 3.8 : 4.2);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.08 : 1.15);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.015 : 1.06);
 
   const horizDist = dist * cosPitch;
   const camX = lookX + horizDist * Math.sin(yawRad);
