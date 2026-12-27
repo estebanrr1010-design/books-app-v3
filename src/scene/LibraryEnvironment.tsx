@@ -236,25 +236,25 @@ function computeIsometricFarCameraPose(
   const lookY = midY - (isMobile ? 0.04 : 0.05);
   const lookZ = 0.12;
 
-  // Aim directly through the 3D bookcase centroid so the bookshelf sits dead-center horizontally
-  // and move ~7% closer than v3.5.3 while keeping the balanced floor halo cleanly inside phone borders!
+  // Center directly on the 3D bookcase centroid and frame ~26% closer than v3.5.4
+  // so the bookshelf has strong, detailed presence right in the center of the screen!
   const floorCenterZ = 0.75;
-  const floorRadiusX = 18.1;
-  const floorRadiusZ = 16.4;
+  const floorRadiusX = 13.4;
+  const floorRadiusZ = 12.1;
   const floorCenterShiftX = Math.abs(floorCenterZ - lookZ) * sinYaw;
   const floorProjHalfW =
     Math.hypot(floorRadiusX * cosYaw, floorRadiusZ * sinYaw) + floorCenterShiftX;
 
-  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 3.35 : 4.25);
-  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.24 : 0.62));
+  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 2.15 : 2.95);
+  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.15 : 0.45));
   const projHalfH =
     fullHeight * 0.5 * cosPitch +
     Math.max(halfW * sinYaw + halfD * cosYaw, floorRadiusZ * cosYaw) * sinPitch +
-    (isMobile ? 2.65 : 3.15);
+    (isMobile ? 1.65 : 2.05);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 0.995 : 1.015);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 0.96 : 0.985);
 
   const horizDist = dist * cosPitch;
   const camX = lookX + horizDist * Math.sin(yawRad);

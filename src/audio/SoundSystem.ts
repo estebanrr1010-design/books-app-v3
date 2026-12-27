@@ -1,35 +1,16 @@
 /**
- * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.4)
+ * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.5)
  * ------------------------------------------------------------------------------
  * - 100% real copyright-free (CC0 1.0 Universal & Public Domain) studio acoustic
  *   recordings and physical book/wood/lamp/hearth Foley mastered into ./audio/.
- * - Zero-latency base64-inlined 2.02s synchronized splash Foley master
- *   (3 ascending book-appear pop-clicks at 75/235/395ms -> wind-up & tilt sweep
- *   whoosh at 1085ms -> crisp book-impact click at 1370ms -> rebound settle tick
- *   at 1745ms) that plays right from t=0ms with zero network wait.
  * - Sample-accurate circular-guarded infinite stereo loops for Night Piano
  *   (Erik Satie: Gymnopédie No. 1), Morning Oak Study (Robert Schumann: Träumerei +
  *   distant sunny birdsong), and Reading Table Fireplace Hearth.
  * - Persists user Ambience & Sound Effects toggles and volumes in localStorage
  *   across refreshes and reopens.
+ * - Full iOS Silent-Switch (AVAudioSessionCategoryPlayback) unlock on first user
+ *   gesture via navigator.audioSession + foreground silent HTMLAudioElement bridge.
  */
-
-interface InlineSplashBootState {
-  started: boolean;
-  mode: 'none' | 'html-audio' | 'webaudio';
-  cuesPlayed: number;
-  gateActive?: boolean;
-  gateDone?: boolean;
-  ctx: AudioContext | null;
-  audioEl: HTMLAudioElement | null;
-}
-
-function getInlineSplashBootState(): InlineSplashBootState | null {
-  if (typeof window === 'undefined') return null;
-  const boot = (window as unknown as { __SHELF_SPLASH_BOOT__?: InlineSplashBootState })
-    .__SHELF_SPLASH_BOOT__;
-  return boot ?? null;
-}
 
 export const AUDIO_STORAGE_KEYS = {
   bgEnabled: 'books_v3_bg_music_enabled',
@@ -280,11 +261,6 @@ export class SoundSystem {
     this.sfxVolume = initial.sfxVolume;
     this.currentTheme = initial.theme;
 
-    const splashBoot = getInlineSplashBootState();
-    if (splashBoot?.mode === 'html-audio') {
-      this.iosPlaybackBridgeUnlocked = true;
-    }
-
     this.installFirstGestureUnlock();
     this.bootEagerly();
   }
@@ -300,21 +276,16 @@ export class SoundSystem {
   }
 
   public getAudioDiagnostics() {
-    const splashBoot = getInlineSplashBootState();
     return {
-      ctxState: this.ctx?.state ?? splashBoot?.ctx?.state ?? 'uninitialized',
+      ctxState: this.ctx?.state ?? 'uninitialized',
       isInitialized: this.isInitialized,
       isGestureUnlocked: this.isGestureUnlocked,
-      iosPlaybackBridgeUnlocked:
-        this.iosPlaybackBridgeUnlocked || splashBoot?.mode === 'html-audio',
+      iosPlaybackBridgeUnlocked: this.iosPlaybackBridgeUnlocked,
       bgEnabled: this.bgEnabled,
       bgVolume: this.bgVolume,
       sfxEnabled: this.sfxEnabled,
       sfxVolume: this.sfxVolume,
       theme: this.currentTheme,
-      splashIntroStarted: Boolean(splashBoot?.started),
-      splashIntroMode: splashBoot?.mode ?? 'none',
-      splashCuesPlayed: splashBoot?.cuesPlayed ?? 0,
       activeLoops: Array.from(this.activeLoopSources.keys())
     };
   }
@@ -525,8 +496,7 @@ export class SoundSystem {
     if (!AudioCtx) return;
 
     try {
-      const adoptedCtx = getInlineSplashBootState()?.ctx ?? null;
-      this.ctx = adoptedCtx && adoptedCtx.state !== 'closed' ? adoptedCtx : new AudioCtx();
+      this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
