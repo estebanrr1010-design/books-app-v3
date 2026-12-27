@@ -220,9 +220,9 @@ export function ShelvesView({
               padding: isMobile ? '0 15px' : '0 18px',
               borderRadius: 999,
               border: isFestive
-                ? '1px solid rgba(223, 180, 106, 0.48)'
+                ? '0.5px solid rgba(223, 180, 106, 0.3)'
                 : isLight
-                ? '1px solid rgba(28, 24, 21, 0.12)'
+                ? '0.5px solid rgba(28, 24, 21, 0.1)'
                 : hig.accentPrimaryBorder,
               background: isFestive
                 ? isLight

@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.4.0';
+const APP_BUILD_VERSION = 'v3.4.1';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -3731,7 +3731,11 @@ function MainShelfApp() {
   const isLowGlass = qualityProfile.glassBackdropFilter === 'none';
   const uiBackdropFilter = isLowGlass ? 'none' : 'var(--lg-backdrop)';
   const uiPillBg = 'var(--lg-gloss-pill)';
-  const uiPillBorder = isFestiveSkin ? '1px solid rgba(223, 180, 106, 0.42)' : 'var(--lg-border)';
+  const uiPillBorder = isFestiveSkin
+    ? isLight
+      ? '0.5px solid rgba(52, 102, 66, 0.16)'
+      : '0.5px solid rgba(223, 180, 106, 0.2)'
+    : 'var(--lg-border)';
   const uiPillShadow = 'var(--lg-shadow)';
 
   useEffect(() => {
@@ -3852,8 +3856,8 @@ function MainShelfApp() {
     if (!st.scrubbing) return;
 
     const barRect = tabBarRef.current.getBoundingClientRect();
-    const minX = 4;
-    const maxX = Math.max(minX, barRect.width - tabDroplet.w - 4);
+    const minX = 2.5;
+    const maxX = Math.max(minX, barRect.width - tabDroplet.w - 2.5);
     const nextX = Math.min(maxX, Math.max(minX, e.clientX - barRect.left - tabDroplet.w * 0.5));
     setScrubDropletX(nextX);
 
@@ -4262,7 +4266,7 @@ function MainShelfApp() {
             display: 'flex',
             alignItems: 'center',
             gap: 3,
-            padding: 4,
+            padding: 2.5,
             background: uiPillBg,
             backdropFilter: uiBackdropFilter,
             WebkitBackdropFilter: uiBackdropFilter,
@@ -4285,7 +4289,7 @@ function MainShelfApp() {
                   ? {
                       background:
                         'linear-gradient(180deg, rgba(132, 198, 148, 0.56) 0%, rgba(44, 92, 58, 0.68) 52%, rgba(56, 112, 72, 0.78) 100%)',
-                      border: '1px solid rgba(235, 196, 122, 0.52)'
+                      border: '0.5px solid rgba(235, 196, 122, 0.32)'
                     }
                   : {})
               }}
@@ -5699,7 +5703,7 @@ function MainShelfApp() {
                 className="lg-glass-btn" style={{
                   ...glossyRoundBtnStyle,
                   background: 'rgba(var(--lg-destructive-rgb), 0.16)',
-                  border: '1px solid rgba(248, 113, 113, 0.48)',
+                  border: '0.5px solid rgba(248, 113, 113, 0.34)',
                   color: 'var(--lg-destructive)'
                 }}
               >
@@ -5869,10 +5873,10 @@ function MainShelfApp() {
               >
                 <div
                   style={{
-                    width: 32,
-                    height: 32,
+                    width: 30,
+                    height: 30,
                     borderRadius: '50%',
-                    border: isBrowseMode ? '2px solid var(--lg-label)' : '1.5px solid rgba(var(--lg-ink), 0.5)',
+                    border: isBrowseMode ? '1.35px solid var(--lg-label)' : '1.1px solid rgba(var(--lg-ink), 0.45)',
                     display: 'flex',
                     justifyContent: 'center',
                     alignItems: 'center',
@@ -5881,8 +5885,8 @@ function MainShelfApp() {
                 >
                   <div
                     style={{
-                      width: 12,
-                      height: 12,
+                      width: 11,
+                      height: 11,
                       borderRadius: '50%',
                       background: isBrowseMode ? 'var(--lg-label)' : 'rgba(var(--lg-ink), 0.68)',
                       boxShadow: isBrowseMode ? '0 0 8px #ffffff' : 'none',
@@ -6018,7 +6022,7 @@ function MainShelfApp() {
                     width: 54,
                     height: 54,
                     background: 'rgba(var(--lg-destructive-rgb), 0.16)',
-                    border: '1px solid rgba(248, 113, 113, 0.45)',
+                    border: '0.5px solid rgba(248, 113, 113, 0.34)',
                     color: 'var(--lg-destructive)'
                   }}
                 >

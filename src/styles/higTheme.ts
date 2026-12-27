@@ -65,12 +65,12 @@ export function getHigThemeTokens(
       activeSegmentBg: isFestive ? '#1f422b' : '#ffffff',
       activeSegmentText: isFestive ? '#f7f5f0' : '#191512',
 
-      glassBorder: isFestive ? '1px solid rgba(52, 102, 66, 0.24)' : 'var(--lg-border)',
+      glassBorder: isFestive ? '0.5px solid rgba(52, 102, 66, 0.16)' : 'var(--lg-border)',
       cardBorder: isFestive
-        ? '1px solid rgba(52, 102, 66, 0.2)'
-        : '1px solid rgba(38, 30, 22, 0.09)',
-      separator: 'rgba(38, 30, 22, 0.09)',
-      inputBorder: '1px solid rgba(38, 30, 22, 0.13)',
+        ? '0.5px solid rgba(52, 102, 66, 0.15)'
+        : '0.5px solid rgba(38, 30, 22, 0.08)',
+      separator: 'rgba(38, 30, 22, 0.08)',
+      inputBorder: '0.5px solid rgba(38, 30, 22, 0.11)',
 
       labelPrimary: '#191512',
       labelSecondary: '#61564a',
@@ -78,16 +78,16 @@ export function getHigThemeTokens(
 
       accentPrimary: '#357a4b',
       accentPrimarySoft: 'rgba(53, 122, 75, 0.13)',
-      accentPrimaryBorder: '1px solid rgba(53, 122, 75, 0.34)',
+      accentPrimaryBorder: '0.5px solid rgba(53, 122, 75, 0.28)',
       accentPrimaryText: '#1e522f',
 
       accentWarm: '#b87d24',
       accentWarmSoft: 'rgba(184, 125, 36, 0.14)',
-      accentWarmBorder: '1px solid rgba(184, 125, 36, 0.34)',
+      accentWarmBorder: '0.5px solid rgba(184, 125, 36, 0.28)',
 
       destructive: '#c9342b',
       destructiveSoft: 'rgba(217, 56, 48, 0.12)',
-      destructiveBorder: '1px solid rgba(217, 56, 48, 0.32)',
+      destructiveBorder: '0.5px solid rgba(217, 56, 48, 0.28)',
 
       pillShadow: 'var(--lg-shadow)',
       sheetShadow: 'var(--lg-shadow-float)',
@@ -109,12 +109,12 @@ export function getHigThemeTokens(
     activeSegmentBg: isFestive ? 'rgba(42, 86, 54, 0.72)' : 'rgba(255, 249, 240, 0.18)',
     activeSegmentText: '#faf6ef',
 
-    glassBorder: isFestive ? '1px solid rgba(223, 180, 106, 0.32)' : 'var(--lg-border)',
+    glassBorder: isFestive ? '0.5px solid rgba(223, 180, 106, 0.2)' : 'var(--lg-border)',
     cardBorder: isFestive
-      ? '1px solid rgba(223, 180, 106, 0.22)'
-      : '1px solid rgba(255, 248, 240, 0.11)',
-    separator: 'rgba(255, 248, 240, 0.10)',
-    inputBorder: '1px solid rgba(255, 248, 240, 0.16)',
+      ? '0.5px solid rgba(223, 180, 106, 0.16)'
+      : '0.5px solid rgba(255, 248, 240, 0.09)',
+    separator: 'rgba(255, 248, 240, 0.085)',
+    inputBorder: '0.5px solid rgba(255, 248, 240, 0.13)',
 
     labelPrimary: '#f7f3ec',
     labelSecondary: '#b5aba0',
@@ -122,16 +122,16 @@ export function getHigThemeTokens(
 
     accentPrimary: '#52a368',
     accentPrimarySoft: 'rgba(116, 174, 130, 0.20)',
-    accentPrimaryBorder: '1px solid rgba(132, 186, 145, 0.44)',
+    accentPrimaryBorder: '0.5px solid rgba(132, 186, 145, 0.34)',
     accentPrimaryText: '#d9efe0',
 
     accentWarm: '#dfa95b',
     accentWarmSoft: 'rgba(223, 169, 91, 0.18)',
-    accentWarmBorder: '1px solid rgba(223, 169, 91, 0.40)',
+    accentWarmBorder: '0.5px solid rgba(223, 169, 91, 0.32)',
 
     destructive: '#ff6961',
     destructiveSoft: 'rgba(239, 76, 68, 0.17)',
-    destructiveBorder: '1px solid rgba(248, 113, 113, 0.40)',
+    destructiveBorder: '0.5px solid rgba(248, 113, 113, 0.32)',
 
     pillShadow:
       '0 12px 28px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 248, 240, 0.18)',

@@ -546,8 +546,8 @@ export function ReadingRoomView({
               overflow: 'hidden',
               display: 'flex',
               gap: 4,
-              padding: 4,
-              minHeight: 44,
+              padding: 2.5,
+              minHeight: 42,
               background: isLight ? 'rgba(38, 30, 22, 0.055)' : 'rgba(255, 248, 240, 0.06)',
               borderRadius: 999,
               border: cardBorder,
@@ -565,10 +565,10 @@ export function ReadingRoomView({
                   background: hig.activeSegmentBg,
                   border:
                     isFestive
-                      ? '1px solid rgba(223, 180, 106, 0.44)'
+                      ? '0.5px solid rgba(223, 180, 106, 0.28)'
                       : isLight
-                      ? '1px solid rgba(96, 80, 62, 0.12)'
-                      : '1px solid rgba(255, 248, 240, 0.12)',
+                      ? '0.5px solid rgba(96, 80, 62, 0.09)'
+                      : '0.5px solid rgba(255, 248, 240, 0.1)',
                   boxShadow: isLight
                     ? '0 2px 8px rgba(42, 31, 20, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
                     : 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.25)'
