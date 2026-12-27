@@ -1,18 +1,33 @@
 /**
- * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.2)
+ * Studio-Mastered Real Acoustic & Physical Foley Audio Engine for Shelf (v3.5.3)
  * ------------------------------------------------------------------------------
  * - 100% real copyright-free (CC0 1.0 Universal & Public Domain) studio acoustic
  *   recordings and physical book/wood/lamp/hearth Foley mastered into ./audio/.
+ * - Zero-latency base64-inlined 2.02s synchronized splash Foley master
+ *   (3 ascending book-appear pop-clicks at 75/235/395ms -> wind-up & tilt sweep
+ *   whoosh at 1085ms -> crisp book-impact click at 1370ms -> rebound settle tick
+ *   at 1745ms) that plays right from t=0ms with zero network wait.
  * - Sample-accurate circular-guarded infinite stereo loops for Night Piano
  *   (Erik Satie: Gymnopédie No. 1), Morning Oak Study (Robert Schumann: Träumerei +
  *   distant sunny birdsong), and Reading Table Fireplace Hearth.
  * - Persists user Ambience & Sound Effects toggles and volumes in localStorage
  *   across refreshes and reopens.
- * - Eager t=0ms boot initialization & autoplay attempt (where permitted by OS/browser)
- *   with synchronized splash-screen whoosh & tactile book-impact click choreography,
- *   plus instant fallback iOS Silent-Switch (AVAudioSessionCategoryPlayback) unlock
- *   on the very first touch anywhere on screen.
  */
+
+interface InlineSplashBootState {
+  started: boolean;
+  mode: 'none' | 'html-audio' | 'webaudio';
+  cuesPlayed: number;
+  ctx: AudioContext | null;
+  audioEl: HTMLAudioElement | null;
+}
+
+function getInlineSplashBootState(): InlineSplashBootState | null {
+  if (typeof window === 'undefined') return null;
+  const boot = (window as unknown as { __SHELF_SPLASH_BOOT__?: InlineSplashBootState })
+    .__SHELF_SPLASH_BOOT__;
+  return boot ?? null;
+}
 
 export const AUDIO_STORAGE_KEYS = {
   bgEnabled: 'books_v3_bg_music_enabled',
@@ -254,9 +269,6 @@ export class SoundSystem {
 
   private ambientRustleTimer: number | null = null;
   private deferredPreloadTimers: number[] = [];
-  private splashTimers: number[] = [];
-  private splashScheduled = false;
-  private splashCuesPlayed = 0;
 
   constructor() {
     const initial = readPersistedAudioPreferences();
@@ -266,8 +278,13 @@ export class SoundSystem {
     this.sfxVolume = initial.sfxVolume;
     this.currentTheme = initial.theme;
 
+    const splashBoot = getInlineSplashBootState();
+    if (splashBoot?.mode === 'html-audio') {
+      this.iosPlaybackBridgeUnlocked = true;
+    }
+
     this.installFirstGestureUnlock();
-    this.bootEagerlyAndScheduleSplash();
+    this.bootEagerly();
   }
 
   public getPreferences(): PersistedAudioPreferences {
@@ -281,32 +298,30 @@ export class SoundSystem {
   }
 
   public getAudioDiagnostics() {
+    const splashBoot = getInlineSplashBootState();
     return {
-      ctxState: this.ctx?.state ?? 'uninitialized',
+      ctxState: this.ctx?.state ?? splashBoot?.ctx?.state ?? 'uninitialized',
       isInitialized: this.isInitialized,
       isGestureUnlocked: this.isGestureUnlocked,
-      iosPlaybackBridgeUnlocked: this.iosPlaybackBridgeUnlocked,
+      iosPlaybackBridgeUnlocked:
+        this.iosPlaybackBridgeUnlocked || splashBoot?.mode === 'html-audio',
       bgEnabled: this.bgEnabled,
       bgVolume: this.bgVolume,
       sfxEnabled: this.sfxEnabled,
       sfxVolume: this.sfxVolume,
       theme: this.currentTheme,
-      splashCuesPlayed: this.splashCuesPlayed,
+      splashIntroStarted: Boolean(splashBoot?.started),
+      splashIntroMode: splashBoot?.mode ?? 'none',
+      splashCuesPlayed: splashBoot?.cuesPlayed ?? 0,
       activeLoops: Array.from(this.activeLoopSources.keys())
     };
   }
 
-  /**
-   * Boots AudioContext + splash SFX decode at t=0ms (instead of waiting for splash teardown),
-   * attempts un-touched autoplay wherever permitted by the browser/OS, and schedules the
-   * synchronized whoosh + tactile book-impact click choreography anchored to __SHELF_SPLASH_START__.
-   */
-  private bootEagerlyAndScheduleSplash() {
+  private bootEagerly() {
     if (typeof window === 'undefined') return;
 
     this.init();
     this.tryEagerAutoplay();
-    this.scheduleSplashAnimationAudio();
 
     const retryAutoplay = () => {
       if (!this.ctx || this.ctx.state !== 'running') {
@@ -339,7 +354,7 @@ export class SoundSystem {
 
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {
-        // Browser policy requires first gesture; capture listeners will unlock on first touch
+        // Browser policy requires first gesture; capture listeners unlock on first touch
       });
     }
 
@@ -359,93 +374,6 @@ export class SoundSystem {
         }
       }
     }
-  }
-
-  /**
-   * Synchronizes real physical Foley sounds directly to the CSS keyframes of #initial-loader:
-   * - 1105ms: Middle book tips past its +10.2° wind-up apex (27% = 1140ms) and sweeps rapidly
-   *   left toward -42.5° (52% = 1455ms) -> silky physical book-air whoosh!
-   * - 1370ms: Exact impact timestamp where initSplashNudgeLeft & initSplashNudgeRight trigger
-   *   (animation-delay: 1.37s) -> crisp book-edge click + warm hardcover clack!
-   * - 1755ms: Elastic rebound settle (-23.5° -> -30° resting icon pose) -> subtle settle micro-click!
-   */
-  private scheduleSplashAnimationAudio() {
-    if (this.splashScheduled || typeof window === 'undefined' || typeof document === 'undefined') {
-      return;
-    }
-    const loaderEl = document.getElementById('initial-loader');
-    if (!loaderEl) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-
-    this.splashScheduled = true;
-
-    const rawStart = (window as unknown as { __SHELF_SPLASH_START__?: number })
-      .__SHELF_SPLASH_START__;
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    const splashStartMs =
-      typeof rawStart === 'number' && Number.isFinite(rawStart) ? rawStart : nowMs;
-    const elapsedMs = Math.max(0, nowMs - splashStartMs);
-
-    const isSplashStillVisible = () => {
-      const el = document.getElementById('initial-loader');
-      if (!el) return false;
-      if (el.classList.contains('is-fading-out')) return false;
-      if (el.style.display === 'none') return false;
-      return true;
-    };
-
-    const scheduleAt = (targetMs: number, fireCue: () => void) => {
-      const delayMs = targetMs - elapsedMs;
-      if (delayMs < -45) return;
-      const tid = window.setTimeout(() => {
-        if (!isSplashStillVisible()) return;
-        if (!this.sfxEnabled || this.sfxVolume <= 0.005) return;
-        const curNow = typeof performance !== 'undefined' ? performance.now() : targetMs;
-        // Never fire stale cues late if tab was backgrounded or suspended
-        if (curNow - splashStartMs > targetMs + 160) return;
-
-        this.tryEagerAutoplay();
-        if (!this.ctx || this.ctx.state !== 'running') return;
-        fireCue();
-      }, Math.max(0, Math.round(delayMs)));
-      this.splashTimers.push(tid);
-    };
-
-    // Cue 1 (1105ms): Fast tilt sweep whoosh (+10.2° -> -42.5°)
-    scheduleAt(1105, () => {
-      this.splashCuesPlayed += 1;
-      this.playImmediateLoadedSfx('bookWhoosh1', {
-        gain: 0.78,
-        rate: 1.04
-      });
-    });
-
-    // Cue 2 (1370ms): Crisp book-on-book collision click & chain-reaction nudge!
-    scheduleAt(1370, () => {
-      this.splashCuesPlayed += 1;
-      this.playImmediateLoadedSfx('spineTick1', {
-        gain: 0.82,
-        rate: 1.03
-      });
-      this.playImmediateLoadedSfx('uiTap1', {
-        gain: 0.44,
-        rate: 1.06
-      });
-      this.playImmediateLoadedSfx('bookThump1', {
-        gain: 0.42,
-        rate: 1.24,
-        highpassHz: 115
-      });
-    });
-
-    // Cue 3 (1755ms): Subtle elastic rebound settle micro-click into -30° icon pose
-    scheduleAt(1755, () => {
-      this.splashCuesPlayed += 1;
-      this.playImmediateLoadedSfx('spineTick2', {
-        gain: 0.25,
-        rate: 1.14
-      });
-    });
   }
 
   private installFirstGestureUnlock() {
@@ -595,7 +523,8 @@ export class SoundSystem {
     if (!AudioCtx) return;
 
     try {
-      this.ctx = new AudioCtx();
+      const adoptedCtx = getInlineSplashBootState()?.ctx ?? null;
+      this.ctx = adoptedCtx && adoptedCtx.state !== 'closed' ? adoptedCtx : new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
@@ -817,27 +746,6 @@ export class SoundSystem {
     } catch {
       this.activeLoopSources.delete(key);
     }
-  }
-
-  /**
-   * Plays a preloaded SFX cue only if AudioContext is currently running (never queues late splash sounds!).
-   */
-  private playImmediateLoadedSfx(
-    key: SfxKey,
-    options?: {
-      gain?: number;
-      rate?: number;
-      lowpassHz?: number;
-      highpassHz?: number;
-    }
-  ) {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.sfxMasterGain) return;
-    if (!this.sfxEnabled || this.sfxVolume <= 0.005) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
-
-    const cached = this.sfxBuffers.get(key);
-    if (!cached) return;
-    this.triggerDecodedBuffer(cached, options);
   }
 
   private triggerDecodedBuffer(
@@ -1189,10 +1097,6 @@ export class SoundSystem {
       window.clearTimeout(id);
     }
     this.deferredPreloadTimers = [];
-    for (const id of this.splashTimers) {
-      window.clearTimeout(id);
-    }
-    this.splashTimers = [];
   }
 }
 

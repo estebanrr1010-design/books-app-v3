@@ -232,28 +232,28 @@ function computeIsometricFarCameraPose(
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const lookX = 0;
+  const lookX = isMobile ? -0.28 : -0.18;
   const lookY = midY - (isMobile ? 0.14 : 0.16);
   const lookZ = 1.35;
 
-  // Frame the 20.6 x 18.6 feathered radial floor stage (centered at z = 2.4) a smidge closer
-  // while keeping its outer fade strictly inside narrow phone screen borders!
-  const floorRadiusX = 20.6;
-  const floorRadiusZ = 18.6;
-  const floorCenterShiftX = Math.abs(2.4 - lookZ) * sinYaw;
+  // Frame the bookcase & feathered radial floor stage noticeably closer (~12.5% closer than v3.5.1)
+  // while centering the floor ellipse so its outer fade stays cleanly inside narrow phone borders!
+  const floorRadiusX = 18.8;
+  const floorRadiusZ = 17.0;
+  const floorCenterShiftX = Math.max(0, Math.abs(2.4 - lookZ) * sinYaw - Math.abs(lookX) * cosYaw);
   const floorProjHalfW =
     Math.hypot(floorRadiusX * cosYaw, floorRadiusZ * sinYaw) + floorCenterShiftX;
 
-  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 4.05 : 5.25);
-  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.35 : 1.1));
+  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 3.55 : 4.55);
+  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 0.22 : 0.72));
   const projHalfH =
     fullHeight * 0.5 * cosPitch +
     Math.max(halfW * sinYaw + halfD * cosYaw, floorRadiusZ * cosYaw) * sinPitch +
-    (isMobile ? 3.8 : 4.2);
+    (isMobile ? 2.95 : 3.45);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.015 : 1.06);
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.00 : 1.025);
 
   const horizDist = dist * cosPitch;
   const camX = lookX + horizDist * Math.sin(yawRad);

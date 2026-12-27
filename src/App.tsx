@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.2';
+const APP_BUILD_VERSION = 'v3.5.3';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -1019,17 +1019,33 @@ const FluidVolumeSlider = React.memo(function FluidVolumeSlider({
     onCommit(latestRef.current);
   }, [onCommit]);
 
+  const pct = Math.max(0, Math.min(100, localVal * 100));
+
   return (
-    <div className="lg-capsule-slider-wrap">
+    <div
+      className="lg-capsule-slider-wrap"
+      style={{
+        flex: 1,
+        minWidth: 0,
+        padding: 0,
+        opacity: disabled ? 0.36 : 1,
+        transition: 'opacity 0.18s ease'
+      }}
+    >
       <input
         type="range"
-        className="browse-slider"
+        className="hig-inline-vol-slider"
         aria-label={ariaLabel}
         min="0"
         max="1"
         step="0.01"
         disabled={disabled}
         value={localVal}
+        style={
+          {
+            '--vol-pct': `${pct.toFixed(1)}%`
+          } as React.CSSProperties
+        }
         onPointerDown={() => {
           draggingRef.current = true;
         }}
@@ -2806,7 +2822,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v35');
+          const shellCache = await window.caches.open('books-app-v3-shell-v36');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -4392,6 +4408,9 @@ function MainShelfApp() {
         input[type=range].browse-slider {
           -webkit-appearance: none;
           appearance: none;
+          width: 100%;
+          min-width: 0;
+          flex: 1;
           background: transparent;
           height: 32px;
           margin: 0;
@@ -4400,6 +4419,68 @@ function MainShelfApp() {
           outline: none;
           cursor: pointer;
           touch-action: pan-x;
+        }
+        input[type=range].hig-inline-vol-slider {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 100%;
+          min-width: 0;
+          flex: 1;
+          background: transparent;
+          height: 28px;
+          margin: 0;
+          padding: 0;
+          border-radius: 999px;
+          outline: none;
+          cursor: pointer;
+          touch-action: pan-x pan-y;
+        }
+        input[type=range].hig-inline-vol-slider:disabled {
+          cursor: default;
+        }
+        input[type=range].hig-inline-vol-slider::-webkit-slider-runnable-track {
+          height: 4px;
+          border-radius: 999px;
+          background: linear-gradient(
+            90deg,
+            rgba(var(--lg-ink), 0.44) 0%,
+            rgba(var(--lg-ink), 0.44) var(--vol-pct, 55%),
+            rgba(var(--lg-ink), 0.14) var(--vol-pct, 55%),
+            rgba(var(--lg-ink), 0.14) 100%
+          );
+        }
+        input[type=range].hig-inline-vol-slider::-moz-range-track {
+          height: 4px;
+          border-radius: 999px;
+          background: rgba(var(--lg-ink), 0.16);
+        }
+        input[type=range].hig-inline-vol-slider::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 15px;
+          height: 15px;
+          margin-top: -5.5px;
+          border-radius: 50%;
+          background: #ffffff;
+          box-shadow: 0 1.5px 5px rgba(0,0,0,0.24), 0 0 0 0.5px rgba(0,0,0,0.12);
+          border: none;
+          backface-visibility: hidden;
+          transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        input[type=range].hig-inline-vol-slider:active:not(:disabled)::-webkit-slider-thumb {
+          transform: scale(1.15);
+        }
+        input[type=range].hig-inline-vol-slider::-moz-range-thumb {
+          width: 15px;
+          height: 15px;
+          border-radius: 50%;
+          background: #ffffff;
+          border: none;
+          box-shadow: 0 1.5px 5px rgba(0,0,0,0.24);
+          transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        input[type=range].hig-inline-vol-slider:active:not(:disabled)::-moz-range-thumb {
+          transform: scale(1.15);
         }
         .seamless-glass-scroll input[type=range].browse-slider {
           touch-action: pan-x pan-y;
@@ -8707,37 +8788,23 @@ function MainShelfApp() {
                 </div>
               </div>
 
-              {/* Section 2: Audio & Tactile Controls */}
+              {/* Section 2: Audio & Tactile Controls (single-line 48px rows matching all other Settings rows) */}
               <div className="hig-grouped-section">
-                <div
-                  className="hig-grouped-row"
-                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, paddingBottom: 8 }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 9,
-                        fontSize: 14,
-                        fontWeight: 600
-                      }}
-                    >
-                      <IconSpeaker size={16} high={bgMusicEnabled} />
-                      Ambience
-                    </span>
-                    <HigSwitch
-                      checked={bgMusicEnabled}
-                      isLight={isLight}
-                      ariaLabel="Ambience"
-                      onChange={() => {
-                        audioManager.playButtonHum();
-                        const next = !bgMusicEnabled;
-                        setBgMusicEnabled(next);
-                        audioManager.setBgEnabled(next);
-                      }}
-                    />
-                  </div>
+                <div className="hig-grouped-row" style={{ gap: 8 }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 9,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      flexShrink: 0,
+                      width: 94
+                    }}
+                  >
+                    <IconSpeaker size={16} high={bgMusicEnabled} />
+                    Ambience
+                  </span>
                   <FluidVolumeSlider
                     ariaLabel="Ambience volume"
                     disabled={!bgMusicEnabled}
@@ -8745,43 +8812,51 @@ function MainShelfApp() {
                     onLiveChange={(val) => audioManager.setBgVolume(val)}
                     onCommit={(val) => setBgMusicVolume(val)}
                   />
+                  <HigSwitch
+                    checked={bgMusicEnabled}
+                    isLight={isLight}
+                    ariaLabel="Ambience"
+                    onChange={() => {
+                      audioManager.playButtonHum();
+                      const next = !bgMusicEnabled;
+                      setBgMusicEnabled(next);
+                      audioManager.setBgEnabled(next);
+                    }}
+                  />
                 </div>
 
-                <div
-                  className="hig-grouped-row"
-                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4, paddingBottom: 8 }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 9,
-                        fontSize: 14,
-                        fontWeight: 600
-                      }}
-                    >
-                      <IconSpeaker size={16} high={sfxEnabled} />
-                      Effects
-                    </span>
-                    <HigSwitch
-                      checked={sfxEnabled}
-                      isLight={isLight}
-                      ariaLabel="Sound Effects"
-                      onChange={() => {
-                        audioManager.playButtonHum();
-                        const next = !sfxEnabled;
-                        setSfxEnabled(next);
-                        audioManager.setSfxEnabled(next);
-                      }}
-                    />
-                  </div>
+                <div className="hig-grouped-row" style={{ gap: 8 }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 9,
+                      fontSize: 14,
+                      fontWeight: 600,
+                      flexShrink: 0,
+                      width: 94
+                    }}
+                  >
+                    <IconSpeaker size={16} high={sfxEnabled} />
+                    Effects
+                  </span>
                   <FluidVolumeSlider
                     ariaLabel="Sound effects volume"
                     disabled={!sfxEnabled}
                     value={sfxVolume}
                     onLiveChange={(val) => audioManager.setSfxVolume(val)}
                     onCommit={(val) => setSfxVolume(val)}
+                  />
+                  <HigSwitch
+                    checked={sfxEnabled}
+                    isLight={isLight}
+                    ariaLabel="Sound Effects"
+                    onChange={() => {
+                      audioManager.playButtonHum();
+                      const next = !sfxEnabled;
+                      setSfxEnabled(next);
+                      audioManager.setSfxEnabled(next);
+                    }}
                   />
                 </div>
               </div>

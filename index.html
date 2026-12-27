@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.5.2" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.5.2" />
-    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.5.2" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.5.2" />
-    <link rel="manifest" href="./manifest.webmanifest?v=3.5.2" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3.5.3" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png?v=3.5.3" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png?v=3.5.3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3.5.3" />
+    <link rel="manifest" href="./manifest.webmanifest?v=3.5.3" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -35,6 +35,10 @@
     </noscript>
 
     <title>Shelf</title>
+
+    <script>
+      window.__SHELF_SPLASH_START__ = typeof performance !== 'undefined' ? performance.now() : 0;
+    </script>
 
     <script>
       (function () {
@@ -577,7 +581,195 @@
       <div class="init-splash-label">Shelf</div>
     </div>
     <script>
-      window.__SHELF_SPLASH_START__ = typeof performance !== 'undefined' ? performance.now() : 0;
+      (function () {
+        var startMs =
+          typeof window.__SHELF_SPLASH_START__ === 'number'
+            ? window.__SHELF_SPLASH_START__
+            : typeof performance !== 'undefined'
+            ? performance.now()
+            : 0;
+        window.__SHELF_SPLASH_START__ = startMs;
+
+        var boot = {
+          started: false,
+          mode: 'none',
+          cuesPlayed: 0,
+          ctx: null,
+          audioEl: null
+        };
+        window.__SHELF_SPLASH_BOOT__ = boot;
+
+        try {
+          if (
+            window.matchMedia &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ) {
+            return;
+          }
+          var rawSfxOn = window.localStorage && window.localStorage.getItem('books_v3_sfx_enabled');
+          if (rawSfxOn === '0' || rawSfxOn === 'false') return;
+          var rawVol = window.localStorage && window.localStorage.getItem('books_v3_sfx_volume');
+          var parsedVol = rawVol !== null ? parseFloat(rawVol) : 0.75;
+          var sfxVol = isFinite(parsedVol) ? Math.max(0, Math.min(1, parsedVol)) : 0.75;
+          if (sfxVol <= 0.005) return;
+
+          var b64 = '__SHELF_INLINE_SPLASH_WAV__';
+          if (!b64 || b64.indexOf('__SHELF_') === 0) return;
+
+          if (navigator.audioSession) {
+            try {
+              navigator.audioSession.type = 'playback';
+            } catch (e) {}
+          }
+
+          var bin = atob(b64);
+          var len = bin.length;
+          var bytes = new Uint8Array(len);
+          for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+
+          var gainVal = Math.max(0, Math.min(1, Math.pow(sfxVol, 2.15) * 1.05));
+          var decodedBuf = null;
+
+          var isSplashVisible = function () {
+            var el = document.getElementById('initial-loader');
+            return Boolean(
+              el &&
+                !el.classList.contains('is-fading-out') &&
+                el.style.display !== 'none'
+            );
+          };
+
+          var getElapsedSec = function () {
+            var now = typeof performance !== 'undefined' ? performance.now() : startMs;
+            return Math.max(0, (now - startMs) / 1000);
+          };
+
+          var AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            try {
+              boot.ctx = new AudioCtx();
+            } catch (e) {}
+          }
+
+          var tryPlayWebAudio = function () {
+            if (boot.started || !boot.ctx || boot.ctx.state !== 'running' || !decodedBuf) return;
+            if (!isSplashVisible()) return;
+            var off = getElapsedSec();
+            if (off >= 1.82 || off >= decodedBuf.duration - 0.05) return;
+            boot.started = true;
+            boot.mode = 'webaudio';
+            boot.cuesPlayed = 6;
+            if (boot.audioEl) {
+              try {
+                boot.audioEl.pause();
+              } catch (e) {}
+            }
+            var src = boot.ctx.createBufferSource();
+            src.buffer = decodedBuf;
+            var g = boot.ctx.createGain();
+            g.gain.value = gainVal;
+            src.connect(g);
+            g.connect(boot.ctx.destination);
+            try {
+              src.start(0, off);
+            } catch (e) {
+              boot.started = false;
+              boot.mode = 'none';
+              boot.cuesPlayed = 0;
+            }
+          };
+
+          var tryPlayHtmlAudio = function () {
+            if (boot.started || !isSplashVisible()) return;
+            var off = getElapsedSec();
+            if (off >= 1.82) return;
+            if (!boot.audioEl && typeof Audio !== 'undefined') {
+              var blob = new Blob([bytes.buffer], { type: 'audio/wav' });
+              var el = new Audio(URL.createObjectURL(blob));
+              el.preload = 'auto';
+              el.setAttribute('playsinline', 'true');
+              el.setAttribute('webkit-playsinline', 'true');
+              boot.audioEl = el;
+            }
+            if (!boot.audioEl) return;
+            boot.audioEl.volume = gainVal;
+            if (off > 0.045) {
+              try {
+                boot.audioEl.currentTime = off;
+              } catch (e) {}
+            }
+            var p = boot.audioEl.play();
+            if (p && typeof p.then === 'function') {
+              p.then(function () {
+                if (boot.started) {
+                  try {
+                    boot.audioEl.pause();
+                  } catch (e) {}
+                  return;
+                }
+                if (!isSplashVisible() || getElapsedSec() >= 1.85) {
+                  try {
+                    boot.audioEl.pause();
+                  } catch (e) {}
+                  return;
+                }
+                boot.started = true;
+                boot.mode = 'html-audio';
+                boot.cuesPlayed = 6;
+              }).catch(function () {});
+            }
+          };
+
+          if (boot.ctx && len > 44) {
+            // Synchronous 0.1ms PCM WAV -> AudioBuffer construction (zero async codec latency!)
+            var numSamples = (len - 44) >> 1;
+            decodedBuf = boot.ctx.createBuffer(1, numSamples, 24000);
+            var ch = decodedBuf.getChannelData(0);
+            var dv = new DataView(bytes.buffer, 44, numSamples * 2);
+            for (var s = 0; s < numSamples; s++) {
+              ch[s] = dv.getInt16(s * 2, true) / 32768;
+            }
+
+            boot.ctx.addEventListener('statechange', function () {
+              if (boot.ctx && boot.ctx.state === 'running') {
+                tryPlayWebAudio();
+              }
+            });
+            tryPlayWebAudio();
+            if (boot.ctx.state === 'suspended') {
+              try {
+                var rp = boot.ctx.resume();
+                if (rp && typeof rp.then === 'function') {
+                  rp.then(tryPlayWebAudio).catch(function () {});
+                }
+              } catch (e) {}
+            }
+          }
+
+          tryPlayHtmlAudio();
+
+          var unlockEvs = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
+          var onSplashTouch = function () {
+            if (boot.ctx && boot.ctx.state === 'suspended') {
+              try {
+                boot.ctx.resume().then(tryPlayWebAudio).catch(function () {});
+              } catch (e) {}
+            }
+            if (!boot.started && isSplashVisible()) {
+              tryPlayWebAudio();
+              tryPlayHtmlAudio();
+            }
+            if (boot.started || !isSplashVisible()) {
+              for (var k = 0; k < unlockEvs.length; k++) {
+                window.removeEventListener(unlockEvs[k], onSplashTouch, true);
+              }
+            }
+          };
+          for (var k = 0; k < unlockEvs.length; k++) {
+            window.addEventListener(unlockEvs[k], onSplashTouch, { capture: true, passive: true });
+          }
+        } catch (e) {}
+      })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
