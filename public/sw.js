@@ -1,5 +1,6 @@
 const SHELL_CACHE_PREFIX = 'books-app-v3-shell-';
-const SHELL_CACHE = 'books-app-v3-shell-v32';
+const SHELL_CACHE = 'books-app-v3-shell-v33';
+const AUDIO_CACHE = 'books-app-v3-audio-v1';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -26,6 +27,28 @@ self.addEventListener('fetch', (event) => {
   // Skip shell caching on localhost so Vite dev HMR is never cached
   const host = self.location.hostname;
   if (host === 'localhost' || host === '127.0.0.1') return;
+
+  // Cache mastered local audio files (/audio/*.mp3, /audio/*.wav) for instant 0ms offline playback
+  const reqUrl = new URL(req.url);
+  if (
+    reqUrl.origin === self.location.origin &&
+    reqUrl.pathname.includes('/audio/') &&
+    !req.headers.has('range')
+  ) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(AUDIO_CACHE);
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const fresh = await fetch(req);
+        if (fresh && fresh.status === 200) {
+          cache.put(req, fresh.clone()).catch(() => {});
+        }
+        return fresh;
+      })()
+    );
+    return;
+  }
 
   const accept = req.headers.get('accept') || '';
   if (req.mode === 'navigate' || accept.includes('text/html')) {

@@ -226,26 +226,33 @@ function computeIsometricFarCameraPose(
   const cosPitch = Math.cos(pitchRad);
   const sinPitch = Math.sin(pitchRad);
 
-  // Telephoto FOV + further-back studio framing so the full shelf & compact floor halo float crisply in isometric view!
+  // Telephoto FOV + further-back studio framing so the full shelf & radial floor halo sit comfortably inside phone borders!
   const fov = isMobile ? 31.5 : 25.5;
   const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
   const safeAspect = Math.max(0.36, viewportAspect);
   const tanHalfH = tanHalfV * safeAspect;
 
-  const projHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 4.05 : 5.25);
+  const lookX = 0;
+  const lookY = midY - (isMobile ? 0.15 : 0.18);
+  const lookZ = 1.2;
+
+  // Frame the entire 20.6 x 18.6 radial floor stage (centered at z = 2.4) with clean breathing margin inside narrow phone screens
+  const floorRadiusX = 20.6;
+  const floorRadiusZ = 18.6;
+  const floorCenterShiftX = Math.abs(2.4 - lookZ) * sinYaw;
+  const floorProjHalfW =
+    Math.hypot(floorRadiusX * cosYaw, floorRadiusZ * sinYaw) + floorCenterShiftX;
+
+  const caseProjHalfW = halfW * cosYaw + halfD * sinYaw + (isMobile ? 4.05 : 5.25);
+  const projHalfW = Math.max(caseProjHalfW, floorProjHalfW + (isMobile ? 2.6 : 3.4));
   const projHalfH =
     fullHeight * 0.5 * cosPitch +
-    halfW * sinYaw * sinPitch +
-    halfD * cosYaw * sinPitch +
-    (isMobile ? 4.05 : 4.25);
+    Math.max(halfW * sinYaw + halfD * cosYaw, floorRadiusZ * cosYaw) * sinPitch +
+    (isMobile ? 4.4 : 4.8);
 
   const distForW = projHalfW / Math.max(0.08, tanHalfH);
   const distForH = projHalfH / Math.max(0.08, tanHalfV);
-  const dist = Math.max(distForW, distForH) * (isMobile ? 1.14 : 1.2);
-
-  const lookX = 0;
-  const lookY = midY - (isMobile ? 0.1 : 0.15);
-  const lookZ = 0;
+  const dist = Math.max(distForW, distForH) * (isMobile ? 1.08 : 1.15);
 
   const horizDist = dist * cosPitch;
   const camX = lookX + horizDist * Math.sin(yawRad);
@@ -476,8 +483,8 @@ export const CameraController = React.memo(function CameraController({
       isIsoFarStage && !wasOnboardingRef.current && isoPose
         ? Math.hypot(isoPose.camX, isoPose.camY, isoPose.camZ)
         : camera.position.length();
-    const desiredNear = THREE.MathUtils.clamp(approxDist * 0.22, 0.55, 23.5);
-    const desiredFar = Math.max(160, approxDist + 120);
+    const desiredNear = THREE.MathUtils.clamp(approxDist * 0.22, 0.55, 48.0);
+    const desiredFar = Math.max(160, approxDist + 140);
     if (
       Math.abs(perspCam.near - desiredNear) > 0.08 ||
       Math.abs(perspCam.far - desiredFar) > 4.0
