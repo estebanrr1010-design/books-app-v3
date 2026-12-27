@@ -398,6 +398,7 @@ export interface LibraryOnboardingFlowProps {
   lampPullPhase?: LampPullPhase;
   isBrowseMode: boolean;
   activeBrowseIndex: number;
+  browseFloat?: number;
   browsedBookTitle: string;
   dailyReminderEnabled: boolean;
   dailyReminderTime: string;
@@ -443,6 +444,7 @@ export function LibraryOnboardingFlow({
   lampPullPhase = 'idle',
   isBrowseMode,
   activeBrowseIndex,
+  browseFloat,
   browsedBookTitle,
   dailyReminderEnabled,
   dailyReminderTime,
@@ -520,6 +522,81 @@ export function LibraryOnboardingFlow({
   const lastChimedConfirmNonceRef = useRef<number>(-1);
   const postPlaceTimerRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; inCarousel: boolean } | null>(null);
+  const carouselDragRef = useRef<{
+    el: HTMLDivElement | null;
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    prevSnap: string;
+    moved: boolean;
+  }>({
+    el: null,
+    pointerId: -1,
+    startX: 0,
+    startScrollLeft: 0,
+    prevSnap: '',
+    moved: false
+  });
+  const suppressCarouselClickUntilRef = useRef<number>(0);
+
+  const handleCarouselWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      e.stopPropagation();
+    }
+  }, []);
+
+  const handleCarouselPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = e.currentTarget;
+    carouselDragRef.current = {
+      el,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      prevSnap: el.style.scrollSnapType || '',
+      moved: false
+    };
+  }, []);
+
+  const handleCarouselPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const st = carouselDragRef.current;
+    if (!st.el || st.pointerId !== e.pointerId || e.pointerType !== 'mouse') return;
+    const dx = e.clientX - st.startX;
+    if (!st.moved && Math.abs(dx) > 5) {
+      st.moved = true;
+      st.el.style.scrollSnapType = 'none';
+      try {
+        st.el.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (st.moved) {
+      st.el.scrollLeft = st.startScrollLeft - dx;
+    }
+  }, []);
+
+  const handleCarouselPointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const st = carouselDragRef.current;
+    if (!st.el || st.pointerId !== e.pointerId) return;
+    if (st.moved) {
+      suppressCarouselClickUntilRef.current = performance.now() + 180;
+      st.el.style.scrollSnapType = st.prevSnap;
+    }
+    carouselDragRef.current.el = null;
+    carouselDragRef.current.pointerId = -1;
+    carouselDragRef.current.moved = false;
+  }, []);
+
+  const handleCarouselClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (performance.now() < suppressCarouselClickUntilRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
 
   // Immediately preload & decode all 5 real OpenLibrary CDN covers into DataURLs + Three.js GPU textures during Act I!
   useEffect(() => {
@@ -638,20 +715,25 @@ export function LibraryOnboardingFlow({
     onLiveDraftShelfName
   ]);
 
-  // Detect when the user scrolls the bottom Browse Slider between their placed books
+  // Detect when the user scrolls across their placed books (via 3D shelf swipe, wheel, slider, or ‹ › buttons)
+  const effectiveBrowseVal = typeof browseFloat === 'number' ? browseFloat : activeBrowseIndex;
   useEffect(() => {
-    if (!isOpen || step !== 'browse-tour') return;
+    if (!isOpen || step !== 'browse-tour' || !isBrowseMode) return;
     if (initialBrowseIdxRef.current === null) {
-      initialBrowseIdxRef.current = activeBrowseIndex;
+      initialBrowseIdxRef.current = effectiveBrowseVal;
       return;
     }
-    if (activeBrowseIndex !== initialBrowseIdxRef.current && !hasTriedBrowseScroll) {
+    if (
+      (Math.abs(effectiveBrowseVal - initialBrowseIdxRef.current) >= 0.12 ||
+        activeBrowseIndex !== Math.round(initialBrowseIdxRef.current)) &&
+      !hasTriedBrowseScroll
+    ) {
       const timer = window.setTimeout(() => {
         setHasTriedBrowseScroll(true);
-      }, 40);
+      }, 30);
       return () => window.clearTimeout(timer);
     }
-  }, [isOpen, step, activeBrowseIndex, hasTriedBrowseScroll]);
+  }, [isOpen, step, isBrowseMode, effectiveBrowseVal, activeBrowseIndex, hasTriedBrowseScroll]);
 
   // Live-engrave the 3D brushed-brass shelf plaque while editing shelfNameDraft
   useEffect(() => {
@@ -1103,15 +1185,19 @@ export function LibraryOnboardingFlow({
         {/* Fluid Height-Morphing Stage Viewport */}
         <div
           style={{
+            flex: '0 1 auto',
+            minHeight: 0,
             height: morphHeight !== null ? `${morphHeight}px` : 'auto',
             maxHeight:
-              'calc(var(--app-height, 100dvh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 82px)',
+              'calc(var(--vv-height, var(--app-height, 100dvh)) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 82px)',
             transition: 'height 0.52s cubic-bezier(0.22, 1, 0.36, 1)',
             overflowY: 'auto',
             overflowX: 'hidden',
+            touchAction: 'pan-y',
+            overscrollBehaviorY: 'contain',
             WebkitOverflowScrolling: 'touch'
           }}
-          className="ob-carousel-scroll"
+          className="ob-stage-scroll"
         >
           <div
             key={stageAnimKey}
@@ -1791,10 +1877,19 @@ export function LibraryOnboardingFlow({
                 <div
                   data-ob-carousel="1"
                   className="ob-carousel-scroll"
+                  onWheel={handleCarouselWheel}
+                  onPointerDown={handleCarouselPointerDown}
+                  onPointerMove={handleCarouselPointerMove}
+                  onPointerUp={handleCarouselPointerEnd}
+                  onPointerCancel={handleCarouselPointerEnd}
+                  onClickCapture={handleCarouselClickCapture}
                   style={{
                     display: 'flex',
                     gap: 6,
                     overflowX: 'auto',
+                    touchAction: 'pan-x',
+                    overscrollBehaviorX: 'contain',
+                    WebkitOverflowScrolling: 'touch',
                     paddingBottom: 2
                   }}
                 >
@@ -1898,7 +1993,7 @@ export function LibraryOnboardingFlow({
                         if (step === 'first-book') {
                           navigateToStep(booksCount >= 2 ? 'browse-tour' : 'second-book');
                         } else {
-                          navigateToStep(booksCount >= 1 ? 'browse-tour' : 'ready');
+                          navigateToStep(booksCount >= 2 ? 'browse-tour' : 'ready');
                         }
                       }}
                       className="hig-press"
@@ -2052,11 +2147,18 @@ export function LibraryOnboardingFlow({
                 <div
                   data-ob-carousel="1"
                   className="ob-carousel-scroll"
+                  onWheel={handleCarouselWheel}
+                  onPointerDown={handleCarouselPointerDown}
+                  onPointerMove={handleCarouselPointerMove}
+                  onPointerUp={handleCarouselPointerEnd}
+                  onPointerCancel={handleCarouselPointerEnd}
+                  onClickCapture={handleCarouselClickCapture}
                   style={{
                     display: 'flex',
                     gap: 11,
                     overflowX: 'auto',
-                    scrollSnapType: 'x proximity',
+                    touchAction: 'pan-x',
+                    overscrollBehaviorX: 'contain',
                     WebkitOverflowScrolling: 'touch',
                     padding: '4px 2px 6px'
                   }}
@@ -2073,7 +2175,6 @@ export function LibraryOnboardingFlow({
                             onClick={() => void handleChooseSearchResult(res)}
                             className="hig-press"
                             style={{
-                              scrollSnapAlign: 'start',
                               flexShrink: 0,
                               width: 108,
                               padding: '8px 7px',
@@ -2105,6 +2206,7 @@ export function LibraryOnboardingFlow({
                                 <img
                                   src={displayCover}
                                   alt={res.title}
+                                  draggable={false}
                                   style={{
                                     width: '100%',
                                     height: '100%',
@@ -2166,7 +2268,6 @@ export function LibraryOnboardingFlow({
                             onClick={() => void handleChooseStarterClassic(classic)}
                             className="hig-press"
                             style={{
-                              scrollSnapAlign: 'start',
                               flexShrink: 0,
                               width: 106,
                               padding: '9px 7px 8px',
@@ -2205,6 +2306,7 @@ export function LibraryOnboardingFlow({
                                 <img
                                   src={coverEntry.displaySrc}
                                   alt={classic.title}
+                                  draggable={false}
                                   style={{
                                     width: '100%',
                                     height: '100%',
@@ -2326,7 +2428,17 @@ export function LibraryOnboardingFlow({
                       lineHeight: 1.3
                     }}
                   >
-                    Drag the bottom slider or tap <strong style={{ color: 'var(--lg-label)' }}>‹ ›</strong> to glide between volumes.
+                    {booksCount < 2 ? (
+                      <>
+                        Place at least <strong style={{ color: 'var(--lg-label)' }}>two books</strong>{' '}
+                        on your shelf to glide between volumes.
+                      </>
+                    ) : (
+                      <>
+                        Swipe across the shelf, drag the bottom slider, or tap{' '}
+                        <strong style={{ color: 'var(--lg-label)' }}>‹ ›</strong> to glide between volumes.
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -2355,10 +2467,39 @@ export function LibraryOnboardingFlow({
                         textOverflow: 'ellipsis'
                       }}
                     >
-                      {isBrowseMode ? browsedBookTitle || 'Your Shelf' : 'Scroller Paused'}
+                      {booksCount < 2
+                        ? booksCount === 1
+                          ? `${browsedBookTitle || '1 Book'} · Add 1 more`
+                          : 'Shelf Empty · Add 2 books'
+                        : isBrowseMode
+                        ? browsedBookTitle || 'Your Shelf'
+                        : 'Scroller Paused'}
                     </span>
 
-                    {!isBrowseMode && (
+                    {booksCount < 2 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioManager.playButtonHum();
+                          navigateToStep(booksCount === 0 ? 'first-book' : 'second-book');
+                        }}
+                        className="hig-press"
+                        style={{
+                          height: 26,
+                          padding: '0 9px',
+                          borderRadius: 999,
+                          border: '1px solid rgba(223, 180, 106, 0.45)',
+                          background: 'rgba(223, 180, 106, 0.2)',
+                          color: 'var(--lg-warm-label)',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          flexShrink: 0
+                        }}
+                      >
+                        + Book
+                      </button>
+                    ) : !isBrowseMode ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -2381,7 +2522,7 @@ export function LibraryOnboardingFlow({
                       >
                         Show
                       </button>
-                    )}
+                    ) : null}
                   </div>
 
                   <button

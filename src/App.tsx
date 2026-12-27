@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.4.1';
+const APP_BUILD_VERSION = 'v3.4.2';
 
 type BootOpeningMode = 'direct-deep-link' | 'daily-cord-ritual' | 'isometric-far-intro';
 
@@ -1834,6 +1834,19 @@ function MainShelfApp() {
   const [browseFloat, setBrowseFloat] = useState(0);
   const browseRafRef = useRef<number>(0);
   const pendingBrowseValRef = useRef<number>(0);
+  const browseDragRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    startBrowse: number;
+    dragging: boolean;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    startBrowse: 0,
+    dragging: false
+  });
   const handleBrowseSliderInput = useCallback((nextVal: number) => {
     pendingBrowseValRef.current = nextVal;
     if (browseRafRef.current) return;
@@ -2407,7 +2420,7 @@ function MainShelfApp() {
 
       if (resBase && resBase.ok) {
         if (typeof window !== 'undefined' && 'caches' in window) {
-          const shellCache = await window.caches.open('books-app-v3-shell-v21');
+          const shellCache = await window.caches.open('books-app-v3-shell-v31');
           await shellCache.put(baseDir, resBase.clone()).catch(() => {});
         }
         const htmlText = await resBase.text().catch(() => '');
@@ -4288,7 +4301,7 @@ function MainShelfApp() {
                 ...(isFestiveSkin
                   ? {
                       background:
-                        'linear-gradient(180deg, rgba(132, 198, 148, 0.56) 0%, rgba(44, 92, 58, 0.68) 52%, rgba(56, 112, 72, 0.78) 100%)',
+                        'linear-gradient(180deg, rgba(132, 198, 148, 0.46) 0%, rgba(44, 92, 58, 0.56) 52%, rgba(56, 112, 72, 0.64) 100%)',
                       border: '0.5px solid rgba(235, 196, 122, 0.32)'
                     }
                   : {})
@@ -5729,7 +5742,7 @@ function MainShelfApp() {
                 flexDirection: 'column',
                 alignItems: 'center',
                 gap: 14,
-                zIndex: 45
+                zIndex: onboardingCameraStage === 'browse-tour' ? 170 : 45
               }}
             >
               {isBrowseMode && sortedBooks.length > 0 && (
@@ -5776,16 +5789,20 @@ function MainShelfApp() {
                       <IconChevronLeft size={17} />
                     </button>
 
-                    <div className="lg-capsule-slider-wrap" style={{ flex: 1, padding: 0 }}>
+                    <div className="lg-capsule-slider-wrap" style={{ flex: 1, minWidth: 0, padding: 0 }}>
                       <input
                         type="range"
                         className="browse-slider"
+                        aria-label="Scroll across shelf books"
                         min={0}
                         max={Math.max(0, sortedBooks.length - 1)}
                         step={0.01}
                         value={clampedBrowseFloat}
+                        onInput={(e) =>
+                          handleBrowseSliderInput(parseFloat((e.target as HTMLInputElement).value))
+                        }
                         onChange={(e) => handleBrowseSliderInput(parseFloat(e.target.value))}
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, width: '100%', minWidth: 0, margin: 0 }}
                       />
                     </div>
 
@@ -8502,14 +8519,81 @@ function MainShelfApp() {
 
       {/* 3D SCENE (mounted right after splash motion settles so 0 shader/canvas spikes occur during tilt) */}
       <div
-        onPointerDownCapture={() => {
+        onPointerDownCapture={(e) => {
           if (sameDayIsoPhase === 'holding-far') {
             setSameDayIsoPhase('gliding-in');
           }
+          if (
+            isBrowseMode &&
+            sortedBooks.length > 1 &&
+            !isSelected &&
+            !isHoldingPlacingBook &&
+            !isTableActive &&
+            !isDeletingBook &&
+            !isStudyDimmedForLampPull &&
+            (e.pointerType !== 'mouse' || e.button === 0)
+          ) {
+            browseDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              startBrowse: clampedBrowseFloat,
+              dragging: false
+            };
+          }
         }}
-        onWheel={() => {
+        onPointerMove={(e) => {
+          const st = browseDragRef.current;
+          if (st.pointerId !== e.pointerId || !isBrowseMode || sortedBooks.length <= 1) return;
+          const dx = e.clientX - st.startX;
+          const dy = e.clientY - st.startY;
+          if (!st.dragging) {
+            if (Math.abs(dx) > 6 && Math.abs(dx) >= Math.abs(dy) * 0.7) {
+              st.dragging = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+            } else {
+              return;
+            }
+          }
+          const pxPerBook = isMobile ? 88 : 125;
+          const maxIdx = Math.max(0, sortedBooks.length - 1);
+          const nextVal = THREE.MathUtils.clamp(st.startBrowse - dx / pxPerBook, 0, maxIdx);
+          handleBrowseSliderInput(nextVal);
+        }}
+        onPointerUp={(e) => {
+          if (browseDragRef.current.pointerId === e.pointerId) {
+            browseDragRef.current.pointerId = null;
+            browseDragRef.current.dragging = false;
+          }
+        }}
+        onPointerCancel={(e) => {
+          if (browseDragRef.current.pointerId === e.pointerId) {
+            browseDragRef.current.pointerId = null;
+            browseDragRef.current.dragging = false;
+          }
+        }}
+        onWheel={(e) => {
           if (sameDayIsoPhase === 'holding-far') {
             setSameDayIsoPhase('gliding-in');
+          }
+          if (
+            isBrowseMode &&
+            sortedBooks.length > 1 &&
+            !isSelected &&
+            !isHoldingPlacingBook &&
+            !isTableActive &&
+            !isDeletingBook
+          ) {
+            const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+            const px = e.deltaMode === 1 ? rawDelta * 24 : rawDelta;
+            if (Math.abs(px) > 0.2) {
+              const maxIdx = Math.max(0, sortedBooks.length - 1);
+              setBrowseFloat((prev) => THREE.MathUtils.clamp(prev + px / 120, 0, maxIdx));
+            }
           }
         }}
         style={{
@@ -8798,6 +8882,7 @@ function MainShelfApp() {
                 !selectedId &&
                 !isDeletingBook &&
                 !isHoldingPlacingBook &&
+                !isBrowseMode &&
                 !isIdle &&
                 !isOnboardingOpen &&
                 !isWelcomeRitualActive &&
@@ -8895,6 +8980,7 @@ function MainShelfApp() {
         lampPullPhase={lampPullPhase}
         isBrowseMode={isBrowseMode}
         activeBrowseIndex={activeBrowseIndex}
+        browseFloat={clampedBrowseFloat}
         browsedBookTitle={browsedBook?.title || ''}
         dailyReminderEnabled={notifPrefs.streakReminderEnabled}
         dailyReminderTime={notifPrefs.reminderTime}

@@ -204,33 +204,33 @@ select.hig-select-light {
   --lg-destructive-rgb: 255, 99, 89;
 
   /* Glass tints (clear-center radial luminosity lift — zero iOS-6 mid-pill horizontal crease!) */
-  --lg-glass: rgba(32, 27, 23, 0.46);
+  --lg-glass: rgba(32, 27, 23, 0.36);
   --lg-gloss-pill:
     radial-gradient(
       135% 120% at 26% 10%,
-      rgba(255, 251, 244, 0.24) 0%,
-      rgba(255, 248, 240, 0.07) 48%,
-      rgba(255, 246, 236, 0.02) 100%
+      rgba(255, 251, 244, 0.18) 0%,
+      rgba(255, 248, 240, 0.05) 48%,
+      rgba(255, 246, 236, 0.015) 100%
     ),
     linear-gradient(
       180deg,
-      rgba(56, 48, 40, 0.42) 0%,
-      rgba(28, 23, 19, 0.46) 62%,
-      rgba(38, 31, 26, 0.54) 100%
+      rgba(56, 48, 40, 0.31) 0%,
+      rgba(28, 23, 19, 0.35) 62%,
+      rgba(38, 31, 26, 0.42) 100%
     );
   --lg-droplet-fill:
     radial-gradient(
       130% 115% at 30% 12%,
-      rgba(255, 253, 248, 0.34) 0%,
-      rgba(255, 249, 240, 0.14) 58%,
-      rgba(255, 246, 234, 0.2) 100%
+      rgba(255, 253, 248, 0.28) 0%,
+      rgba(255, 249, 240, 0.11) 58%,
+      rgba(255, 246, 234, 0.16) 100%
     );
-  --lg-glass-clear: rgba(20, 16, 13, 0.22);
-  --lg-glass-thick: rgba(28, 24, 20, 0.76);
+  --lg-glass-clear: rgba(20, 16, 13, 0.17);
+  --lg-glass-thick: rgba(28, 24, 20, 0.65);
   --lg-glass-solid: rgba(26, 22, 19, 0.97);
-  --lg-selected: rgba(255, 249, 240, 0.22);
-  --lg-selected-solid: rgba(255, 249, 240, 0.26);
-  --lg-scrim: rgba(8, 6, 5, 0.46);
+  --lg-selected: rgba(255, 249, 240, 0.19);
+  --lg-selected-solid: rgba(255, 249, 240, 0.21);
+  --lg-scrim: rgba(8, 6, 5, 0.44);
 
   --lg-border: 0.5px solid rgba(255, 250, 242, 0.13);
   --lg-border-selected: 0.5px solid rgba(255, 252, 245, 0.32);
@@ -239,7 +239,7 @@ select.hig-select-light {
   --lg-backdrop: blur(16px) saturate(185%) brightness(1.06);
   --lg-backdrop-clear: blur(8px) saturate(160%);
   --lg-backdrop-strong: blur(18px) saturate(192%) brightness(1.05);
-  --lg-sheet-surface: rgba(27, 23, 20, 0.95);
+  --lg-sheet-surface: rgba(27, 23, 20, 0.84);
 
   --lg-rim-hi: rgba(255, 252, 246, 0.34);
   --lg-rim-lo: rgba(255, 248, 238, 0.08);
@@ -269,33 +269,33 @@ select.hig-select-light {
   --lg-destructive: #c8312a;
   --lg-destructive-rgb: 214, 52, 44;
 
-  --lg-glass: rgba(252, 250, 246, 0.62);
+  --lg-glass: rgba(252, 250, 246, 0.48);
   --lg-gloss-pill:
     radial-gradient(
       135% 120% at 26% 10%,
-      rgba(255, 255, 255, 0.96) 0%,
-      rgba(255, 255, 255, 0.54) 50%,
-      rgba(245, 239, 230, 0.34) 100%
+      rgba(255, 255, 255, 0.58) 0%,
+      rgba(255, 255, 255, 0.24) 50%,
+      rgba(245, 239, 230, 0.12) 100%
     ),
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.72) 0%,
-      rgba(247, 243, 237, 0.58) 65%,
-      rgba(241, 235, 226, 0.68) 100%
+      rgba(255, 255, 255, 0.5) 0%,
+      rgba(247, 243, 237, 0.44) 65%,
+      rgba(241, 235, 226, 0.52) 100%
     );
   --lg-droplet-fill:
     radial-gradient(
       130% 115% at 30% 12%,
-      rgba(255, 255, 255, 0.99) 0%,
-      rgba(252, 249, 244, 0.88) 58%,
-      rgba(255, 255, 255, 0.95) 100%
+      rgba(255, 255, 255, 0.86) 0%,
+      rgba(252, 249, 244, 0.72) 58%,
+      rgba(255, 255, 255, 0.8) 100%
     );
-  --lg-glass-clear: rgba(252, 249, 244, 0.52);
-  --lg-glass-thick: rgba(252, 250, 246, 0.88);
+  --lg-glass-clear: rgba(252, 249, 244, 0.4);
+  --lg-glass-thick: rgba(252, 250, 246, 0.74);
   --lg-glass-solid: rgba(252, 250, 246, 0.98);
-  --lg-selected: rgba(38, 30, 22, 0.085);
-  --lg-selected-solid: rgba(255, 255, 255, 0.94);
-  --lg-scrim: rgba(28, 22, 16, 0.24);
+  --lg-selected: rgba(38, 30, 22, 0.075);
+  --lg-selected-solid: rgba(255, 255, 255, 0.78);
+  --lg-scrim: rgba(28, 22, 16, 0.22);
 
   /* Ultra-thin 0.5px Retina hairline contour on pure #FFFFFF */
   --lg-border: 0.5px solid rgba(38, 30, 22, 0.085);
@@ -304,7 +304,7 @@ select.hig-select-light {
   --lg-backdrop: blur(16px) saturate(180%) brightness(1.03);
   --lg-backdrop-clear: blur(8px) saturate(155%);
   --lg-backdrop-strong: blur(18px) saturate(185%) brightness(1.02);
-  --lg-sheet-surface: rgba(252, 250, 247, 0.96);
+  --lg-sheet-surface: rgba(252, 250, 247, 0.85);
 
   --lg-rim-hi: rgba(255, 255, 255, 0.85);
   --lg-rim-lo: rgba(172, 154, 132, 0.12);
@@ -476,7 +476,7 @@ select.hig-select-light {
 /* Native iOS insetGrouped Section & Borderless Hairline Rows (eliminates nested boxes-in-boxes) */
 .hig-grouped-section {
   flex-shrink: 0;
-  background: rgba(var(--lg-ink), 0.046);
+  background: rgba(var(--lg-ink), 0.038);
   border: 0.5px solid rgba(var(--lg-ink), 0.075);
   border-radius: 16px;
   overflow: hidden;
@@ -485,7 +485,7 @@ select.hig-select-light {
 }
 
 :root[data-lg-theme='light'] .hig-grouped-section {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.56);
   border-color: rgba(38, 30, 22, 0.07);
   box-shadow: 0 1px 3px rgba(38, 30, 22, 0.03);
 }
@@ -578,18 +578,14 @@ button.hig-grouped-row:active:not(:disabled) {
   pointer-events: none;
 }
 
-/* iOS Control-Center Tactile Capsule Slider Swell */
+/* iOS Control-Center Tactile Capsule Slider Container (zero parent transform mutation during active thumb drag!) */
 .lg-capsule-slider-wrap {
   position: relative;
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 9px;
   padding: 2px 4px 6px 0;
-  transition: transform 0.2s var(--lg-spring);
-}
-
-.lg-capsule-slider-wrap:active {
-  transform: scaleY(1.06);
 }
 
 /* Scroll edge effect: true progressive glass blur fade under the floating top Liquid Glass nav */
@@ -933,10 +929,39 @@ button.hig-grouped-row:active:not(:disabled) {
   animation: obPullDownBob 2.1s cubic-bezier(0.32, 0.72, 0, 1) infinite;
 }
 
+.ob-stage-scroll {
+  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ob-stage-scroll::-webkit-scrollbar {
+  display: none;
+}
+.ob-stage-scroll button {
+  touch-action: pan-y;
+}
+
 .ob-carousel-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
 .ob-carousel-scroll::-webkit-scrollbar {
   display: none;
+}
+
+[data-ob-carousel="1"] {
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  cursor: grab;
+}
+[data-ob-carousel="1"]:active {
+  cursor: grabbing;
+}
+.ob-stage-scroll [data-ob-carousel="1"] button,
+[data-ob-carousel="1"] button,
+[data-ob-carousel="1"] * {
+  touch-action: pan-x;
 }
