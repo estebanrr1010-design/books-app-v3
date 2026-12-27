@@ -196,7 +196,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.5.8';
+const APP_BUILD_VERSION = 'v3.5.9';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
