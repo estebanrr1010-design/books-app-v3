@@ -1043,9 +1043,9 @@ function SpectrumInfiniteTab({
   // Keep the larger v3.6.1 card size fixed and adapt ONLY the book size to the phone's aspect ratio / remaining vertical budget!
   const mobileBookScale = useMemo(() => {
     if (!isMobile) return 1;
-    const availForBooks = viewportHeight - 594;
-    const hScale = Math.max(0.60, Math.min(1.0, availForBooks / 146));
-    const aScale = Math.max(0.62, Math.min(1.0, (aspectRatio - 1.44) / (2.04 - 1.44)));
+    const availForBooks = viewportHeight - 612;
+    const hScale = Math.max(0.56, Math.min(1.0, availForBooks / 146));
+    const aScale = Math.max(0.60, Math.min(1.0, (aspectRatio - 1.44) / (2.06 - 1.44)));
     const wScale = Math.max(0.84, Math.min(1.0, viewportWidth / 390));
     return Math.min(hScale, aScale, wScale);
   }, [isMobile, viewportHeight, viewportWidth, aspectRatio]);
@@ -1056,6 +1056,16 @@ function SpectrumInfiniteTab({
   const mobileWidthFactor = isMobile
     ? Math.max(0.80, Math.min(1.02, (viewportWidth / 390) * 0.85 + mobileBookScale * 0.15))
     : 1;
+
+  // Distribute vertical headroom so the books sit lower with balanced top/bottom page spacing across all aspect ratios!
+  const freeMobileSlack = isMobile ? Math.max(0, viewportHeight - (606 + bookStageH)) : 0;
+  const freeDesktopSlack = !isMobile ? Math.max(0, viewportHeight - 760) : 0;
+  const stageTopPad = isMobile
+    ? Math.round(Math.min(62, (isUltraShortMobile ? 4 : 6) + freeMobileSlack * 0.44))
+    : Math.round(Math.min(48, 20 + freeDesktopSlack * 0.32));
+  const booksToCardGap = isMobile
+    ? Math.round(Math.min(18, (isUltraShortMobile ? 4 : 6) + freeMobileSlack * 0.13))
+    : 16;
 
   // Proportional 3D spine thickness (15..28px) scaled smoothly with book size
   const bookSpineThicknesses = useMemo(() => {
@@ -1170,7 +1180,7 @@ function SpectrumInfiniteTab({
           radialRadiusX * Math.sin(theta) +
           Math.max(0, absD - 2.3) * 23 * mobileWidthFactor * sign +
           sign * centerClearance * 0.55;
-        const y = (isMobile ? -4 * mobileBookScale : -6) + (1 - Math.cos(theta)) * radialDipY;
+        const y = (isMobile ? 3 * mobileBookScale : 2) + (1 - Math.cos(theta)) * radialDipY;
         const z = -turnMorph * 22 - (1 - Math.cos(theta)) * 82;
         const rotY = 65 * turnMorph;
         const rotZ = Math.max(-17, Math.min(17, d * 5.8));
@@ -1693,8 +1703,8 @@ function SpectrumInfiniteTab({
       style={{
         display: 'flex',
         flexDirection: 'column',
-        paddingTop: isMobile ? (isUltraShortMobile ? 1 : isShortMobile ? 3 : 5) : 10,
-        gap: isMobile ? (isUltraShortMobile ? 3 : isShortMobile ? 5 : 6) : 10
+        paddingTop: stageTopPad,
+        gap: booksToCardGap
       }}
     >
       {/* UPPER 3D RADIAL ROTATING BOOKCARDS STAGE (Open-air cornerless full-bleed stage — zero visible box or corner clipping!) */}
@@ -1719,7 +1729,7 @@ function SpectrumInfiniteTab({
             style={{
               position: 'absolute',
               right: 0,
-              top: -2,
+              top: isMobile ? -Math.min(18, Math.round(4 + freeMobileSlack * 0.14)) : -6,
               zIndex: 30,
               width: isShortMobile ? 36 : 38,
               height: isShortMobile ? 36 : 38,

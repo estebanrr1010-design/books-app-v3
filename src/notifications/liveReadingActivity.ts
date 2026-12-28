@@ -556,7 +556,7 @@ class LiveReadingActivityManager {
       reg
         .showNotification(bookTitle, {
           body,
-          icon: this.lastArtworkSrc || './icon-192.png?v=3.6.3',
+          icon: this.lastArtworkSrc || './icon-192.png?v=3.6.4',
           tag: ANDROID_LIVE_TAG,
           silent: true,
           data: {
