@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   type PointerEvent,
+  type RefObject,
   type UIEvent,
   type WheelEvent
 } from 'react';
@@ -213,6 +214,7 @@ function SpectrumBookInfoCardContent({
   onToggleQuickAdd,
   isLight,
   isMobile,
+  compactT = 0,
   isFestive,
   hig,
   onInspectOnShelf,
@@ -229,6 +231,7 @@ function SpectrumBookInfoCardContent({
   onToggleQuickAdd: (open: boolean) => void;
   isLight: boolean;
   isMobile: boolean;
+  compactT?: number;
   isFestive: boolean;
   hig: HigThemeTokens;
   onInspectOnShelf: (bookId: number) => void;
@@ -396,7 +399,7 @@ function SpectrumBookInfoCardContent({
       <div
         style={{
           borderRadius: 14,
-          padding: isMobile ? '6px 4px' : '9px 8px',
+          padding: isMobile ? `${(6 - 2 * compactT).toFixed(1)}px 4px` : '9px 8px',
           background: subBoxBg,
           border: cardBorder,
           display: 'grid',
@@ -446,12 +449,12 @@ function SpectrumBookInfoCardContent({
       <div
         style={{
           borderRadius: 14,
-          padding: isMobile ? '7px 10px' : '10px 14px',
+          padding: isMobile ? `${(7 - 2.5 * compactT).toFixed(1)}px 10px` : '10px 14px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 4.5
+          gap: isMobile ? Number((4.5 - 1.5 * compactT).toFixed(2)) : 4.5
         }}
       >
         <div
@@ -526,7 +529,7 @@ function SpectrumBookInfoCardContent({
       <div
         style={{
           borderRadius: 14,
-          padding: isMobile ? '6px 4px' : '9px 8px',
+          padding: isMobile ? `${(6 - 2 * compactT).toFixed(1)}px 4px` : '9px 8px',
           background: subBoxBg,
           border: cardBorder,
           display: 'grid',
@@ -582,12 +585,12 @@ function SpectrumBookInfoCardContent({
       <div
         style={{
           borderRadius: 14,
-          padding: isMobile ? '7px 10px' : '10px 14px',
+          padding: isMobile ? `${(7 - 2.5 * compactT).toFixed(1)}px 10px` : '10px 14px',
           background: subBoxBg,
           border: cardBorder,
           display: 'flex',
           flexDirection: 'column',
-          gap: 5
+          gap: isMobile ? Number((5 - 1.6 * compactT).toFixed(2)) : 5
         }}
       >
         <div
@@ -775,7 +778,7 @@ function SpectrumBookInfoCardContent({
               className="hig-press"
               style={{
                 flex: 1,
-                height: isMobile ? 37 : 42,
+                height: isMobile ? Math.round(37 - 5 * compactT) : 42,
                 padding: '0 14px',
                 borderRadius: 12,
                 border: isFestive
@@ -828,7 +831,7 @@ function SpectrumBookInfoCardContent({
               }}
               className="hig-press"
               style={{
-                height: isMobile ? 37 : 42,
+                height: isMobile ? Math.round(37 - 5 * compactT) : 42,
                 padding: '0 13px',
                 borderRadius: 12,
                 border: cardBorder,
@@ -851,8 +854,8 @@ function SpectrumBookInfoCardContent({
                 aria-label="Open Saved Pages"
                 className="hig-press"
                 style={{
-                  width: isMobile ? 37 : 42,
-                  height: isMobile ? 37 : 42,
+                  width: isMobile ? Math.round(37 - 5 * compactT) : 42,
+                  height: isMobile ? Math.round(37 - 5 * compactT) : 42,
                   padding: 0,
                   flexShrink: 0,
                   borderRadius: 12,
@@ -876,8 +879,8 @@ function SpectrumBookInfoCardContent({
               aria-label="Locate on 3D Shelf"
               className="hig-press"
               style={{
-                width: isMobile ? 37 : 42,
-                height: isMobile ? 37 : 42,
+                width: isMobile ? Math.round(37 - 5 * compactT) : 42,
+                height: isMobile ? Math.round(37 - 5 * compactT) : 42,
                 padding: 0,
                 flexShrink: 0,
                 borderRadius: 12,
@@ -912,6 +915,7 @@ function SpectrumInfiniteTab({
   isFestive,
   hig,
   bottomDockHost,
+  segBarRef,
   bottomControlInset,
   streakStats,
   notifPrefs,
@@ -936,6 +940,7 @@ function SpectrumInfiniteTab({
   isFestive: boolean;
   hig: HigThemeTokens;
   bottomDockHost: HTMLDivElement | null;
+  segBarRef: RefObject<HTMLDivElement | null>;
   bottomControlInset: string;
   streakStats?: ReadingStreakStats;
   notifPrefs?: NotificationPrefs;
@@ -973,7 +978,12 @@ function SpectrumInfiniteTab({
   const shuffleIntervalFloorRef = useRef<number>(initialIndex);
   const shuffleDirRef = useRef<1 | -1>(1);
   const syncVisualsRef = useRef<(() => void) | null>(null);
+  const spectrumRootRef = useRef<HTMLDivElement | null>(null);
   const cardDeckRef = useRef<HTMLDivElement | null>(null);
+  const scrollerDockRef = useRef<HTMLDivElement | null>(null);
+  const [measuredBand, setMeasuredBand] = useState<{ availH: number; cardH: number } | null>(
+    null
+  );
   const dragRef = useRef<{
     active: boolean;
     captured: boolean;
@@ -1036,36 +1046,144 @@ function SpectrumInfiniteTab({
     [books.length, windowCenter]
   );
 
+  // Measure the EXACT live vertical band between the segmented control and the bottom scroller/corner buttons
+  // (automatically accounting for real iOS Dynamic Island safe-area-inset-top & Home Indicator safe-area-inset-bottom!)
+  useLayoutEffect(() => {
+    const measureBand = () => {
+      const hostEl = bottomDockHost;
+      const rootEl = spectrumRootRef.current;
+      const deckEl = cardDeckRef.current;
+      if (!hostEl || !rootEl || !deckEl) return;
+
+      const hostRect = hostEl.getBoundingClientRect();
+      if (hostRect.height < 100) return;
+
+      // spectrumRootRef.top is invariant to stageTopPad (paddingTop is inside spectrumRootRef)
+      // and automatically captures real iOS Dynamic Island safe-area-inset-top + header + segmented bar!
+      const startY = rootEl.getBoundingClientRect().top - hostRect.top;
+
+      const scrollerEl = scrollerDockRef.current;
+      const endY = scrollerEl
+        ? scrollerEl.getBoundingClientRect().top - hostRect.top
+        : hostRect.height - (isMobile ? 88 : 96);
+
+      const sizerBody = deckEl.querySelector<HTMLElement>('[data-card-body="1"]');
+      const cardH = sizerBody && sizerBody.offsetHeight > 120 ? Math.round(sizerBody.offsetHeight) : 376;
+      const availH = Math.max(240, Math.round(endY - startY));
+
+      setMeasuredBand((prev) =>
+        prev && Math.abs(prev.availH - availH) <= 1 && Math.abs(prev.cardH - cardH) <= 1
+          ? prev
+          : { availH, cardH }
+      );
+    };
+
+    measureBand();
+    const raf = window.requestAnimationFrame(measureBand);
+    window.addEventListener('resize', measureBand);
+    window.visualViewport?.addEventListener('resize', measureBand);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.removeEventListener('resize', measureBand);
+        window.visualViewport?.removeEventListener('resize', measureBand);
+      };
+    }
+    const ro = new ResizeObserver(measureBand);
+    if (bottomDockHost) ro.observe(bottomDockHost);
+    if (segBarRef.current) ro.observe(segBarRef.current);
+    if (cardDeckRef.current) ro.observe(cardDeckRef.current);
+    if (scrollerDockRef.current) ro.observe(scrollerDockRef.current);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measureBand);
+      window.visualViewport?.removeEventListener('resize', measureBand);
+      ro.disconnect();
+    };
+  }, [bottomDockHost, segBarRef, isMobile, books.length, isQuickAddOpen]);
+
   const aspectRatio = viewportHeight / Math.max(1, viewportWidth);
-  const isShortMobile = isMobile && (viewportHeight < 790 || aspectRatio < 1.98);
-  const isUltraShortMobile = isMobile && (viewportHeight < 715 || aspectRatio < 1.84);
+  const slotY = isMobile ? 4.8 : 6.2;
+  const rimsExtraH = books.length > 1 ? 3 * slotY : 0;
 
-  // Keep the larger v3.6.1 card size fixed and adapt ONLY the book size to the phone's aspect ratio / remaining vertical budget!
-  const mobileBookScale = useMemo(() => {
-    if (!isMobile) return 1;
-    const availForBooks = viewportHeight - 612;
-    const hScale = Math.max(0.56, Math.min(1.0, availForBooks / 146));
-    const aScale = Math.max(0.60, Math.min(1.0, (aspectRatio - 1.44) / (2.06 - 1.44)));
-    const wScale = Math.max(0.84, Math.min(1.0, viewportWidth / 390));
-    return Math.min(hScale, aScale, wScale);
-  }, [isMobile, viewportHeight, viewportWidth, aspectRatio]);
+  // Solve book dimensions & subtle vertical spacing directly from the real safe-area-aware band height
+  // so neither the books nor the full-width card stack can EVER overstep the segmented bar, streak ring, or bottom controls!
+  const layoutMetrics = useMemo(() => {
+    const fallbackAvailH = Math.max(300, viewportHeight - (isMobile ? 236 : 250));
+    const availH = measuredBand?.availH ?? fallbackAvailH;
+    // cardCompactT depends ONLY on availH (never cardH), keeping the card 100% full width with zero oscillation!
+    const cardCompactT = isMobile ? Math.max(0, Math.min(1, (518 - availH) / 86)) : 0;
+    const rawCardH = measuredBand?.cardH ?? Math.round((isMobile ? 377 : 418) - 34 * cardCompactT);
 
-  const coverW = isMobile ? Math.round(84 * mobileBookScale) : 96;
-  const coverH = isMobile ? Math.round(126 * mobileBookScale) : 144;
-  const bookStageH = isMobile ? Math.round(142 * mobileBookScale) : 168;
+    const minTopPad = isMobile ? 8 : 14;
+    const minMidGap = isMobile ? 8 : 14;
+    const minBottomClearance = isMobile ? 11 : 16; // scrollerTop is already 6px above Sun/Gear/Arch apex -> >=17px clear air!
+    const minTotalGaps = minTopPad + minMidGap + minBottomClearance;
+    const comfortTotalGaps = isMobile
+      ? Math.round(31 + 16 * Math.max(0, Math.min(1, (availH - 440) / 116)))
+      : 56;
+
+    const baseCoverW = isMobile ? 80 : 96;
+    const baseCoverH = isMobile ? 120 : 144;
+    const baseStageH = isMobile ? 128 : 158;
+
+    const effectiveCardStackH = rawCardH + rimsExtraH;
+    const remainingForBooksAndGaps = Math.max(minTotalGaps + 62, availH - effectiveCardStackH);
+
+    const maxStageForMinGaps = remainingForBooksAndGaps - minTotalGaps;
+    const stageForComfortGaps = remainingForBooksAndGaps - comfortTotalGaps;
+    const desiredStageH = Math.min(
+      baseStageH,
+      Math.max(
+        Math.min(maxStageForMinGaps, Math.round(baseStageH * 0.67)),
+        stageForComfortGaps
+      )
+    );
+
+    const hScale = Math.max(0.54, Math.min(1.0, desiredStageH / baseStageH));
+    const aScale = isMobile
+      ? Math.max(0.58, Math.min(1.0, (aspectRatio - 1.42) / (2.02 - 1.42)))
+      : 1;
+    const wScale = isMobile ? Math.max(0.82, Math.min(1.0, viewportWidth / 390)) : 1;
+    const bScale = Math.min(hScale, aScale, wScale);
+
+    const stageH = Math.min(maxStageForMinGaps, Math.max(64, Math.round(baseStageH * bScale)));
+    const finalBookScale = stageH / baseStageH;
+
+    const leftoverAir = Math.max(minTotalGaps, remainingForBooksAndGaps - stageH);
+    const extraAboveMin = Math.max(0, leftoverAir - minTotalGaps);
+
+    // Subtle, moderate lowering above books (capped at 18px mobile / 24px desktop — never pushing the card onto bottom buttons!)
+    const topPad = Math.min(
+      isMobile ? 18 : 24,
+      Math.round(minTopPad + extraAboveMin * 0.34)
+    );
+    const midGap = Math.min(
+      isMobile ? 14 : 18,
+      Math.round(minMidGap + extraAboveMin * 0.24)
+    );
+
+    return {
+      bookScale: finalBookScale,
+      coverW: Math.round(baseCoverW * finalBookScale),
+      coverH: Math.round(baseCoverH * finalBookScale),
+      bookStageH: stageH,
+      stageTopPad: topPad,
+      booksToCardGap: midGap,
+      cardCompactT
+    };
+  }, [isMobile, viewportHeight, viewportWidth, aspectRatio, measuredBand, rimsExtraH]);
+
+  const mobileBookScale = layoutMetrics.bookScale;
+  const coverW = layoutMetrics.coverW;
+  const coverH = layoutMetrics.coverH;
+  const bookStageH = layoutMetrics.bookStageH;
+  const stageTopPad = layoutMetrics.stageTopPad;
+  const booksToCardGap = layoutMetrics.booksToCardGap;
+  const isShortMobile = isMobile && mobileBookScale < 0.88;
   const mobileWidthFactor = isMobile
-    ? Math.max(0.80, Math.min(1.02, (viewportWidth / 390) * 0.85 + mobileBookScale * 0.15))
+    ? Math.max(0.78, Math.min(1.02, (viewportWidth / 390) * 0.82 + mobileBookScale * 0.18))
     : 1;
-
-  // Distribute vertical headroom so the books sit lower with balanced top/bottom page spacing across all aspect ratios!
-  const freeMobileSlack = isMobile ? Math.max(0, viewportHeight - (606 + bookStageH)) : 0;
-  const freeDesktopSlack = !isMobile ? Math.max(0, viewportHeight - 760) : 0;
-  const stageTopPad = isMobile
-    ? Math.round(Math.min(62, (isUltraShortMobile ? 4 : 6) + freeMobileSlack * 0.44))
-    : Math.round(Math.min(48, 20 + freeDesktopSlack * 0.32));
-  const booksToCardGap = isMobile
-    ? Math.round(Math.min(18, (isUltraShortMobile ? 4 : 6) + freeMobileSlack * 0.13))
-    : 16;
 
   // Proportional 3D spine thickness (15..28px) scaled smoothly with book size
   const bookSpineThicknesses = useMemo(() => {
@@ -1167,20 +1285,21 @@ function SpectrumInfiniteTab({
         const theta = Math.max(-1.38, Math.min(1.38, d * 0.44));
         const sign = d < 0 ? -1 : d > 0 ? 1 : 0;
 
-        // Progressive shrink away from center (1.00 -> 0.84 -> 0.75 -> 0.66) + gentle radial arch
+        // Progressive shrink away from center (1.00 -> 0.84 -> 0.71 -> 0.57) + gentle radial arch
+        // so outer right books always clear the top-right streak ring AND never dip onto the card top corners!
         const bookScale =
-          1 - 0.16 * turnMorph - Math.min(0.22, Math.max(0, absD - 1) * 0.088);
+          1 - 0.16 * turnMorph - Math.min(0.32, Math.max(0, absD - 1) * 0.135);
         const centerClearance =
           Math.sin(Math.min(1, absD) * (Math.PI / 2)) *
           (isMobile ? 26 * mobileWidthFactor : 32);
-        const radialRadiusX = isMobile ? 148 * mobileWidthFactor : 188;
-        const radialDipY = isMobile ? 42 * mobileBookScale : 56;
+        const radialRadiusX = isMobile ? 146 * mobileWidthFactor : 188;
+        const radialDipY = isMobile ? 35 * mobileBookScale : 48;
 
         const x =
           radialRadiusX * Math.sin(theta) +
           Math.max(0, absD - 2.3) * 23 * mobileWidthFactor * sign +
           sign * centerClearance * 0.55;
-        const y = (isMobile ? 3 * mobileBookScale : 2) + (1 - Math.cos(theta)) * radialDipY;
+        const y = (isMobile ? -1.5 * mobileBookScale : -4) + (1 - Math.cos(theta)) * radialDipY;
         const z = -turnMorph * 22 - (1 - Math.cos(theta)) * 82;
         const rotY = 65 * turnMorph;
         const rotZ = Math.max(-17, Math.min(17, d * 5.8));
@@ -1236,7 +1355,6 @@ function SpectrumInfiniteTab({
       const tuckRamp = smoothStep01(frac);
       const backSlot = 3; // 4-card vertical stack (slots 0, 1, 2, 3)
 
-      const slotY = isMobile ? (isUltraShortMobile ? 4.4 : 5.4) : 6.6;
       const slotScale = 0.032;
       const pullX = pullSide * deckW * 0.452;
       const pullY = -8;
@@ -1410,7 +1528,7 @@ function SpectrumInfiniteTab({
       syncVisualsRef.current = null;
       window.cancelAnimationFrame(rafId);
     };
-  }, [books.length, isMobile, isUltraShortMobile, mobileBookScale, mobileWidthFactor]);
+  }, [books.length, isMobile, slotY, mobileBookScale, mobileWidthFactor]);
 
   const resolveTappedBookWorld = (
     targetEl: HTMLElement | null,
@@ -1700,6 +1818,7 @@ function SpectrumInfiniteTab({
 
   return (
     <div
+      ref={spectrumRootRef}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -1729,10 +1848,10 @@ function SpectrumInfiniteTab({
             style={{
               position: 'absolute',
               right: 0,
-              top: isMobile ? -Math.min(18, Math.round(4 + freeMobileSlack * 0.14)) : -6,
+              top: isMobile ? -(stageTopPad - (mobileBookScale < 0.72 ? 2 : 4)) : -6,
               zIndex: 30,
-              width: isShortMobile ? 36 : 38,
-              height: isShortMobile ? 36 : 38,
+              width: isMobile ? (mobileBookScale < 0.72 ? 32 : isShortMobile ? 35 : 37) : 38,
+              height: isMobile ? (mobileBookScale < 0.72 ? 32 : isShortMobile ? 35 : 37) : 38,
               padding: 0,
               borderRadius: '50%',
               background: cardBg,
@@ -2079,7 +2198,7 @@ function SpectrumInfiniteTab({
           maxWidth: isMobile ? undefined : 516,
           margin: isMobile ? undefined : '0 auto',
           touchAction: 'none',
-          paddingBottom: 6
+          paddingBottom: 4
         }}
       >
         {virtualCardWorldIndices.map((worldIdx) => {
@@ -2135,7 +2254,9 @@ function SpectrumInfiniteTab({
                     ? '1px solid rgba(60, 46, 32, 0.11)'
                     : '1px solid rgba(255, 248, 240, 0.11)',
                   borderRadius: 22,
-                  padding: isMobile ? '10px 12px' : '15px 20px',
+                  padding: isMobile
+                    ? `${(10 - 3 * layoutMetrics.cardCompactT).toFixed(1)}px 12px`
+                    : '15px 20px',
                   boxShadow: isLight
                     ? '0 14px 32px rgba(44, 32, 20, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
                     : '0 16px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 252, 246, 0.09)',
@@ -2166,7 +2287,9 @@ function SpectrumInfiniteTab({
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: isMobile ? 6.2 : 9.5,
+                    gap: isMobile
+                      ? Number((6.2 - 2.3 * layoutMetrics.cardCompactT).toFixed(2))
+                      : 9.5,
                     position: 'relative',
                     zIndex: 10
                   }}
@@ -2181,6 +2304,7 @@ function SpectrumInfiniteTab({
                     onToggleQuickAdd={setIsQuickAddOpen}
                     isLight={isLight}
                     isMobile={isMobile}
+                    compactT={layoutMetrics.cardCompactT}
                     isFestive={isFestive}
                     hig={hig}
                     onInspectOnShelf={onInspectOnShelf}
@@ -2195,10 +2319,11 @@ function SpectrumInfiniteTab({
         })}
       </div>
 
-      {/* BOTTOM FLAT-ENDED CONCENTRIC RADIAL SCRUBBER (Zero Side Arrows, Zero Rounded Pill Ends, Strict Tick Containment!) */}
+      {/* BOTTOM ROUNDED-CORNER CONCENTRIC RADIAL SCRUBBER */}
       {bottomDockHost &&
         createPortal(
           <div
+            ref={scrollerDockRef}
             data-spectrum-scroller-dock="1"
             onPointerDown={(e) => beginScrubPointer(e, 30, 'scroller')}
             onPointerMove={moveScrubPointer}
@@ -3133,8 +3258,6 @@ export function ReadingRoomView({
   const isSpectrumLocked = subView === 'spectrum';
   const isShortSpectrumViewport =
     isMobile && (viewportSize.h < 790 || viewportSize.h / Math.max(1, viewportSize.w) < 1.98);
-  const isUltraShortSpectrumViewport =
-    isMobile && (viewportSize.h < 715 || viewportSize.h / Math.max(1, viewportSize.w) < 1.84);
 
   useLayoutEffect(() => {
     if (subView === 'spectrum') {
@@ -3173,9 +3296,7 @@ export function ReadingRoomView({
           WebkitOverflowScrolling: isSpectrumLocked ? undefined : 'touch',
           paddingTop: isMobile
             ? isSpectrumLocked
-              ? isUltraShortSpectrumViewport
-                ? 'calc(env(safe-area-inset-top, 0px) + 53px)'
-                : 'calc(env(safe-area-inset-top, 0px) + 57px)'
+              ? 'calc(env(safe-area-inset-top, 0px) + 64px)'
               : 'calc(env(safe-area-inset-top, 0px) + 65px)'
             : isSpectrumLocked
             ? 72
@@ -3903,6 +4024,7 @@ export function ReadingRoomView({
             isFestive={isFestive}
             hig={hig}
             bottomDockHost={bottomDockHost}
+            segBarRef={segBarRef}
             bottomControlInset={bottomControlInset}
             streakStats={streakStats}
             notifPrefs={notifPrefs}
