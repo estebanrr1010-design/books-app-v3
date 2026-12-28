@@ -11,6 +11,7 @@ import { HTMLCanvasElementLuminanceSource } from '@zxing/browser';
 import { audioManager } from '../audio/SoundSystem';
 import {
   buildIsbnCoverCandidates,
+  formatStarRatingValue,
   isValidBookBarcode,
   lookupBookByIsbn,
   searchBooksByQuery,
@@ -22,6 +23,7 @@ import { getHigThemeTokens } from '../styles/higTheme';
 import {
   BookCoverImg,
   HigCloseButton,
+  HigStarRatingInput,
   HigSwipeSheet,
   IconBarcode,
   IconCamera,
@@ -292,7 +294,9 @@ function AddBookModalInner({
     if (raw === 'finished' || raw === 'unread' || raw === 'reading') return raw;
     return 'reading';
   });
-  const [rating, setRating] = useState<number>(() => bookToEdit?.rating ?? 5);
+  const [rating, setRating] = useState<number>(() =>
+    isEditMode ? (bookToEdit?.rating ?? 0) : 0
+  );
   const [userReview, setUserReview] = useState<string>(() => bookToEdit?.personalNotes || '');
   const [bookDescription, setBookDescription] = useState<string>(() => {
     const raw = bookToEdit?.review || '';
@@ -630,57 +634,152 @@ function AddBookModalInner({
     : (resolvedBook !== null && (Boolean(resolvedBook.pageCount) || Boolean(fallbackPages))) ||
       (showManualCreate && customTitle.trim().length > 0);
 
+  const hasFormVisible = Boolean(isEditMode || resolvedBook || showManualCreate);
+
   const inputStyle: React.CSSProperties = {
     width: '100%',
-    height: 44,
+    height: 31,
     boxSizing: 'border-box',
-    padding: '0 12px',
-    background: isLight ? '#ffffff' : hig.inputBg,
+    padding: '0 9px',
+    backgroundColor: isLight ? '#ffffff' : hig.inputBg,
     border: hig.inputBorder,
-    borderRadius: 11,
+    borderRadius: 8.5,
     color: hig.labelPrimary,
-    fontSize: 15,
+    fontSize: 12.5,
     outline: 'none'
   };
+
+  const renderCompactSpineControl = (compactLabel: string) =>
+    scannedSpineUrl ? (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 5,
+          height: 31,
+          padding: '0 6px',
+          borderRadius: 8.5,
+          background: hig.subtleFill,
+          border: hig.cardBorder,
+          boxSizing: 'border-box',
+          minWidth: 0
+        }}
+      >
+        <img
+          src={scannedSpineUrl}
+          alt="Scanned spine"
+          style={{
+            width: 11,
+            height: 23,
+            objectFit: 'cover',
+            borderRadius: 2,
+            border: hig.cardBorder,
+            flexShrink: 0
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => setIsSpineModalOpen(true)}
+          className="hig-press"
+          style={{
+            height: 23,
+            padding: '0 6px',
+            borderRadius: 6,
+            background: 'transparent',
+            border: 'none',
+            color: hig.accentPrimaryText,
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          Rescan
+        </button>
+        <button
+          type="button"
+          title="Reset to Default Spine"
+          aria-label="Reset to Default Spine"
+          onClick={() => {
+            setScannedSpineUrl(undefined);
+            setScannedSpineColor(undefined);
+          }}
+          className="hig-press"
+          style={{
+            height: 23,
+            padding: '0 5px',
+            borderRadius: 6,
+            background: 'transparent',
+            border: 'none',
+            color: hig.labelSecondary,
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer'
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    ) : (
+      <button
+        type="button"
+        onClick={() => {
+          audioManager.playButtonHum();
+          setIsSpineModalOpen(true);
+        }}
+        className="hig-press"
+        style={{
+          height: 31,
+          padding: '0 9px',
+          borderRadius: 8.5,
+          background: hig.subtleFill,
+          border: `1px dashed ${hig.separator}`,
+          color: hig.labelPrimary,
+          fontSize: 11.5,
+          fontWeight: 600,
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 5,
+          whiteSpace: 'nowrap',
+          boxSizing: 'border-box'
+        }}
+      >
+        <IconCamera size={13} />
+        <span>{compactLabel}</span>
+      </button>
+    );
 
   return (
     <>
       <HigSwipeSheet
         isMobile={isMobile}
         zIndex={1000}
-        maxWidth={432}
+        maxWidth={420}
+        maxHeightDesktop="92vh"
         uiPillBorder={isLight ? hig.glassBorder : uiPillBorder}
         scrimBg={hig.scrimBg}
         ariaLabel={isEditMode ? 'Edit Book' : 'Add Book'}
         onClose={onClose}
-        onFocusCapture={(e) => {
-          const el = e.target as HTMLElement | null;
-          if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
-          window.setTimeout(() => {
-            try {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            } catch {
-              el.scrollIntoView();
-            }
-          }, 140);
-        }}
       >
-        {/* Pinned Header */}
+        {/* Pinned Compact Header */}
         <div
           style={{
             flexShrink: 0,
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            padding: isMobile ? '8px 18px 11px' : '18px 22px 12px',
+            padding: isMobile ? '4px 15px 6px' : '12px 18px 9px',
             borderBottom: '1px solid rgba(var(--lg-ink), 0.07)'
           }}
         >
           <span
             style={{
-              fontSize: 18,
+              fontSize: 15.5,
               fontWeight: 600,
-              letterSpacing: '-0.018em',
+              letterSpacing: '-0.016em',
               color: hig.labelPrimary
             }}
           >
@@ -703,11 +802,11 @@ function AddBookModalInner({
             overflowY: 'auto',
             overflowX: 'hidden',
             WebkitOverflowScrolling: 'touch',
-            padding: isMobile ? '14px 18px 22px' : '16px 22px 22px',
+            padding: isMobile ? '8px 14px 11px' : '12px 18px 14px',
             color: hig.labelPrimary,
             display: 'flex',
             flexDirection: 'column',
-            gap: 14,
+            gap: 8,
             boxSizing: 'border-box'
           }}
         >
@@ -723,98 +822,188 @@ function AddBookModalInner({
               style={{ display: 'none' }}
             />
 
-            {/* Tactile Barcode Scan Button (48pt height) */}
-            <button
-              type="button"
-              disabled={isDecodingPhoto}
-              onClick={() => {
-                audioManager.playButtonHum();
-                photoInputRef.current?.click();
-              }}
-              className="hig-press"
-              style={{
-                width: '100%',
-                minHeight: 48,
-                padding: '0 16px',
-                background: hig.accentPrimarySoft,
-                color: hig.accentPrimaryText,
-                border: hig.accentPrimaryBorder,
-                borderRadius: 14,
-                cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: 14.5,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 9
-              }}
-            >
-              <IconBarcode size={18} />
-              <span>{isDecodingPhoto ? 'Reading Barcode…' : 'Scan ISBN Barcode Photo'}</span>
-            </button>
+            {hasFormVisible ? (
+              /* Compact Single-Row Scan + Search Bar once a book is loaded so the entire page fits without scrolling! */
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  disabled={isDecodingPhoto}
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    photoInputRef.current?.click();
+                  }}
+                  title="Scan ISBN Barcode Photo"
+                  aria-label="Scan ISBN Barcode Photo"
+                  className="hig-press"
+                  style={{
+                    height: 33,
+                    padding: '0 10px',
+                    flexShrink: 0,
+                    background: hig.accentPrimarySoft,
+                    color: hig.accentPrimaryText,
+                    border: hig.accentPrimaryBorder,
+                    borderRadius: 9.5,
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    fontSize: 12,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5
+                  }}
+                >
+                  <IconBarcode size={15} />
+                  <span>{isDecodingPhoto ? '…' : 'Scan'}</span>
+                </button>
 
-            {/* Unified ISBN / Title Search Input (44pt height) */}
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="text"
-                placeholder="ISBN or Book Title…"
-                value={queryInput}
-                onChange={(e) => {
-                  setQueryInput(e.target.value);
-                  setResolvedBook(null);
-                  setStatusMsg(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && queryInput.trim()) {
-                    void handleSmartLookup();
-                  }
-                }}
-                style={{
-                  ...inputStyle,
-                  flex: 1,
-                  borderRadius: 12
-                }}
-              />
-              <button
-                type="button"
-                disabled={isLookingUp || !queryInput.trim()}
-                onClick={() => void handleSmartLookup()}
-                title="Search"
-                aria-label="Search ISBN or Book Title"
-                className="hig-press"
-                style={{
-                  width: 44,
-                  height: 44,
-                  flexShrink: 0,
-                  background: queryInput.trim()
-                    ? isLight
-                      ? '#1c1815'
-                      : 'rgba(255, 248, 240, 0.16)'
-                    : hig.subtleFill,
-                  color: queryInput.trim() ? '#faf6ef' : hig.labelTertiary,
-                  border: hig.cardBorder,
-                  borderRadius: 12,
-                  cursor: isLookingUp || !queryInput.trim() ? 'not-allowed' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                {isLookingUp ? '…' : <IconSearch size={17} />}
-              </button>
-            </div>
+                <input
+                  type="text"
+                  placeholder="ISBN or Book Title…"
+                  value={queryInput}
+                  onChange={(e) => {
+                    setQueryInput(e.target.value);
+                    setResolvedBook(null);
+                    setStatusMsg(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && queryInput.trim()) {
+                      void handleSmartLookup();
+                    }
+                  }}
+                  style={{
+                    ...inputStyle,
+                    height: 33,
+                    flex: 1,
+                    borderRadius: 9.5
+                  }}
+                />
+
+                <button
+                  type="button"
+                  disabled={isLookingUp || !queryInput.trim()}
+                  onClick={() => void handleSmartLookup()}
+                  title="Search"
+                  aria-label="Search ISBN or Book Title"
+                  className="hig-press"
+                  style={{
+                    width: 33,
+                    height: 33,
+                    flexShrink: 0,
+                    background: queryInput.trim()
+                      ? isLight
+                        ? '#1c1815'
+                        : 'rgba(255, 248, 240, 0.16)'
+                      : hig.subtleFill,
+                    color: queryInput.trim() ? '#faf6ef' : hig.labelTertiary,
+                    border: hig.cardBorder,
+                    borderRadius: 9.5,
+                    cursor: isLookingUp || !queryInput.trim() ? 'not-allowed' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}
+                >
+                  {isLookingUp ? '…' : <IconSearch size={14} />}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Tactile Barcode Scan Button */}
+                <button
+                  type="button"
+                  disabled={isDecodingPhoto}
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    photoInputRef.current?.click();
+                  }}
+                  className="hig-press"
+                  style={{
+                    width: '100%',
+                    minHeight: 38,
+                    padding: '0 14px',
+                    background: hig.accentPrimarySoft,
+                    color: hig.accentPrimaryText,
+                    border: hig.accentPrimaryBorder,
+                    borderRadius: 11,
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    fontSize: 13,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 7
+                  }}
+                >
+                  <IconBarcode size={16} />
+                  <span>{isDecodingPhoto ? 'Reading Barcode…' : 'Scan ISBN Barcode Photo'}</span>
+                </button>
+
+                {/* Unified ISBN / Title Search Input */}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="text"
+                    placeholder="ISBN or Book Title…"
+                    value={queryInput}
+                    onChange={(e) => {
+                      setQueryInput(e.target.value);
+                      setResolvedBook(null);
+                      setStatusMsg(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && queryInput.trim()) {
+                        void handleSmartLookup();
+                      }
+                    }}
+                    style={{
+                      ...inputStyle,
+                      height: 36,
+                      fontSize: 13,
+                      flex: 1,
+                      borderRadius: 10
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={isLookingUp || !queryInput.trim()}
+                    onClick={() => void handleSmartLookup()}
+                    title="Search"
+                    aria-label="Search ISBN or Book Title"
+                    className="hig-press"
+                    style={{
+                      width: 36,
+                      height: 36,
+                      flexShrink: 0,
+                      background: queryInput.trim()
+                        ? isLight
+                          ? '#1c1815'
+                          : 'rgba(255, 248, 240, 0.16)'
+                        : hig.subtleFill,
+                      color: queryInput.trim() ? '#faf6ef' : hig.labelTertiary,
+                      border: hig.cardBorder,
+                      borderRadius: 10,
+                      cursor: isLookingUp || !queryInput.trim() ? 'not-allowed' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                  >
+                    {isLookingUp ? '…' : <IconSearch size={15} />}
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
 
         {statusMsg && (
           <div
             style={{
-              fontSize: 12.5,
+              fontSize: 11.5,
               color: hig.destructive,
               background: hig.destructiveSoft,
               border: hig.destructiveBorder,
-              borderRadius: 12,
-              padding: '9px 12px'
+              borderRadius: 10,
+              padding: '6px 10px'
             }}
           >
             {statusMsg}
@@ -826,11 +1015,11 @@ function AddBookModalInner({
           <div
             className="seamless-glass-scroll"
             style={{
-              maxHeight: 184,
+              maxHeight: 196,
               overflowY: 'auto',
               display: 'flex',
               flexDirection: 'column',
-              gap: 6
+              gap: 5
             }}
           >
             {searchResults.map((item, idx) => (
@@ -854,11 +1043,11 @@ function AddBookModalInner({
                 }}
                 style={{
                   display: 'flex',
-                  gap: 11,
+                  gap: 9,
                   alignItems: 'center',
-                  minHeight: 54,
-                  padding: '8px 11px',
-                  borderRadius: 12,
+                  minHeight: 46,
+                  padding: '6px 9px',
+                  borderRadius: 10,
                   cursor: 'pointer',
                   background: hig.groupedRowBg,
                   border: hig.cardBorder,
@@ -873,9 +1062,9 @@ function AddBookModalInner({
                   title={item.title}
                   author={item.author}
                   isLight={isLight}
-                  width={30}
-                  height={44}
-                  borderRadius={5}
+                  width={26}
+                  height={38}
+                  borderRadius={4}
                   onResolvedUrl={(workingUrl) => {
                     if (workingUrl && item.coverUrl !== workingUrl) {
                       item.coverUrl = workingUrl;
@@ -885,7 +1074,7 @@ function AddBookModalInner({
                 <div style={{ flex: 1, overflow: 'hidden' }}>
                   <div
                     style={{
-                      fontSize: 13.5,
+                      fontSize: 12.5,
                       fontWeight: 600,
                       color: hig.labelPrimary,
                       whiteSpace: 'nowrap',
@@ -895,7 +1084,7 @@ function AddBookModalInner({
                   >
                     {item.title}
                   </div>
-                  <div style={{ fontSize: 12, color: hig.labelSecondary, marginTop: 1 }}>
+                  <div style={{ fontSize: 11, color: hig.labelSecondary, marginTop: 1 }}>
                     {item.author}
                   </div>
                 </div>
@@ -904,21 +1093,21 @@ function AddBookModalInner({
           </div>
         )}
 
-        {/* Inset Grouped Book Details Form */}
-        {(isEditMode || resolvedBook || showManualCreate) && (
+        {/* Inset Grouped Book Details Form (Fits 100% on screen without scrolling!) */}
+        {hasFormVisible && (
           <div
             style={{
               background: hig.groupedSectionBg,
               border: hig.cardBorder,
-              borderRadius: 16,
-              padding: 14,
+              borderRadius: 14,
+              padding: '9px 10px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 12
+              gap: 7
             }}
           >
             {/* Cover Preview + Editable Title & Author */}
-            <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+            <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
               <BookCoverImg
                 coverDataUrl={isEditMode ? bookToEdit?.coverDataUrl : resolvedBook?.coverDataUrl}
                 coverUrl={isEditMode ? bookToEdit?.coverUrl : resolvedBook?.coverUrl}
@@ -936,12 +1125,13 @@ function AddBookModalInner({
                     : undefined
                 }
                 isLight={isLight}
-                width={58}
-                height={92}
-                borderRadius={7}
+                width={43}
+                height={66}
+                borderRadius={6}
                 showTitleFallback
                 style={{
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.22)'
+                  boxShadow: '0 3px 9px rgba(0,0,0,0.20)',
+                  flexShrink: 0
                 }}
                 onResolvedUrl={(workingUrl) => {
                   if (!isEditMode && resolvedBook && workingUrl && resolvedBook.coverUrl !== workingUrl) {
@@ -950,7 +1140,7 @@ function AddBookModalInner({
                 }}
               />
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 0 }}>
                 <input
                   type="text"
                   placeholder="Book Title *"
@@ -971,18 +1161,18 @@ function AddBookModalInner({
               </div>
             </div>
 
-            {/* Pages, Current Page (in Edit Mode), Format & ISBN */}
+            {/* Pages, Current Page (in Edit Mode), Format, ISBN & Spine */}
             {isEditMode ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: 8
+                    gridTemplateColumns: '0.80fr 0.80fr 1.30fr',
+                    gap: 6
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ fontSize: 11.5, color: hig.labelSecondary, fontWeight: 600 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+                    <span style={{ fontSize: 10, color: hig.labelSecondary, fontWeight: 600 }}>
                       Current Page
                     </span>
                     <input
@@ -997,8 +1187,8 @@ function AddBookModalInner({
                       style={inputStyle}
                     />
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ fontSize: 11.5, color: hig.labelSecondary, fontWeight: 600 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+                    <span style={{ fontSize: 10, color: hig.labelSecondary, fontWeight: 600 }}>
                       Total Pages
                     </span>
                     <input
@@ -1012,50 +1202,55 @@ function AddBookModalInner({
                       style={inputStyle}
                     />
                   </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+                    <span style={{ fontSize: 10, color: hig.labelSecondary, fontWeight: 600 }}>
+                      Format
+                    </span>
+                    <select
+                      value={fallbackFormat}
+                      onChange={(e) => setFallbackFormat(e.target.value)}
+                      className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
+                      style={{
+                        ...inputStyle,
+                        fontWeight: 500,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <option value="Paperback">Paperback</option>
+                      <option value="Hardcover">Hardcover</option>
+                    </select>
+                  </div>
                 </div>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: 8
-                  }}
-                >
-                  <select
-                    value={fallbackFormat}
-                    onChange={(e) => setFallbackFormat(e.target.value)}
-                    className={`hig-select ${isLight ? 'hig-select-light' : 'hig-select-dark'}`}
-                    style={{
-                      ...inputStyle,
-                      fontWeight: 500,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <option value="Paperback">Paperback</option>
-                    <option value="Hardcover">Hardcover</option>
-                  </select>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input
                     type="text"
                     placeholder="ISBN"
+                    aria-label="ISBN"
                     value={customIsbn}
                     onChange={(e) => setCustomIsbn(e.target.value)}
                     style={{
                       ...inputStyle,
-                      fontSize: 13.5
+                      flex: 1,
+                      fontSize: 12
                     }}
                   />
+                  {renderCompactSpineControl('Scan Spine')}
                 </div>
               </div>
             ) : (
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '0.85fr 1.15fr',
-                  gap: 8
+                  gridTemplateColumns: '0.68fr 1.06fr auto',
+                  gap: 6,
+                  alignItems: 'center'
                 }}
               >
                 <input
                   type="number"
+                  inputMode="numeric"
                   placeholder="Pages"
+                  aria-label="Pages"
                   value={fallbackPages}
                   onChange={(e) => setFallbackPages(e.target.value)}
                   style={inputStyle}
@@ -1073,23 +1268,32 @@ function AddBookModalInner({
                   <option value="Paperback">Paperback</option>
                   <option value="Hardcover">Hardcover</option>
                 </select>
+                {renderCompactSpineControl('Spine')}
               </div>
             )}
 
-            {/* Apple Segmented Control: Reading Status */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 12, color: hig.labelSecondary, fontWeight: 600 }}>
-                Reading Status
+            {/* Inline Apple Segmented Control: Reading Status */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  fontSize: 11,
+                  color: hig.labelSecondary,
+                  fontWeight: 600,
+                  flexShrink: 0
+                }}
+              >
+                Status
               </span>
               <div
                 role="radiogroup"
                 aria-label="Reading Status"
                 style={{
+                  flex: 1,
                   display: 'grid',
                   gridTemplateColumns: 'repeat(3, 1fr)',
-                  gap: 4,
-                  padding: 3,
-                  borderRadius: 11,
+                  gap: 3,
+                  padding: 2,
+                  borderRadius: 9,
                   background: isLight ? 'rgba(96, 80, 62, 0.09)' : 'rgba(255, 248, 240, 0.06)',
                   border: hig.cardBorder
                 }}
@@ -1114,9 +1318,9 @@ function AddBookModalInner({
                       }}
                       className="hig-press"
                       style={{
-                        minHeight: 38,
-                        padding: '0 8px',
-                        borderRadius: 8.5,
+                        minHeight: 27,
+                        padding: '0 6px',
+                        borderRadius: 7,
                         border: active
                           ? isLight
                             ? '1px solid rgba(96, 80, 62, 0.14)'
@@ -1128,11 +1332,12 @@ function AddBookModalInner({
                             : 'rgba(245, 240, 232, 0.20)'
                           : 'transparent',
                         boxShadow:
-                          active && isLight ? '0 2px 6px rgba(42, 31, 20, 0.09)' : 'none',
+                          active && isLight ? '0 1.5px 5px rgba(42, 31, 20, 0.09)' : 'none',
                         color: active ? hig.labelPrimary : hig.labelSecondary,
-                        fontSize: 13,
+                        fontSize: 11.5,
                         fontWeight: 600,
-                        cursor: 'pointer'
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
                       }}
                     >
                       {opt.label}
@@ -1142,77 +1347,67 @@ function AddBookModalInner({
               </div>
             </div>
 
-            {/* 44pt Interactive Star Rating Row */}
+            {/* Interactive Half-Star Rating Row (Unfilled by default on new books; click twice for half star!) */}
             <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                minHeight: 44
+                minHeight: 31
               }}
             >
-              <span style={{ fontSize: 12.5, color: hig.labelSecondary, fontWeight: 600 }}>
-                Rating
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', margin: '0 -4px' }}>
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <button
-                    key={star}
-                    type="button"
-                    aria-label={`Rate ${star} out of 5 stars`}
-                    onClick={() => {
-                      audioManager.playButtonHum();
-                      setRating(star);
-                    }}
-                    className="hig-press"
-                    style={{
-                      width: 38,
-                      height: 44,
-                      padding: 0,
-                      background: 'transparent',
-                      border: 'none',
-                      fontSize: 21,
-                      lineHeight: 1,
-                      color:
-                        star <= rating
-                          ? hig.accentWarm
-                          : isLight
-                          ? 'rgba(96, 80, 62, 0.22)'
-                          : 'rgba(255, 248, 240, 0.20)',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    ★
-                  </button>
-                ))}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 11, color: hig.labelSecondary, fontWeight: 600 }}>
+                  Rating
+                </span>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: rating > 0 ? hig.accentWarm : hig.labelTertiary
+                  }}
+                >
+                  {rating > 0 ? `${formatStarRatingValue(rating)} ★` : 'Unrated'}
+                </span>
               </div>
+              <HigStarRatingInput
+                value={rating}
+                size={18}
+                buttonWidth={30}
+                buttonHeight={31}
+                filledColor={hig.accentWarm}
+                emptyColor={isLight ? 'rgba(96, 80, 62, 0.20)' : 'rgba(255, 248, 240, 0.20)'}
+                onChange={(next) => {
+                  audioManager.playButtonHum();
+                  setRating(next);
+                }}
+              />
             </div>
 
             {/* Personal Review */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 12, color: hig.labelSecondary, fontWeight: 600 }}>
-                Personal Notes &amp; Review
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+              <span style={{ fontSize: 10.5, color: hig.labelSecondary, fontWeight: 600 }}>
+                Notes &amp; Review
               </span>
               <textarea
-                rows={3}
+                rows={2}
                 placeholder="Write your thoughts or review…"
                 value={userReview}
                 onChange={(e) => setUserReview(e.target.value)}
                 style={{
                   width: '100%',
+                  height: isEditMode ? 45 : 48,
                   boxSizing: 'border-box',
-                  padding: '10px 12px',
-                  background: isLight ? '#ffffff' : hig.inputBg,
+                  padding: '5px 9px',
+                  backgroundColor: isLight ? '#ffffff' : hig.inputBg,
                   border: hig.inputBorder,
-                  borderRadius: 11,
+                  borderRadius: 8.5,
                   color: hig.labelPrimary,
-                  fontSize: 14,
-                  lineHeight: 1.48,
+                  fontSize: 12,
+                  lineHeight: 1.35,
                   fontFamily: 'inherit',
-                  resize: 'vertical',
+                  resize: 'none',
                   outline: 'none'
                 }}
               />
@@ -1220,8 +1415,8 @@ function AddBookModalInner({
 
             {/* Editable Synopsis when editing an existing book */}
             {isEditMode && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: 12, color: hig.labelSecondary, fontWeight: 600 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+                <span style={{ fontSize: 10.5, color: hig.labelSecondary, fontWeight: 600 }}>
                   Description
                 </span>
                 <textarea
@@ -1231,128 +1426,26 @@ function AddBookModalInner({
                   onChange={(e) => setBookDescription(e.target.value)}
                   style={{
                     width: '100%',
+                    height: 45,
                     boxSizing: 'border-box',
-                    padding: '10px 12px',
-                    background: isLight ? '#ffffff' : hig.inputBg,
+                    padding: '5px 9px',
+                    backgroundColor: isLight ? '#ffffff' : hig.inputBg,
                     border: hig.inputBorder,
-                    borderRadius: 11,
+                    borderRadius: 8.5,
                     color: hig.labelSecondary,
-                    fontSize: 13.5,
-                    lineHeight: 1.48,
+                    fontSize: 12,
+                    lineHeight: 1.35,
                     fontFamily: 'inherit',
-                    resize: 'vertical',
+                    resize: 'none',
                     outline: 'none'
                   }}
                 />
               </div>
             )}
-
-            {/* Spine Scan / Rescan / Reset */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                paddingTop: 8,
-                borderTop: `1px solid ${hig.separator}`
-              }}
-            >
-              {scannedSpineUrl ? (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <img
-                      src={scannedSpineUrl}
-                      alt="Scanned spine"
-                      style={{
-                        width: 16,
-                        height: 42,
-                        objectFit: 'cover',
-                        borderRadius: 3,
-                        border: hig.cardBorder
-                      }}
-                    />
-                    <span style={{ fontSize: 13, color: hig.accentPrimaryText, fontWeight: 600 }}>
-                      Custom spine set
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => setIsSpineModalOpen(true)}
-                      className="hig-press"
-                      style={{
-                        minHeight: 38,
-                        padding: '0 12px',
-                        borderRadius: 9,
-                        background: hig.subtleFill,
-                        border: hig.cardBorder,
-                        color: hig.labelPrimary,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Rescan
-                    </button>
-                    <button
-                      type="button"
-                      title="Reset to Default Spine"
-                      onClick={() => {
-                        setScannedSpineUrl(undefined);
-                        setScannedSpineColor(undefined);
-                      }}
-                      className="hig-press"
-                      style={{
-                        minHeight: 38,
-                        padding: '0 11px',
-                        borderRadius: 9,
-                        background: hig.subtleFill,
-                        border: hig.cardBorder,
-                        color: hig.labelSecondary,
-                        fontSize: 12.5,
-                        fontWeight: 500,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Reset
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    audioManager.playButtonHum();
-                    setIsSpineModalOpen(true);
-                  }}
-                  className="hig-press"
-                  style={{
-                    width: '100%',
-                    minHeight: 44,
-                    padding: '0 14px',
-                    borderRadius: 11,
-                    background: hig.subtleFill,
-                    border: `1px dashed ${hig.separator}`,
-                    color: hig.labelPrimary,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8
-                  }}
-                >
-                  <IconCamera size={16} />
-                  <span>{isEditMode ? 'Scan Book Spine' : 'Scan Book Spine (Optional)'}</span>
-                </button>
-              )}
-            </div>
           </div>
         )}
 
-        {/* Primary Confirm CTA (48pt height) */}
+        {/* Primary Confirm CTA */}
         <button
           type="button"
           disabled={!canSave}
@@ -1360,8 +1453,8 @@ function AddBookModalInner({
           className="hig-press"
           style={{
             width: '100%',
-            minHeight: 48,
-            padding: '0 16px',
+            minHeight: 38,
+            padding: '0 14px',
             background: canSave
               ? isLight
                 ? '#1c1815'
@@ -1373,10 +1466,10 @@ function AddBookModalInner({
                 ? '1px solid #1c1815'
                 : '1px solid rgba(255, 248, 240, 0.34)'
               : hig.cardBorder,
-            borderRadius: 14,
+            borderRadius: 12,
             cursor: canSave ? 'pointer' : 'not-allowed',
             fontWeight: 600,
-            fontSize: 15
+            fontSize: 13.5
           }}
         >
           {isEditMode ? 'Save Changes' : 'Place on Shelf'}

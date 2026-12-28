@@ -9,6 +9,12 @@ export const SHELF_WIDTH = 13.2;
 export const BOOK_GAP = 0.03;
 export const DEFINITIVE_SHELF_Z = 14.2 * 0.7; // 9.94 minimum intimate close-up distance
 
+export function formatStarRatingValue(rating: number): string {
+  const norm = Math.round((Number(rating) || 0) * 2) / 2;
+  if (norm <= 0) return 'Unrated';
+  return Number.isInteger(norm) ? String(norm) : norm.toFixed(1);
+}
+
 export interface AdaptiveShelfFraming {
   camX: number;
   camY: number;

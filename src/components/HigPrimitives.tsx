@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildIsbnCoverCandidates,
+  formatStarRatingValue,
   getInstantCoverSrc,
   isKnownInvalidCoverUrl,
   markCoverUrlInvalid
@@ -1050,6 +1051,170 @@ export function HigPullDownSelect<T extends string>({
 }
 
 /* ============================================================================
+   Half-Star Rating Primitives (0..5 in 0.5 increments; 1 click = full, 2nd click = half)
+   Pure vector left-half polygon — zero <clipPath> ID collisions in 3D decks!
+   ============================================================================ */
+
+const HIG_STAR_FULL_PATH =
+  'M12 2.4 L14.5 8.56 L21.13 9.03 L16.04 13.31 L17.64 19.77 L12 16.25 L6.36 19.77 L7.96 13.31 L2.87 9.03 L9.5 8.56 Z';
+const HIG_STAR_HALF_LEFT_PATH =
+  'M12 2.4 L9.5 8.56 L2.87 9.03 L7.96 13.31 L6.36 19.77 L12 16.25 Z';
+
+function cycleHalfStarRating(currentRating: number, clickedStar: number): number {
+  const norm = Math.round((Number(currentRating) || 0) * 2) / 2;
+  if (norm === clickedStar) {
+    return clickedStar - 0.5;
+  }
+  if (norm === clickedStar - 0.5) {
+    return 0;
+  }
+  return clickedStar;
+}
+
+export function HigStarSvg({
+  fillState,
+  size = 14,
+  filledColor = '#dfa95b',
+  emptyColor = 'rgba(128, 114, 98, 0.24)'
+}: {
+  fillState: 'full' | 'half' | 'empty';
+  size?: number;
+  filledColor?: string;
+  emptyColor?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      style={{ display: 'block', flexShrink: 0 }}
+    >
+      <path
+        d={HIG_STAR_FULL_PATH}
+        fill={fillState === 'full' ? filledColor : emptyColor}
+        stroke={fillState === 'full' ? filledColor : emptyColor}
+        strokeWidth="1.15"
+        strokeLinejoin="round"
+      />
+      {fillState === 'half' && (
+        <path
+          d={HIG_STAR_HALF_LEFT_PATH}
+          fill={filledColor}
+          stroke={filledColor}
+          strokeWidth="1.15"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+}
+
+export function HigStarRatingDisplay({
+  rating,
+  size = 12,
+  gap = 1.5,
+  filledColor = '#dfa95b',
+  emptyColor = 'rgba(128, 114, 98, 0.22)'
+}: {
+  rating: number;
+  size?: number;
+  gap?: number;
+  filledColor?: string;
+  emptyColor?: string;
+}) {
+  const norm = Math.max(0, Math.min(5, Math.round((Number(rating) || 0) * 2) / 2));
+  return (
+    <span
+      aria-label={norm > 0 ? `Rated ${formatStarRatingValue(norm)} out of 5 stars` : 'Unrated'}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap,
+        lineHeight: 1,
+        verticalAlign: 'middle'
+      }}
+    >
+      {[1, 2, 3, 4, 5].map((s) => {
+        const fillState: 'full' | 'half' | 'empty' =
+          norm >= s ? 'full' : norm >= s - 0.5 ? 'half' : 'empty';
+        return (
+          <HigStarSvg
+            key={s}
+            fillState={fillState}
+            size={size}
+            filledColor={filledColor}
+            emptyColor={emptyColor}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
+export function HigStarRatingInput({
+  value,
+  onChange,
+  size = 19,
+  buttonWidth = 32,
+  buttonHeight = 34,
+  filledColor = '#dfa95b',
+  emptyColor = 'rgba(128, 114, 98, 0.24)'
+}: {
+  value: number;
+  onChange: (nextRating: number) => void;
+  size?: number;
+  buttonWidth?: number;
+  buttonHeight?: number;
+  filledColor?: string;
+  emptyColor?: string;
+}) {
+  const norm = Math.max(0, Math.min(5, Math.round((Number(value) || 0) * 2) / 2));
+  return (
+    <div
+      role="group"
+      aria-label={`Star rating (${formatStarRatingValue(norm)})`}
+      style={{ display: 'inline-flex', alignItems: 'center', margin: '0 -3px' }}
+    >
+      {[1, 2, 3, 4, 5].map((s) => {
+        const fillState: 'full' | 'half' | 'empty' =
+          norm >= s ? 'full' : norm >= s - 0.5 ? 'half' : 'empty';
+        return (
+          <button
+            key={s}
+            type="button"
+            data-star-btn={s}
+            data-star-state={fillState}
+            aria-label={`Star ${s} (click once for ${s}, twice for ${s - 0.5})`}
+            onClick={() => onChange(cycleHalfStarRating(norm, s))}
+            className="hig-press"
+            style={{
+              width: buttonWidth,
+              height: buttonHeight,
+              padding: 0,
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              touchAction: 'manipulation'
+            }}
+          >
+            <HigStarSvg
+              fillState={fillState}
+              size={size}
+              filledColor={filledColor}
+              emptyColor={emptyColor}
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ============================================================================
    HigSwipeSheet: 1:1 Gesture-Driven iOS 26 Floating Bottom Sheet (Mobile) &
    Elevated Optical Sheet (Desktop) — Zero React Re-Renders During Drag!
    ============================================================================ */
@@ -1079,6 +1244,11 @@ export function HigSwipeSheet({
 }) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const [kbViewport, setKbViewport] = useState<{
+    open: boolean;
+    top: number;
+    height: number;
+  }>({ open: false, top: 0, height: 0 });
   const dragStateRef = useRef<{
     active: boolean;
     startY: number;
@@ -1101,6 +1271,143 @@ export function HigSwipeSheet({
       }
     };
   }, []);
+
+  // Keep mobile sheet & focused input strictly above the virtual keyboard on iOS & Android
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') return;
+
+    const isEditableField = (el: Element | null): el is HTMLElement => {
+      if (!el || !sheetRef.current || !sheetRef.current.contains(el)) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return (
+          type !== 'range' &&
+          type !== 'file' &&
+          type !== 'checkbox' &&
+          type !== 'radio' &&
+          type !== 'button' &&
+          type !== 'submit'
+        );
+      }
+      return (el as HTMLElement).isContentEditable === true;
+    };
+
+    const ensureFocusedFieldVisible = () => {
+      const activeEl = document.activeElement;
+      if (!isEditableField(activeEl) || !sheetRef.current) return;
+      const scrollHost =
+        (activeEl.closest('.seamless-glass-scroll') as HTMLElement | null) ||
+        sheetRef.current.querySelector<HTMLElement>('.seamless-glass-scroll');
+      if (!scrollHost) return;
+
+      const hostRect = scrollHost.getBoundingClientRect();
+      const fieldRect = activeEl.getBoundingClientRect();
+      if (hostRect.height <= 24) return;
+
+      const topMargin = 20;
+      const bottomMargin = 22;
+      if (
+        fieldRect.bottom > hostRect.bottom - bottomMargin ||
+        fieldRect.top < hostRect.top + topMargin
+      ) {
+        const targetDelta =
+          fieldRect.top + fieldRect.height / 2 - (hostRect.top + hostRect.height * 0.45);
+        scrollHost.scrollTo({
+          top: Math.max(0, scrollHost.scrollTop + targetDelta),
+          behavior: 'smooth'
+        });
+      }
+    };
+
+    const syncVisualViewport = () => {
+      const vv = window.visualViewport;
+      const appH =
+        Number.parseInt(
+          document.documentElement.style.getPropertyValue('--app-height') || '0',
+          10
+        ) ||
+        window.innerHeight ||
+        800;
+      const focusedInside = isEditableField(document.activeElement);
+
+      if (vv) {
+        const vvTop = Math.max(0, Math.round(vv.offsetTop || 0));
+        const vvH = Math.max(160, Math.round(vv.height || appH));
+        const kbDelta = appH - (vvH + vvTop);
+        const isOpen = kbDelta > 85 || (focusedInside && kbDelta > 40);
+        setKbViewport((prev) =>
+          prev.open === isOpen &&
+          Math.abs(prev.top - (isOpen ? vvTop : 0)) <= 1 &&
+          Math.abs(prev.height - (isOpen ? vvH : 0)) <= 1
+            ? prev
+            : { open: isOpen, top: isOpen ? vvTop : 0, height: isOpen ? vvH : 0 }
+        );
+        if (isOpen && focusedInside) {
+          window.requestAnimationFrame(ensureFocusedFieldVisible);
+        }
+      } else {
+        const curH = window.innerHeight || appH;
+        const isOpen = focusedInside && appH - curH > 60;
+        setKbViewport((prev) =>
+          prev.open === isOpen && Math.abs(prev.height - (isOpen ? curH : 0)) <= 1
+            ? prev
+            : { open: isOpen, top: 0, height: isOpen ? curH : 0 }
+        );
+        if (isOpen && focusedInside) {
+          window.requestAnimationFrame(ensureFocusedFieldVisible);
+        }
+      }
+    };
+
+    let t1 = 0;
+    let t2 = 0;
+    let t3 = 0;
+    const onFocusIn = (e: FocusEvent) => {
+      if (!isEditableField(e.target as Element | null)) return;
+      syncVisualViewport();
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      t1 = window.setTimeout(() => {
+        syncVisualViewport();
+        ensureFocusedFieldVisible();
+      }, 90);
+      t2 = window.setTimeout(() => {
+        syncVisualViewport();
+        ensureFocusedFieldVisible();
+      }, 240);
+      t3 = window.setTimeout(() => {
+        syncVisualViewport();
+        ensureFocusedFieldVisible();
+      }, 420);
+    };
+
+    const onFocusOut = () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      t1 = window.setTimeout(syncVisualViewport, 80);
+    };
+
+    syncVisualViewport();
+    window.visualViewport?.addEventListener('resize', syncVisualViewport);
+    window.visualViewport?.addEventListener('scroll', syncVisualViewport);
+    window.addEventListener('resize', syncVisualViewport);
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.visualViewport?.removeEventListener('resize', syncVisualViewport);
+      window.visualViewport?.removeEventListener('scroll', syncVisualViewport);
+      window.removeEventListener('resize', syncVisualViewport);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, [isMobile]);
 
   const beginDrag = (clientY: number) => {
     if (!isMobile || dismissTimerRef.current !== null) return;
@@ -1186,7 +1493,16 @@ export function HigSwipeSheet({
       onTouchStart={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
-        inset: 0,
+        top: isMobile ? (kbViewport.open ? `${kbViewport.top}px` : 'var(--vv-top, 0px)') : 0,
+        left: 0,
+        right: 0,
+        ...(isMobile
+          ? {
+              height: kbViewport.open
+                ? `${kbViewport.height}px`
+                : 'var(--vv-height, var(--app-height, 100dvh))'
+            }
+          : { bottom: 0 }),
         zIndex,
         background: scrimBg,
         backdropFilter: 'var(--lg-backdrop)',
@@ -1195,8 +1511,10 @@ export function HigSwipeSheet({
         alignItems: isMobile ? 'flex-end' : 'center',
         justifyContent: 'center',
         padding: isMobile
-          ? 'calc(env(safe-area-inset-top, 0px) + 10px) 8px max(8px, calc(env(safe-area-inset-bottom, 0px) + var(--vv-bottom-offset, 0px) + 6px))'
-          : '20px',
+          ? kbViewport.open
+            ? 'max(6px, calc(env(safe-area-inset-top, 0px) + 4px)) 8px 6px'
+            : 'calc(env(safe-area-inset-top, 0px) + 8px) 8px max(8px, calc(env(safe-area-inset-bottom, 0px) + var(--vv-bottom-offset, 0px) + 6px))'
+          : '18px',
         boxSizing: 'border-box'
       }}
     >
@@ -1206,7 +1524,9 @@ export function HigSwipeSheet({
         onClick={(e) => e.stopPropagation()}
         onFocusCapture={onFocusCapture}
         onTouchStart={(e) => {
-          if (!isMobile || e.touches.length !== 1 || dragStateRef.current.active) return;
+          if (!isMobile || kbViewport.open || e.touches.length !== 1 || dragStateRef.current.active) {
+            return;
+          }
           const target = e.target as HTMLElement | null;
           if (
             target?.closest(
@@ -1232,14 +1552,16 @@ export function HigSwipeSheet({
           width: '100%',
           maxWidth: isMobile ? 460 : maxWidth,
           maxHeight: isMobile
-            ? 'calc(var(--vv-height, var(--app-height, 100dvh)) - env(safe-area-inset-top, 0px) - 22px)'
+            ? kbViewport.open
+              ? '100%'
+              : 'calc(var(--vv-height, var(--app-height, 100dvh)) - env(safe-area-inset-top, 0px) - 18px)'
             : maxHeightDesktop,
           overflow: 'hidden',
           background: 'var(--lg-sheet-surface)',
           backdropFilter: 'var(--lg-backdrop-strong)',
           WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
           border: uiPillBorder,
-          borderRadius: isMobile ? 28 : 26,
+          borderRadius: isMobile ? 26 : 24,
           boxShadow: 'var(--lg-shadow-float)',
           color: 'var(--lg-label)',
           display: 'flex',
@@ -1247,7 +1569,7 @@ export function HigSwipeSheet({
           boxSizing: 'border-box'
         }}
       >
-        {isMobile && (
+        {isMobile && !kbViewport.open && (
           <div
             data-sheet-grabber="1"
             onTouchStart={(e) => {
@@ -1274,7 +1596,7 @@ export function HigSwipeSheet({
             style={{
               flexShrink: 0,
               width: '100%',
-              padding: '9px 0 3px',
+              padding: '6px 0 2px',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
@@ -1285,8 +1607,8 @@ export function HigSwipeSheet({
             <span
               aria-hidden="true"
               style={{
-                width: 38,
-                height: 4.5,
+                width: 36,
+                height: 4,
                 borderRadius: 999,
                 background: 'rgba(var(--lg-ink), 0.22)'
               }}

@@ -29,6 +29,7 @@ import {
   BookCoverImg,
   HigCloseButton,
   HigPullDownSelect,
+  HigStarRatingDisplay,
   HigSwipeSheet,
   IconBell,
   IconBookOpen,
@@ -356,27 +357,13 @@ function SpectrumBookInfoCardContent({
             {statusLabel}
           </span>
 
-          <span
-            aria-label={`Rated ${book.rating || 0} out of 5 stars`}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 1,
-              fontSize: 12,
-              letterSpacing: '0.02em'
-            }}
-          >
-            {[1, 2, 3, 4, 5].map((s) => (
-              <span
-                key={s}
-                style={{
-                  color: s <= (book.rating || 0) ? hig.accentWarm : unratedStarColor
-                }}
-              >
-                ★
-              </span>
-            ))}
-          </span>
+          <HigStarRatingDisplay
+            rating={book.rating || 0}
+            size={12}
+            gap={1.5}
+            filledColor={hig.accentWarm}
+            emptyColor={unratedStarColor}
+          />
 
           {isFavorite && (
             <span
@@ -3884,27 +3871,13 @@ export function ReadingRoomView({
                           >
                             {statusLabel}
                           </span>
-                          <span
-                            aria-label={`Rated ${book.rating || 0} out of 5 stars`}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 0.5,
-                              fontSize: 11.5,
-                              lineHeight: 1
-                            }}
-                          >
-                            {[1, 2, 3, 4, 5].map((s) => (
-                              <span
-                                key={s}
-                                style={{
-                                  color: s <= (book.rating || 0) ? hig.accentWarm : unratedColor
-                                }}
-                              >
-                                ★
-                              </span>
-                            ))}
-                          </span>
+                          <HigStarRatingDisplay
+                            rating={book.rating || 0}
+                            size={11.5}
+                            gap={1}
+                            filledColor={hig.accentWarm}
+                            emptyColor={unratedColor}
+                          />
                           {isFavorite && (
                             <span
                               style={{ color: '#e86f8c', fontSize: 12.5, lineHeight: 1 }}

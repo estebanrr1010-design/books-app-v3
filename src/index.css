@@ -162,9 +162,9 @@ select.hig-select {
   -webkit-appearance: none;
   appearance: none;
   background-repeat: no-repeat;
-  background-position: right 11px center;
-  background-size: 12px 12px;
-  padding-right: 30px !important;
+  background-position: right 8.5px center;
+  background-size: 11px 11px;
+  padding-right: 24px !important;
 }
 
 select.hig-select-dark {
@@ -207,8 +207,8 @@ select.hig-select-light {
   --lg-label-inv: #17130f;
   --lg-accent-label: #c3e6cc;
   --lg-warm-label: #f3d6a4;
-  --lg-destructive: #ff8a80;
-  --lg-destructive-rgb: 255, 99, 89;
+  --lg-destructive: #ff4757;
+  --lg-destructive-rgb: 230, 34, 50;
 
   /* Glass tints (clear-center radial luminosity lift — zero iOS-6 mid-pill horizontal crease!) */
   --lg-glass: rgba(32, 27, 23, 0.36);
@@ -273,8 +273,8 @@ select.hig-select-light {
   --lg-label-inv: #fbf9f5;
   --lg-accent-label: #1d5831;
   --lg-warm-label: #7a4e0e;
-  --lg-destructive: #c8312a;
-  --lg-destructive-rgb: 214, 52, 44;
+  --lg-destructive: #d61f2c;
+  --lg-destructive-rgb: 214, 31, 44;
 
   --lg-glass: rgba(252, 250, 246, 0.48);
   --lg-gloss-pill:

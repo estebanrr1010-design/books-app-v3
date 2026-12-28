@@ -28,6 +28,7 @@ import {
   BOOK_GAP,
   backfillMissingBookDimensions,
   computeAdaptiveShelfFraming,
+  formatStarRatingValue,
   getBookDimensions,
   getInstantCoverSrc,
   extractRichCoverColor,
@@ -149,6 +150,8 @@ import {
   AppLogoBadge,
   SplashBooksLogo,
   HigCloseButton,
+  HigStarRatingDisplay,
+  HigStarRatingInput,
   HigSwipeSheet,
   HigSwitch,
   IconBell,
@@ -196,7 +199,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.5';
+const APP_BUILD_VERSION = 'v3.6.6';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -1154,17 +1157,19 @@ const DropdownBookItem = React.memo(function DropdownBookItem({
           {entryCount > 0 ? ` · ${entryCount} saved` : ''}
         </div>
       </div>
-      <span
-        style={{
-          fontSize: 12,
-          color: 'var(--lg-warm-label)',
-          fontWeight: 600,
-          fontVariantNumeric: 'tabular-nums',
-          flexShrink: 0
-        }}
-      >
-        ★ {book.rating}
-      </span>
+      {(book.rating || 0) > 0 && (
+        <span
+          style={{
+            fontSize: 12,
+            color: 'var(--lg-warm-label)',
+            fontWeight: 600,
+            fontVariantNumeric: 'tabular-nums',
+            flexShrink: 0
+          }}
+        >
+          ★ {formatStarRatingValue(book.rating)}
+        </span>
+      )}
     </div>
   );
 });
@@ -5980,8 +5985,30 @@ function MainShelfApp() {
               >
                 {browsedBook.title}
               </div>
-              <div style={{ color: 'var(--lg-label-2)', fontSize: 11, marginTop: 1 }}>
-                {browsedBook.author} · {'★'.repeat(browsedBook.rating)}
+              <div
+                style={{
+                  color: 'var(--lg-label-2)',
+                  fontSize: 11,
+                  marginTop: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5
+                }}
+              >
+                <span>{browsedBook.author}</span>
+                {(browsedBook.rating || 0) > 0 && (
+                  <>
+                    <span>·</span>
+                    <HigStarRatingDisplay
+                      rating={browsedBook.rating || 0}
+                      size={11}
+                      gap={1}
+                      filledColor="#dfa95b"
+                      emptyColor="rgba(255, 248, 240, 0.22)"
+                    />
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -6553,7 +6580,7 @@ function MainShelfApp() {
                   <IconInfo size={22} />
                 </button>
 
-                {/* 3. Exit Spotlight */}
+                {/* 3. Exit Spotlight (True Crimson Red Liquid Glass — never orange!) */}
                 <button
                   onClick={() => {
                     audioManager.playThump();
@@ -6565,13 +6592,21 @@ function MainShelfApp() {
                   }}
                   title="Return to Shelf"
                   aria-label="Return to Shelf"
-                  className="lg-glass-btn" style={{
+                  className="lg-glass-btn"
+                  style={{
                     ...glossyRoundBtnStyle,
                     width: 54,
                     height: 54,
-                    background: 'rgba(var(--lg-destructive-rgb), 0.16)',
-                    border: '0.5px solid rgba(248, 113, 113, 0.34)',
-                    color: 'var(--lg-destructive)'
+                    background: isLight
+                      ? 'linear-gradient(180deg, rgba(235, 30, 48, 0.24) 0%, rgba(208, 16, 34, 0.32) 100%)'
+                      : 'linear-gradient(180deg, rgba(226, 26, 44, 0.44) 0%, rgba(182, 14, 30, 0.52) 100%)',
+                    border: isLight
+                      ? '0.5px solid rgba(220, 26, 44, 0.46)'
+                      : '0.5px solid rgba(255, 82, 98, 0.58)',
+                    boxShadow: isLight
+                      ? 'inset 0 0.6px 0.4px rgba(255, 255, 255, 0.72), 0 10px 24px -6px rgba(185, 16, 32, 0.24)'
+                      : 'inset 0 0.6px 0.4px rgba(255, 190, 196, 0.36), 0 10px 24px -6px rgba(0, 0, 0, 0.48)',
+                    color: isLight ? '#d41628' : '#ff3b4e'
                   }}
                 >
                   <IconXMark size={19} strokeWidth={2.35} />
@@ -7094,28 +7129,20 @@ function MainShelfApp() {
                     borderBottom: '1px solid rgba(var(--lg-ink), 0.10)'
                   }}
                 >
-                  <div style={{ display: 'flex', gap: 0, cursor: 'pointer', fontSize: 19, margin: '-8px 2px -8px -4px' }}>
-                    {[1, 2, 3, 4, 5].map((s) => (
-                      <span
-                        key={s}
-                        onClick={() => {
-                          if (activeBook.id) {
-                            audioManager.playButtonHum();
-                            db.books.update(activeBook.id, { rating: s });
-                          }
-                        }}
-                        role="button"
-                        aria-label={`Rate ${s} out of 5 stars`}
-                        style={{
-                          color: s <= activeBook.rating ? '#dfa95b' : 'var(--lg-label-3)',
-                          padding: '11px 4px',
-                          lineHeight: 1
-                        }}
-                      >
-                        ★
-                      </span>
-                    ))}
-                  </div>
+                  <HigStarRatingInput
+                    value={activeBook.rating || 0}
+                    size={17}
+                    buttonWidth={27}
+                    buttonHeight={30}
+                    filledColor="#dfa95b"
+                    emptyColor={isLight ? 'rgba(38, 30, 22, 0.22)' : 'rgba(255, 248, 240, 0.22)'}
+                    onChange={(nextRating) => {
+                      if (activeBook.id) {
+                        audioManager.playButtonHum();
+                        db.books.update(activeBook.id, { rating: nextRating });
+                      }
+                    }}
+                  />
 
                   <span
                     style={{
