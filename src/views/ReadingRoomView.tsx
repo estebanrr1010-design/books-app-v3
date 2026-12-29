@@ -900,6 +900,7 @@ function SpectrumInfiniteTab({
   viewportWidth,
   viewportHeight,
   isFestive,
+  isLowPowerUi = false,
   hig,
   bottomDockHost,
   segBarRef,
@@ -925,6 +926,7 @@ function SpectrumInfiniteTab({
   viewportWidth: number;
   viewportHeight: number;
   isFestive: boolean;
+  isLowPowerUi?: boolean;
   hig: HigThemeTokens;
   bottomDockHost: HTMLDivElement | null;
   segBarRef: RefObject<HTMLDivElement | null>;
@@ -965,6 +967,7 @@ function SpectrumInfiniteTab({
   const shuffleIntervalFloorRef = useRef<number>(initialIndex);
   const shuffleDirRef = useRef<1 | -1>(1);
   const syncVisualsRef = useRef<(() => void) | null>(null);
+  const wakeAnimRef = useRef<(() => void) | null>(null);
   const spectrumRootRef = useRef<HTMLDivElement | null>(null);
   const cardDeckRef = useRef<HTMLDivElement | null>(null);
   const scrollerDockRef = useRef<HTMLDivElement | null>(null);
@@ -1190,6 +1193,7 @@ function SpectrumInfiniteTab({
   useLayoutEffect(() => {
     isLightRef.current = isLight;
     syncVisualsRef.current?.();
+    wakeAnimRef.current?.();
   }, [
     virtualBookWorldIndices,
     virtualCardWorldIndices,
@@ -1202,7 +1206,9 @@ function SpectrumInfiniteTab({
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
+    let lastPaintTs = 0;
     const singleBook = books.length <= 1;
+    const minCoastingFrameMs = isLowPowerUi ? 21.5 : 0; // ~46 FPS smooth cadence on budget 120Hz GPUs in Fast mode!
 
     const applyVisualTransforms = () => {
       const pos = singleBook ? 0 : currentPosRef.current;
@@ -1438,8 +1444,17 @@ function SpectrumInfiniteTab({
     syncVisualsRef.current = applyVisualTransforms;
 
     const tick = (now: number) => {
+      // In Fast mode while coasting/springing (finger off screen), pace DOM/3D writes to ~46 FPS so 120Hz budget GPUs stay cool & fluid
+      if (minCoastingFrameMs > 0 && !dragRef.current.active && now - lastPaintTs < minCoastingFrameMs) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      lastPaintTs = now;
+
       const dtSec = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
+
+      let isCompletelySettled = false;
 
       if (singleBook) {
         currentPosRef.current = 0;
@@ -1447,6 +1462,7 @@ function SpectrumInfiniteTab({
         dragTargetPosRef.current = 0;
         velocityRef.current = 0;
         isCoastingRef.current = false;
+        isCompletelySettled = true;
       } else if (dragRef.current.active) {
         const alpha = 1 - Math.exp(-dtSec * 46);
         currentPosRef.current += (dragTargetPosRef.current - currentPosRef.current) * alpha;
@@ -1469,6 +1485,7 @@ function SpectrumInfiniteTab({
         if (Math.abs(xDiff) < 0.0006 && Math.abs(velocityRef.current) < 0.004) {
           currentPosRef.current = targetPosRef.current;
           velocityRef.current = 0;
+          isCompletelySettled = true;
         } else {
           const expTerm = Math.exp(-omega * dtSec);
           const temp = (velocityRef.current + omega * xDiff) * dtSec;
@@ -1506,16 +1523,34 @@ function SpectrumInfiniteTab({
       }
 
       applyVisualTransforms();
+
+      // Sleep at 0 FPS once completely settled at target; wake instantly on any touch, click, or wheel event!
+      if (isCompletelySettled) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(tick);
     };
 
+    const wakeLoop = () => {
+      if (rafId === 0) {
+        lastTs = performance.now();
+        lastPaintTs = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    wakeAnimRef.current = wakeLoop;
+
     applyVisualTransforms();
-    rafId = window.requestAnimationFrame(tick);
+    wakeLoop();
     return () => {
       syncVisualsRef.current = null;
-      window.cancelAnimationFrame(rafId);
+      wakeAnimRef.current = null;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
     };
-  }, [books.length, isMobile, slotY, mobileBookScale, mobileWidthFactor]);
+  }, [books.length, isMobile, isLowPowerUi, slotY, mobileBookScale, mobileWidthFactor]);
 
   const resolveTappedBookWorld = (
     targetEl: HTMLElement | null,
@@ -1602,6 +1637,7 @@ function SpectrumInfiniteTab({
       movedPx: 0,
       samples: [{ t: now, pos: currentPosRef.current }]
     };
+    wakeAnimRef.current?.();
   };
 
   const moveScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
@@ -1635,6 +1671,7 @@ function SpectrumInfiniteTab({
     if (st.samples.length > 8) st.samples.shift();
     st.lastX = e.clientX;
     st.lastTime = now;
+    wakeAnimRef.current?.();
   };
 
   const endScrubPointer = (e: PointerEvent<HTMLDivElement>) => {
@@ -1642,6 +1679,7 @@ function SpectrumInfiniteTab({
     if (!st.active || st.pointerId !== e.pointerId) return;
     st.active = false;
     st.pointerId = -1;
+    wakeAnimRef.current?.();
 
     const now = e.timeStamp;
     const totalDx = e.clientX - st.startX;
@@ -1727,16 +1765,19 @@ function SpectrumInfiniteTab({
       isCoastingRef.current = false;
       velocityRef.current = 0;
       targetPosRef.current = Math.round(targetPosRef.current) + (raw > 0 ? 1 : -1);
+      wakeAnimRef.current?.();
       return;
     }
 
     const deltaBooks = Math.max(-3.5, Math.min(3.5, raw / 75));
     targetPosRef.current = Math.round((targetPosRef.current + deltaBooks) * 4) / 4;
+    wakeAnimRef.current?.();
     if (wheelSnapTimerRef.current !== undefined) {
       window.clearTimeout(wheelSnapTimerRef.current);
     }
     wheelSnapTimerRef.current = window.setTimeout(() => {
       targetPosRef.current = Math.round(targetPosRef.current);
+      wakeAnimRef.current?.();
     }, 110);
   };
 
@@ -1988,6 +2029,7 @@ function SpectrumInfiniteTab({
                       isCoastingRef.current = false;
                       velocityRef.current = 0;
                       targetPosRef.current = worldIdx;
+                      wakeAnimRef.current?.();
                     }}
                     style={{
                       position: 'absolute',
@@ -2330,7 +2372,9 @@ function SpectrumInfiniteTab({
               cursor: books.length > 1 ? 'ew-resize' : 'default',
               userSelect: 'none',
               zIndex: 40,
-              filter: isLight
+              filter: isLowPowerUi
+                ? undefined
+                : isLight
                 ? 'drop-shadow(0 8px 18px rgba(44, 32, 20, 0.12))'
                 : 'drop-shadow(0 10px 22px rgba(0, 0, 0, 0.46))'
             }}
@@ -2946,6 +2990,7 @@ export function ReadingRoomView({
   isLight,
   isMobile,
   isFestive = false,
+  isLowPowerUi = false,
   initialFocus = null,
   onConsumeInitialFocus,
   streakStats,
@@ -2972,6 +3017,7 @@ export function ReadingRoomView({
   isLight: boolean;
   isMobile: boolean;
   isFestive?: boolean;
+  isLowPowerUi?: boolean;
   initialFocus?: ReadingRoomFocusTarget | null;
   onConsumeInitialFocus?: () => void;
   streakStats?: ReadingStreakStats;
@@ -3683,7 +3729,7 @@ export function ReadingRoomView({
               return (
                 <div
                   key={book.id}
-                  className="hig-card-press"
+                  className="hig-card-press hig-cv-card"
                   style={{
                     background: cardBg,
                     border: cardBorder,
@@ -3719,8 +3765,10 @@ export function ReadingRoomView({
                           height: isMobile ? 164 : 204,
                           borderRadius: '3px 7px 7px 3px',
                           background: spineColor,
-                          boxShadow: `-5px 10px 20px rgba(0,0,0,0.38), ${pageEdgePx}px 3px 0 #f2e9d8, ${pageEdgePx + 1}px 4px 9px rgba(0,0,0,0.28)`,
-                          transform: 'perspective(800px) rotateY(-13deg)',
+                          boxShadow: isLowPowerUi
+                            ? `0 6px 14px rgba(0,0,0,0.32), ${Math.min(8, pageEdgePx)}px 2px 0 #f2e9d8`
+                            : `-5px 10px 20px rgba(0,0,0,0.38), ${pageEdgePx}px 3px 0 #f2e9d8, ${pageEdgePx + 1}px 4px 9px rgba(0,0,0,0.28)`,
+                          transform: isLowPowerUi ? undefined : 'perspective(800px) rotateY(-13deg)',
                           overflow: 'hidden'
                         }}
                       >
@@ -3995,6 +4043,7 @@ export function ReadingRoomView({
             viewportWidth={viewportSize.w}
             viewportHeight={viewportSize.h}
             isFestive={isFestive}
+            isLowPowerUi={isLowPowerUi}
             hig={hig}
             bottomDockHost={bottomDockHost}
             segBarRef={segBarRef}
@@ -4051,6 +4100,7 @@ export function ReadingRoomView({
                   return (
                     <div
                       key={entry.id}
+                      className="hig-cv-saved-card"
                       style={{
                         background: cardBg,
                         border: cardBorder,

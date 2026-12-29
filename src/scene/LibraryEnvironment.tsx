@@ -542,14 +542,23 @@ export const CameraController = React.memo(function CameraController({
       const camZ = 9.0;
       const selAlpha = 1 - Math.exp(-6.0 * dt);
 
-      camera.position.x = THREE.MathUtils.lerp(camera.position.x, camX, selAlpha);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, selAlpha);
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, camZ, selAlpha);
-
       SCRATCH_VEC_A.set(0, camY, 0);
-      dummyRef.current.position.copy(camera.position);
-      dummyRef.current.lookAt(SCRATCH_VEC_A);
-      camera.quaternion.slerp(dummyRef.current.quaternion, selAlpha);
+      if (
+        Math.abs(camera.position.x - camX) < 0.003 &&
+        Math.abs(camera.position.y - camY) < 0.003 &&
+        Math.abs(camera.position.z - camZ) < 0.003
+      ) {
+        camera.position.set(camX, camY, camZ);
+        camera.lookAt(SCRATCH_VEC_A);
+      } else {
+        camera.position.x = THREE.MathUtils.lerp(camera.position.x, camX, selAlpha);
+        camera.position.y = THREE.MathUtils.lerp(camera.position.y, camY, selAlpha);
+        camera.position.z = THREE.MathUtils.lerp(camera.position.z, camZ, selAlpha);
+
+        dummyRef.current.position.copy(camera.position);
+        dummyRef.current.lookAt(SCRATCH_VEC_A);
+        camera.quaternion.slerp(dummyRef.current.quaternion, selAlpha);
+      }
 
       if (controlsRef.current) {
         controlsRef.current.target.lerp(SCRATCH_VEC_A, selAlpha);
@@ -1056,7 +1065,8 @@ export const DarkFocusCurtain = React.memo(function DarkFocusCurtain({
     state.gl.getDrawingBufferSize(CURTAIN_DRAW_SIZE);
     const pyramid = bokehPyramidRef.current;
 
-    // Phase-locked 1:1 capture while the camera glides into/out of Spotlight, freezing to 0.00ms/frame once settled!
+    // Phase-locked 1:1 capture while the camera glides into/out of Spotlight (already paced to 40fps & 272px 2-pass in Fast mode -> zero double-vision ghosting!),
+    // freezing to 0.00ms/frame and culling the entire 3D bookcase once settled!
     const camMoved =
       state.camera.position.distanceToSquared(lastCapturedCamPos.current) > 0.000015;
     const themeMoved = Math.abs(tp - lastCapturedTheme.current) > 0.003;
@@ -2565,6 +2575,7 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
 }) {
   const assets = useMemo(() => getSharedWoodAssets(), []);
   const floorAssets = useMemo(() => getSharedFloorAssets(), []);
+  const isLowTier = quality?.tier === 'low';
   const useClearcoat = quality?.usePhysicalClearcoat ?? false;
   const shadowsEnabled = quality?.shadowsEnabled ?? true;
 
@@ -2585,13 +2596,17 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
     return new THREE.MeshStandardMaterial({
       color: DARK_WOOD_TINT.clone(),
       map: assets.woodMap,
-      bumpMap: assets.woodBump,
-      bumpScale: 0.026,
-      roughnessMap: assets.woodRoughness,
-      roughness: 0.39,
+      ...(isLowTier
+        ? {}
+        : {
+            bumpMap: assets.woodBump,
+            bumpScale: 0.026,
+            roughnessMap: assets.woodRoughness
+          }),
+      roughness: 0.42,
       metalness: 0.03
     });
-  }, [assets, useClearcoat]);
+  }, [assets, useClearcoat, isLowTier]);
 
   const sideWoodMaterial = useMemo(() => {
     if (useClearcoat) {
@@ -2610,24 +2625,27 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
     return new THREE.MeshStandardMaterial({
       color: DARK_WOOD_TINT.clone(),
       map: assets.sideWoodMap,
-      bumpMap: assets.sideWoodBump,
-      bumpScale: 0.026,
-      roughnessMap: assets.sideWoodRoughness,
-      roughness: 0.41,
+      ...(isLowTier
+        ? {}
+        : {
+            bumpMap: assets.sideWoodBump,
+            bumpScale: 0.026,
+            roughnessMap: assets.sideWoodRoughness
+          }),
+      roughness: 0.43,
       metalness: 0.03
     });
-  }, [assets, useClearcoat]);
+  }, [assets, useClearcoat, isLowTier]);
 
   const backMaterial = useMemo(() => {
     return new THREE.MeshStandardMaterial({
       color: DARK_BACK_TINT.clone(),
       map: assets.backMap,
-      bumpMap: assets.backBump,
-      bumpScale: 0.030,
+      ...(isLowTier ? {} : { bumpMap: assets.backBump, bumpScale: 0.030 }),
       roughness: 0.64,
       metalness: 0.01
     });
-  }, [assets]);
+  }, [assets, isLowTier]);
 
   const trimMaterial = useMemo(() => {
     if (useClearcoat) {
@@ -2645,12 +2663,11 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
     return new THREE.MeshStandardMaterial({
       color: DARK_TRIM_ACCENT.clone(),
       map: assets.woodMap,
-      bumpMap: assets.woodBump,
-      bumpScale: 0.018,
-      roughness: 0.30,
+      ...(isLowTier ? {} : { bumpMap: assets.woodBump, bumpScale: 0.018 }),
+      roughness: 0.32,
       metalness: 0.08
     });
-  }, [assets, useClearcoat]);
+  }, [assets, useClearcoat, isLowTier]);
 
   const bayAoMaterial = useMemo(() => {
     return new THREE.MeshBasicMaterial({
@@ -2667,15 +2684,19 @@ export const ArchitecturalBookcase = React.memo(function ArchitecturalBookcase({
   const floorMaterial = useMemo(() => {
     return new THREE.MeshStandardMaterial({
       map: floorAssets.floorMap,
-      bumpMap: floorAssets.floorBump,
-      bumpScale: 0.024,
-      roughnessMap: floorAssets.floorRoughness,
+      ...(isLowTier
+        ? {}
+        : {
+            bumpMap: floorAssets.floorBump,
+            bumpScale: 0.024,
+            roughnessMap: floorAssets.floorRoughness
+          }),
       alphaMap: floorAssets.floorAlphaMask,
       transparent: true,
-      roughness: 0.48,
+      roughness: 0.50,
       metalness: 0.02
     });
-  }, [floorAssets]);
+  }, [floorAssets, isLowTier]);
 
   const plinthShadowMaterial = useMemo(() => {
     return new THREE.MeshBasicMaterial({

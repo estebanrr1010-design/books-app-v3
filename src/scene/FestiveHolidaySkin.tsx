@@ -965,25 +965,27 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
       }
     }
 
-    // 2. Gentle drifting 3D snowflakes
+    // 2. Gentle drifting 3D snowflakes (skipped entirely when snowCount === 0 in Fast mode!)
     const sp = snowParticlesRef.current;
-    const posArr = sp.positions;
-    const spanY = sp.yMax - sp.yMin;
-    for (let i = 0; i < sp.count; i++) {
-      const idx = i * 3;
-      let ny = posArr[idx + 1] - sp.speeds[i] * dt;
-      let nx = posArr[idx] + Math.sin(t * 0.55 + sp.swaySeeds[i]) * 0.16 * dt;
+    if (sp.count > 0) {
+      const posArr = sp.positions;
+      const spanY = sp.yMax - sp.yMin;
+      for (let i = 0; i < sp.count; i++) {
+        const idx = i * 3;
+        let ny = posArr[idx + 1] - sp.speeds[i] * dt;
+        let nx = posArr[idx] + Math.sin(t * 0.55 + sp.swaySeeds[i]) * 0.16 * dt;
 
-      if (ny < sp.yMin) {
-        ny += spanY;
+        if (ny < sp.yMin) {
+          ny += spanY;
+        }
+        if (nx > 9.2) nx = -9.2;
+        else if (nx < -9.2) nx = 9.2;
+
+        posArr[idx] = nx;
+        posArr[idx + 1] = ny;
       }
-      if (nx > 9.2) nx = -9.2;
-      else if (nx < -9.2) nx = 9.2;
-
-      posArr[idx] = nx;
-      posArr[idx + 1] = ny;
+      sp.geom.attributes.position.needsUpdate = true;
     }
-    sp.geom.attributes.position.needsUpdate = true;
   });
 
   return (
@@ -1088,14 +1090,16 @@ export const FestiveHolidaySkin = React.memo(function FestiveHolidaySkin({
         />
       ))}
 
-      {/* Gentle Falling 3D Snowflakes */}
-      <points
-        userData={{ isFallingSnow: true }}
-        geometry={snowParticles.geom}
-        material={skinAssets.fallingSnowMat}
-        frustumCulled={false}
-        raycast={NOOP_FESTIVE_RAYCAST}
-      />
+      {/* Gentle Falling 3D Snowflakes (omitted in Fast mode so shelf can sleep at 0 FPS when idle) */}
+      {snowParticles.count > 0 && (
+        <points
+          userData={{ isFallingSnow: true }}
+          geometry={snowParticles.geom}
+          material={skinAssets.fallingSnowMat}
+          frustumCulled={false}
+          raycast={NOOP_FESTIVE_RAYCAST}
+        />
+      )}
     </group>
   );
 });

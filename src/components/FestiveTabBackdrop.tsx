@@ -59,9 +59,10 @@ export const FestiveTabBackdrop = React.memo(function FestiveTabBackdrop({
         }
       `}</style>
 
-      {/* Whisper-soft drifting background snowflakes (100% pointer-events: none) */}
+      {/* Whisper-soft drifting background snowflakes (100% pointer-events: none; hidden in Fast mode) */}
       <div
         aria-hidden="true"
+        className="festive-tab-snow-layer"
         style={{
           position: 'fixed',
           inset: 0,

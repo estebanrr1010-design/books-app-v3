@@ -82,6 +82,7 @@ import {
 } from './scene/festiveSkinUtils';
 import {
   AdaptivePerformanceGovernor,
+  FastModeFrameDirector,
   detectHardwareQualityTier,
   getQualityProfile,
   loadGraphicsPreference,
@@ -199,7 +200,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.6';
+const APP_BUILD_VERSION = 'v3.6.7';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -5898,6 +5899,7 @@ function MainShelfApp() {
           isLight={isLight}
           isMobile={isMobile}
           isFestive={isFestiveSkin}
+          isLowPowerUi={effectiveQualityTier === 'low'}
           initialFocus={roomInitialFocus}
           onConsumeInitialFocus={() => setRoomInitialFocus(null)}
           onScrollCompactChange={setIsNavCompact}
@@ -9443,7 +9445,9 @@ function MainShelfApp() {
             !isAccountModalOpen &&
             !bookReminderModalState.open &&
             settingsPopup === null
-              ? 'always'
+              ? effectiveQualityTier === 'low'
+                ? 'demand'
+                : 'always'
               : 'never'
           }
           dpr={qualityProfile.initialDpr}
@@ -9545,6 +9549,33 @@ function MainShelfApp() {
             fastDismiss={isDeletingBook || isTableActive}
             softDim={true}
             quality={qualityProfile}
+            themeProgressRef={themeProgressRef}
+          />
+
+          <FastModeFrameDirector
+            enabled={
+              effectiveQualityTier === 'low' &&
+              activeTab === 'shelf' &&
+              !isDocHidden &&
+              !isModalOpen &&
+              modalEditingBook === null &&
+              !isAccountModalOpen &&
+              !bookReminderModalState.open &&
+              settingsPopup === null
+            }
+            activityKey={`${activeShelfId}:${books.length}:${theme}:${lampMood}:${lampPullSignal}:${selectedId ?? 'n'}:${isFlipped ? 1 : 0}:${isBookOpen ? 1 : 0}:${openPageIndex}:${pageTurnSignal}:${isBrowseMode ? browseFloat.toFixed(3) : 'nb'}:${effectiveHoveredId ?? 'nh'}:${highlightedBookId ?? 'nhl'}:${hoveredPlacement ? `${hoveredPlacement.row}-${hoveredPlacement.slot}` : 'np'}:${isFestiveSkin ? 'f' : 's'}:${tableStage}:${sameDayIsoPhase}`}
+            isMotionScene={
+              isLoading ||
+              isDeletingBook ||
+              isHoldingPlacingBook ||
+              isOnboardingOpen ||
+              isWelcomeRitualActive ||
+              (isSameDayIsoActive && sameDayIsoPhase === 'gliding-in') ||
+              (isTableActive &&
+                !isTableMinimized &&
+                (tableStage === 'flying-to-table' || tableStage === 'flying-to-shelf'))
+            }
+            isAmbientScene={(isTableActive && !isTableMinimized) || isIdle}
             themeProgressRef={themeProgressRef}
           />
           <group userData={{ isMainShelfGroup: true }}>
@@ -9651,6 +9682,7 @@ function MainShelfApp() {
                   sceneInteractionRef={sceneInteractionRef}
                   keepShelfVisibleOnSelect={true}
                   shadowsEnabled={qualityProfile.shadowsEnabled}
+                  isLowQuality={effectiveQualityTier === 'low'}
                   livePosesRef={liveBookPosesRef}
                   placementMode={placementMode}
                   ghostNormPos={ghostNormPos}

@@ -393,7 +393,7 @@ export function ShelvesView({
             return (
               <div
                 key={sid}
-                className={isRenaming ? undefined : 'hig-card-press'}
+                className={isRenaming ? 'hig-cv-shelf-card' : 'hig-card-press hig-cv-shelf-card'}
                 onClick={() => {
                   if (isRenaming || isConfirmingDelete) return;
                   audioManager.playDeepSoftWhoosh();

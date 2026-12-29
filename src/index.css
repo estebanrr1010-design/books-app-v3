@@ -353,7 +353,8 @@ select.hig-select-light {
   --lg-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque with convex gloss */
+/* Low-tier GPUs (adaptive quality = Fast) & Reduce Transparency → frosted, near-opaque with convex gloss
+   and zero offscreen blur, mask-composite, snow-drift, or universal DOM transition overhead across ALL tabs! */
 :root[data-lg-low='1'],
 :root[data-lg-reduce-transparency='1'] {
   --lg-backdrop: none;
@@ -370,6 +371,75 @@ select.hig-select-light {
     var(--lg-glass-solid);
   --lg-glass-clear: var(--lg-glass-solid);
   --lg-glass-thick: var(--lg-glass-solid);
+}
+
+:root[data-lg-low='1'] .lg-fresnel::after,
+:root[data-lg-low='1'] .lg-glass-btn::after,
+:root[data-lg-reduce-transparency='1'] .lg-fresnel::after,
+:root[data-lg-reduce-transparency='1'] .lg-glass-btn::after {
+  display: none !important;
+}
+
+:root[data-lg-low='1'] .lg-scroll-edge,
+:root[data-lg-reduce-transparency='1'] .lg-scroll-edge {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+  background-color: transparent !important;
+  background-image: linear-gradient(
+    180deg,
+    #0e0b09 0%,
+    rgba(14, 11, 9, 0.90) 46%,
+    rgba(14, 11, 9, 0) 100%
+  );
+}
+
+:root[data-lg-low='1'][data-lg-theme='light'] .lg-scroll-edge,
+:root[data-lg-reduce-transparency='1'][data-lg-theme='light'] .lg-scroll-edge {
+  background-image: linear-gradient(
+    180deg,
+    #f5f1ea 0%,
+    rgba(245, 241, 234, 0.92) 46%,
+    rgba(245, 241, 234, 0) 100%
+  );
+}
+
+:root[data-lg-low='1'] .festive-tab-snow-layer {
+  display: none !important;
+}
+
+:root[data-lg-low='1'] .hig-tab-page div:not(.hig-tab-backdrop-layer),
+:root[data-lg-low='1'] .hig-tab-page section,
+:root[data-lg-low='1'] .hig-tab-page article,
+:root[data-lg-low='1'] .hig-tab-page header,
+:root[data-lg-low='1'] .hig-tab-page h1,
+:root[data-lg-low='1'] .hig-tab-page h2,
+:root[data-lg-low='1'] .hig-tab-page h3,
+:root[data-lg-low='1'] .hig-tab-page p,
+:root[data-lg-low='1'] .hig-tab-page span:not(.lg-droplet):not(.kinetic-digit):not(.hig-switch-knob),
+:root[data-lg-low='1'] .hig-tab-page input,
+:root[data-lg-low='1'] .hig-tab-page select,
+:root[data-lg-low='1'] .hig-tab-page textarea,
+:root[data-lg-low='1'] .hig-tab-page svg,
+:root[data-lg-low='1'] .hig-tab-page path {
+  transition: none !important;
+}
+
+/* Native offscreen layout & paint skipping for long Covers, Saved & Shelves lists */
+.hig-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 290px;
+}
+
+.hig-cv-saved-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+.hig-cv-shelf-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 215px;
 }
 
 /* Increase Contrast → crisp borders & stronger separation */

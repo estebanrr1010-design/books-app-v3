@@ -147,7 +147,8 @@ function computeGentleCaptureSizes(
 ): { w0: number; h0: number; w1: number; h1: number } {
   const aspect = Math.max(0.25, Math.min(4.0, cssWidth / Math.max(1, cssHeight)));
   // High: ~640px long edge (~0.75x CSS on 852pt iPhone) -> crisp zero-blockiness capture with tiny fill cost!
-  const maxDim = tier === 'high' ? 640 : tier === 'balanced' ? 512 : 384;
+  // Low (Fast): ~272px long edge -> ultra-light FBO tile footprint on budget PowerVR/Mali GPUs while smooth-sampled!
+  const maxDim = tier === 'high' ? 640 : tier === 'balanced' ? 512 : 272;
   let w0: number;
   let h0: number;
   if (aspect >= 1) {
@@ -263,8 +264,13 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
     gl.clear();
     gl.render(scene, camera);
 
-    if (lensRadius2 <= 0.002) {
-      // Fast 2-pass gentle defocus (Shelf Spotlight)
+    if (tier === 'low' || lensRadius2 <= 0.002) {
+      // Fast 2-pass gentle defocus (Shelf Spotlight, AND single-disk merged radius for 'low' Fast mode so PowerVR/Mali never runs 4 FBO ping-pong passes!)
+      const effectiveFastRadius =
+        tier === 'low' && lensRadius2 > 0.002
+          ? Math.min(2.35, lensRadius1 + lensRadius2 * 0.42 + lensRadius3 * 0.16)
+          : lensRadius1;
+
       quadMesh.material = prefilterMat;
       prefilterMat.uniforms.uInputTex.value = sceneRT.texture;
       prefilterMat.uniforms.uTexelSize.value.set(1 / sceneRT.width, 1 / sceneRT.height);
@@ -274,7 +280,7 @@ export function createOpticalBokehPyramid(initialTier: QualityTier = 'high'): Op
       quadMesh.material = lensDefocusMat;
       lensDefocusMat.uniforms.uInputTex.value = soft1RT.texture;
       lensDefocusMat.uniforms.uTexelSize.value.set(1 / soft1RT.width, 1 / soft1RT.height);
-      lensDefocusMat.uniforms.uRadius.value = lensRadius1;
+      lensDefocusMat.uniforms.uRadius.value = effectiveFastRadius;
       gl.setRenderTarget(soft2RT);
       gl.render(passScene, orthoCam);
     } else if (lensRadius3 <= 0.002) {

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { BookPageEntry, SavedBook } from '../db';
 import {
@@ -188,6 +188,7 @@ export interface BookMeshProps {
   sceneInteractionRef?: React.MutableRefObject<SceneBookInteractionState>;
   keepShelfVisibleOnSelect?: boolean;
   shadowsEnabled?: boolean;
+  isLowQuality?: boolean;
   livePosesRef?: React.MutableRefObject<Map<number, LiveBookPose>>;
   placementMode: 'glide' | 'dpad';
   ghostNormPos: { x: number; y: number } | null;
@@ -224,6 +225,7 @@ export const BookMesh = React.memo(function BookMesh({
   sceneInteractionRef,
   keepShelfVisibleOnSelect = false,
   shadowsEnabled = true,
+  isLowQuality = false,
   livePosesRef,
   placementMode,
   ghostNormPos,
@@ -233,6 +235,7 @@ export const BookMesh = React.memo(function BookMesh({
   onSelect,
   onTurnOpenPage
 }: BookMeshProps) {
+  const invalidate = useThree((s) => s.invalidate);
   const groupRef = useRef<THREE.Group>(null!);
   const hitMeshRef = useRef<THREE.Mesh>(null!);
   const closedBodyRef = useRef<THREE.Group>(null!);
@@ -336,16 +339,17 @@ export const BookMesh = React.memo(function BookMesh({
   const materialBundle = useMemo(() => {
     const ownedTextures: THREE.Texture[] = [];
     const sharedPages = getSharedPageTextures();
-    const clothBump = getSharedClothBumpTexture();
-    const leatherBump = getSharedLeatherBumpTexture();
-    const paperBump = getSharedPaperGrainBumpTexture();
+    const clothBump = isLowQuality ? null : getSharedClothBumpTexture();
+    const leatherBump = isLowQuality ? null : getSharedLeatherBumpTexture();
+    const paperBump = isLowQuality ? null : getSharedPaperGrainBumpTexture();
 
-    const surfaceBump =
-      effectiveFinish === 'cloth'
-        ? clothBump
-        : effectiveFinish === 'leather'
-        ? leatherBump
-        : paperBump;
+    const surfaceBump = isLowQuality
+      ? null
+      : effectiveFinish === 'cloth'
+      ? clothBump
+      : effectiveFinish === 'leather'
+      ? leatherBump
+      : paperBump;
 
     const surfaceBumpScale =
       effectiveFinish === 'cloth'
@@ -367,8 +371,7 @@ export const BookMesh = React.memo(function BookMesh({
 
     const topBottomPageMat = new THREE.MeshStandardMaterial({
       map: sharedPages.topBottomMap,
-      bumpMap: sharedPages.topBottomBump,
-      bumpScale: 0.028,
+      ...(isLowQuality ? {} : { bumpMap: sharedPages.topBottomBump, bumpScale: 0.028 }),
       roughness: 0.86,
       color: '#fcf7ec',
       transparent: false,
@@ -377,8 +380,7 @@ export const BookMesh = React.memo(function BookMesh({
 
     const foreEdgePageMat = new THREE.MeshStandardMaterial({
       map: sharedPages.foreEdgeMap,
-      bumpMap: sharedPages.foreEdgeBump,
-      bumpScale: 0.028,
+      ...(isLowQuality ? {} : { bumpMap: sharedPages.foreEdgeBump, bumpScale: 0.028 }),
       roughness: 0.86,
       color: '#fcf7ec',
       transparent: false,
@@ -392,8 +394,7 @@ export const BookMesh = React.memo(function BookMesh({
       spineMat = new THREE.MeshStandardMaterial({
         map: cachedSpineTex || getSharedNeutralCoverPlaceholder(),
         color: cachedSpineTex ? '#ffffff' : activeBaseColor,
-        bumpMap: surfaceBump,
-        bumpScale: surfaceBumpScale * 0.6,
+        ...(surfaceBump ? { bumpMap: surfaceBump, bumpScale: surfaceBumpScale * 0.6 } : {}),
         metalness: 0.03,
         roughness: Math.max(0.42, bindingRoughness * 0.85),
         transparent: false,
@@ -410,10 +411,14 @@ export const BookMesh = React.memo(function BookMesh({
       );
       spineMat = new THREE.MeshStandardMaterial({
         map: spinePBR.map,
-        metalnessMap: spinePBR.metalnessMap,
-        bumpMap: spinePBR.bumpMap,
-        bumpScale: 0.018,
-        metalness: 0.85,
+        ...(isLowQuality
+          ? { metalness: 0.14 }
+          : {
+              metalnessMap: spinePBR.metalnessMap,
+              bumpMap: spinePBR.bumpMap,
+              bumpScale: 0.018,
+              metalness: 0.85
+            }),
         roughness: Math.min(0.58, bindingRoughness),
         transparent: false,
         depthWrite: true
@@ -433,8 +438,7 @@ export const BookMesh = React.memo(function BookMesh({
     const backCoverMat = new THREE.MeshStandardMaterial({
       map: backTex,
       color: '#ffffff',
-      bumpMap: surfaceBump,
-      bumpScale: surfaceBumpScale,
+      ...(surfaceBump ? { bumpMap: surfaceBump, bumpScale: surfaceBumpScale } : {}),
       roughness: bindingRoughness,
       metalness: 0.03,
       transparent: false,
@@ -481,8 +485,12 @@ export const BookMesh = React.memo(function BookMesh({
     const frontMat = new THREE.MeshStandardMaterial({
       map: initialFrontTex,
       color: initialFrontColor,
-      bumpMap: effectiveFinish === 'leather' ? leatherBump : paperBump,
-      bumpScale: effectiveFinish === 'leather' ? 0.016 : 0.004,
+      ...(isLowQuality
+        ? {}
+        : {
+            bumpMap: effectiveFinish === 'leather' ? leatherBump : paperBump,
+            bumpScale: effectiveFinish === 'leather' ? 0.016 : 0.004
+          }),
       roughness: effectiveFinish === 'matte' ? 0.66 : 0.40,
       metalness: 0.01,
       transparent: false,
@@ -491,8 +499,7 @@ export const BookMesh = React.memo(function BookMesh({
 
     const jacketTrimMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(activeBaseColor).multiplyScalar(0.76),
-      bumpMap: surfaceBump,
-      bumpScale: surfaceBumpScale,
+      ...(surfaceBump ? { bumpMap: surfaceBump, bumpScale: surfaceBumpScale } : {}),
       roughness: bindingRoughness,
       metalness: 0.04,
       side: THREE.DoubleSide,
@@ -502,8 +509,7 @@ export const BookMesh = React.memo(function BookMesh({
 
     const endpaperMat = new THREE.MeshStandardMaterial({
       color: '#f5efe0',
-      bumpMap: paperBump,
-      bumpScale: 0.006,
+      ...(paperBump ? { bumpMap: paperBump, bumpScale: 0.006 } : {}),
       roughness: 0.88,
       side: THREE.DoubleSide,
       transparent: false,
@@ -565,7 +571,8 @@ export const BookMesh = React.memo(function BookMesh({
     thickness,
     isHardcover,
     effectiveFinish,
-    foilStyle
+    foilStyle,
+    isLowQuality
   ]);
 
   // StrictMode-safe async texture loader for photographed spineUrl (re-runs cleanly on StrictMode remount & shelf switch!)
@@ -599,13 +606,14 @@ export const BookMesh = React.memo(function BookMesh({
         materialBundle.spineMat.color.set('#ffffff');
         materialBundle.spineMat.map = tex;
         materialBundle.spineMat.needsUpdate = true;
+        invalidate();
       }
     };
     img.src = book.spineUrl;
     return () => {
       alive = false;
     };
-  }, [book.spineUrl, materialBundle]);
+  }, [book.spineUrl, materialBundle, invalidate]);
 
   // StrictMode-safe async HD texture loader with multi-CDN ISBN fallback cascade for book coverUrl / coverDataUrl
   useEffect(() => {
@@ -670,6 +678,7 @@ export const BookMesh = React.memo(function BookMesh({
         materialBundle.frontMat.color.set('#ffffff');
         materialBundle.frontMat.map = fb;
         materialBundle.frontMat.needsUpdate = true;
+        invalidate();
       }
     };
 
@@ -696,6 +705,7 @@ export const BookMesh = React.memo(function BookMesh({
         materialBundle.frontMat.color.set('#ffffff');
         materialBundle.frontMat.map = tex;
         materialBundle.frontMat.needsUpdate = true;
+        invalidate();
       }
     };
 
@@ -765,7 +775,8 @@ export const BookMesh = React.memo(function BookMesh({
     book.coverDataUrl,
     activeBaseColor,
     foilStyle,
-    materialBundle
+    materialBundle,
+    invalidate
   ]);
 
   // Dispose only replaced previous materialBundles (never dispose the currently mounted bundle during StrictMode double-effect!)
@@ -971,6 +982,9 @@ export const BookMesh = React.memo(function BookMesh({
       return;
     }
     settledShelfKeyRef.current = '';
+    if (!groupRef.current.matrixAutoUpdate) {
+      groupRef.current.matrixAutoUpdate = true;
+    }
 
     const dt = Math.min(delta, 0.05);
 
@@ -1102,11 +1116,19 @@ export const BookMesh = React.memo(function BookMesh({
       const posAlpha = 1 - Math.exp(-7.2 * dt);
       groupRef.current.position.lerp(SCRATCH_TARGET, posAlpha);
       groupRef.current.scale.lerp(SCRATCH_SCALE, posAlpha);
+      if (groupRef.current.position.distanceToSquared(SCRATCH_TARGET) < 0.000001) {
+        groupRef.current.position.copy(SCRATCH_TARGET);
+        groupRef.current.scale.copy(SCRATCH_SCALE);
+      }
 
       if (!isDraggingInspect.current) {
         const springBack = 1 - Math.exp(-8.5 * dt);
         inspectRot.current.x = THREE.MathUtils.lerp(inspectRot.current.x, 0, springBack);
         inspectRot.current.y = THREE.MathUtils.lerp(inspectRot.current.y, 0, springBack);
+        if (Math.abs(inspectRot.current.x) < 0.0005 && Math.abs(inspectRot.current.y) < 0.0005) {
+          inspectRot.current.x = 0;
+          inspectRot.current.y = 0;
+        }
       }
 
       const baseRotY = isBookOpen
@@ -1124,6 +1146,13 @@ export const BookMesh = React.memo(function BookMesh({
       groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, finalRotX, rotAlpha);
       groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, finalRotY, rotAlpha);
       groupRef.current.rotation.z = THREE.MathUtils.lerp(groupRef.current.rotation.z, finalRotZ, rotAlpha);
+      if (
+        Math.abs(groupRef.current.rotation.x - finalRotX) < 0.0008 &&
+        Math.abs(groupRef.current.rotation.y - finalRotY) < 0.0008 &&
+        Math.abs(groupRef.current.rotation.z - finalRotZ) < 0.0008
+      ) {
+        groupRef.current.rotation.set(finalRotX, finalRotY, finalRotZ);
+      }
     } else {
       const maxSafeLift = Math.max(0.03, SHELF_HEIGHT_GAP - SHELF_THICKNESS - height - 0.47);
       const hoverY = isPrimaryElevated
@@ -1215,6 +1244,11 @@ export const BookMesh = React.memo(function BookMesh({
       Math.abs(groupRef.current.rotation.z - leanAngleZ) < 0.0004 &&
       Math.abs(groupRef.current.scale.x - 1) < 0.0004
     ) {
+      groupRef.current.position.set(defaultX, defaultY, 0);
+      groupRef.current.rotation.set(0, 0, leanAngleZ);
+      groupRef.current.scale.set(1, 1, 1);
+      groupRef.current.updateMatrix();
+      groupRef.current.matrixAutoUpdate = false;
       settledShelfKeyRef.current = restKey;
     }
   });

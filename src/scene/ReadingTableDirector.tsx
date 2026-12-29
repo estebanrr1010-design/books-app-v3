@@ -2068,9 +2068,9 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
       const entryBlend = smoothstepRange(0.02, 0.24, defocusAmount);
       const activeTier = quality?.tier ?? 'high';
 
-      // Phase-locked 1:1 capture while the camera is moving (0 flight parallax jitter!),
-      // and lightweight 20fps refresh once stationary at the table (0 slip since camera/table are still, 50% lower GPU load!).
-      const stationaryInterval = activeTier === 'low' ? 1 / 14 : 1 / 20;
+      // Phase-locked 1:1 capture while the camera is moving (already paced to 40fps & 272px 2-pass in Fast mode -> zero flight parallax slip!),
+      // and ultra-light 4Hz refresh once stationary at the table on Fast 'low' tier (20fps on Med/High).
+      const stationaryInterval = activeTier === 'low' ? 1 / 4 : 1 / 20;
       dofCaptureAccumRef.current += dt;
       if (isCamMoving || dofCaptureAccumRef.current >= stationaryInterval) {
         dofCaptureAccumRef.current = 0;
