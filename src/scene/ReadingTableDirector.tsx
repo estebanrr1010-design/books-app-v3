@@ -524,6 +524,7 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
   stage: ReadingTableStage;
   prewarmScene?: boolean;
   deferPrewarm?: boolean;
+  externalChoiceHighlight?: 'timer' | 'stopwatch' | null;
   totalShelves: number;
   neutralCamZ?: number;
   isFestive?: boolean;
@@ -614,6 +615,7 @@ export const ReadingTableDirector = React.memo(function ReadingTableDirector(pro
 const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   session,
   stage,
+  externalChoiceHighlight = null,
   totalShelves,
   neutralCamZ = 9.94,
   isFestive = false,
@@ -627,6 +629,7 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
 }: {
   session: ReadingTableSessionSpec | null;
   stage: ReadingTableStage;
+  externalChoiceHighlight?: 'timer' | 'stopwatch' | null;
   totalShelves: number;
   neutralCamZ?: number;
   isFestive?: boolean;
@@ -1111,20 +1114,36 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   const [hoveredChoice, setHoveredChoice] = React.useState<'timer' | 'stopwatch' | null>(null);
   const [pressedChoice, setPressedChoice] = React.useState<'timer' | 'stopwatch' | null>(null);
   const pressTimeoutRef = useRef<number | null>(null);
+  const lastChoiceTapMsRef = useRef<number>(0);
+  const onSelectModeLiveRef = useRef(onSelectMode);
+  onSelectModeLiveRef.current = onSelectMode;
 
   const activeChoiceHighlight =
-    stage === 'choosing-mode' ? pressedChoice ?? hoveredChoice : null;
+    stage === 'choosing-mode'
+      ? externalChoiceHighlight ?? pressedChoice ?? hoveredChoice
+      : null;
 
   useEffect(() => {
     if (stage !== 'choosing-mode') {
       document.body.style.cursor = 'default';
+      if (pressTimeoutRef.current !== null) {
+        window.clearTimeout(pressTimeoutRef.current);
+        pressTimeoutRef.current = null;
+      }
     }
+    setPressedChoice(null);
+    setHoveredChoice(null);
+    lastChoiceTapMsRef.current = 0;
+  }, [stage, session?.sessionId]);
+
+  useEffect(() => {
     return () => {
       if (pressTimeoutRef.current !== null) {
         window.clearTimeout(pressTimeoutRef.current);
+        pressTimeoutRef.current = null;
       }
     };
-  }, [stage]);
+  }, []);
 
   const activeBook = session?.book ?? null;
   const bindingOverride = labSettings?.bindingOverride ?? 'auto';
@@ -1517,17 +1536,26 @@ const ReadingTableActiveScene = React.memo(function ReadingTableActiveScene({
   }, [activeChoiceHighlight]);
 
   const triggerChoiceSelection = (mode: ChronometerMode) => {
-    if (stage !== 'choosing-mode' || pressedChoice !== null) return;
+    if (stage !== 'choosing-mode') return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Non-deadlocking 250ms debounce (can NEVER permanently lock out choices if a timer is cancelled!)
+    if (nowMs - lastChoiceTapMsRef.current < 250) return;
+    lastChoiceTapMsRef.current = nowMs;
+
     setPressedChoice(mode);
     setHoveredChoice(null);
     audioManager.playButtonHum();
     document.body.style.cursor = 'default';
 
+    if (pressTimeoutRef.current !== null) {
+      window.clearTimeout(pressTimeoutRef.current);
+    }
     pressTimeoutRef.current = window.setTimeout(() => {
+      pressTimeoutRef.current = null;
       setPressedChoice(null);
       audioManager.playPageTurn();
-      onSelectMode(mode);
-    }, 170);
+      onSelectModeLiveRef.current(mode);
+    }, 115);
   };
 
   const stageElapsedRef = useRef(0);

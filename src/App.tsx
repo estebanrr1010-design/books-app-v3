@@ -204,7 +204,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.8';
+const APP_BUILD_VERSION = 'v3.6.9';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -2090,8 +2090,15 @@ function MainShelfApp() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [repositionModalBook, setRepositionModalBook] = useState<SavedBook | null>(null);
+  const [overlayChoiceHighlight, setOverlayChoiceHighlight] = useState<ChronometerMode | null>(null);
   const [editingBook, setEditingBook] = useState<SavedBook | null>(null);
   const [hoveredPlacement, setHoveredPlacement] = useState<{ row: number; slot: number } | null>(null);
+
+  useEffect(() => {
+    if (tableStage !== 'choosing-mode') {
+      setOverlayChoiceHighlight(null);
+    }
+  }, [tableStage]);
 
   const isTimerAlarmRinging = useSyncExternalStore(
     audioManager.subscribeTimerAlarm,
@@ -4486,10 +4493,9 @@ function MainShelfApp() {
     chronoMode === 'timer' && isPickingTimerDuration ? timerGoalSeconds : displayChronoSeconds;
   const hasChronoHours = activeDisplaySeconds >= 3600;
 
-  const dialSize = isMobile ? 172 : 246;
-  const dialStroke = isMobile ? 4.2 : 4.6;
-  const pebbleShoulderInset = isMobile ? 11 : 15;
-  const dialRadius = (dialSize - pebbleShoulderInset * 2) / 2;
+  const dialSize = isMobile ? 166 : 242;
+  const dialStroke = isMobile ? 3.0 : 3.2;
+  const dialRadius = (dialSize - dialStroke * 2 - 4) / 2;
   const dialCircumference = 2 * Math.PI * dialRadius;
 
   // Liquid Glass tab bar: a glass "droplet" glides, stretches & can be thumb-scrubbed across segments
@@ -7514,32 +7520,101 @@ function MainShelfApp() {
         </>
       )}
 
-      {/* 3D READING TABLE OVERLAYS: Minimalist Choice Return Button & Circular Floating Timer / Chronometer */}
+      {/* 3D READING TABLE OVERLAYS: Native Open-Book Choice Targets, Return Button & Minimal 3D Glossy Pebble */}
       {activeTab === 'shelf' && tableStage === 'choosing-mode' && tableSession && (
-        <button
-          onClick={() => {
-            audioManager.playPageTurn();
-            audioManager.playDeepSoftWhoosh();
-            setTableStage('flying-to-shelf');
-          }}
-          title="Return Book to Shelf"
-          className="lg-glass-btn" style={{
-            ...glossyRoundBtnStyle,
-            position: 'absolute',
-            bottom: isMobile ? mobileBottomInset(18) : 32,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: 46,
-            height: 46,
-            fontSize: 17,
-            color: 'var(--lg-label)',
-            background: 'var(--lg-glass)',
-            border: '1px solid rgba(var(--lg-ink), 0.20)',
-            zIndex: 95
-          }}
-        >
-          ✕
-        </button>
+        <>
+          {/* Native DOM touch/click targets aligned over Left Page (Timer) & Right Page (Stopwatch)
+              so selecting a mode on iOS/Android/Desktop is 100% instant, gesture-unlocked, and never stuck */}
+          <button
+            type="button"
+            data-choose-mode="timer"
+            aria-label="Choose Timer"
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'touch') setOverlayChoiceHighlight('timer');
+            }}
+            onPointerLeave={() => {
+              setOverlayChoiceHighlight((prev) => (prev === 'timer' ? null : prev));
+            }}
+            onPointerDown={() => setOverlayChoiceHighlight('timer')}
+            onClick={() => {
+              audioManager.playButtonHum();
+              audioManager.primeTimerAlarmFromGesture();
+              audioManager.playPageTurn();
+              setOverlayChoiceHighlight(null);
+              handleChooseChronoMode('timer');
+            }}
+            style={{
+              position: 'absolute',
+              top: isMobile ? '31%' : '24%',
+              left: isMobile ? '8%' : '21%',
+              width: isMobile ? '41%' : '28.5%',
+              height: isMobile ? '38%' : '48%',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              zIndex: 94,
+              WebkitTapHighlightColor: 'transparent'
+            }}
+          />
+          <button
+            type="button"
+            data-choose-mode="stopwatch"
+            aria-label="Choose Stopwatch"
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'touch') setOverlayChoiceHighlight('stopwatch');
+            }}
+            onPointerLeave={() => {
+              setOverlayChoiceHighlight((prev) => (prev === 'stopwatch' ? null : prev));
+            }}
+            onPointerDown={() => setOverlayChoiceHighlight('stopwatch')}
+            onClick={() => {
+              audioManager.playButtonHum();
+              liveReadingActivity.unlockFromUserGesture(notifPrefs.liveActivityEnabled !== false);
+              audioManager.playPageTurn();
+              setOverlayChoiceHighlight(null);
+              handleChooseChronoMode('stopwatch');
+            }}
+            style={{
+              position: 'absolute',
+              top: isMobile ? '31%' : '24%',
+              right: isMobile ? '8%' : '21%',
+              width: isMobile ? '41%' : '28.5%',
+              height: isMobile ? '38%' : '48%',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              zIndex: 94,
+              WebkitTapHighlightColor: 'transparent'
+            }}
+          />
+          <button
+            onClick={() => {
+              audioManager.playPageTurn();
+              audioManager.playDeepSoftWhoosh();
+              setOverlayChoiceHighlight(null);
+              setTableStage('flying-to-shelf');
+            }}
+            title="Return Book to Shelf"
+            className="lg-glass-btn" style={{
+              ...glossyRoundBtnStyle,
+              position: 'absolute',
+              bottom: isMobile ? mobileBottomInset(18) : 32,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 46,
+              height: 46,
+              fontSize: 17,
+              color: 'var(--lg-label)',
+              background: 'var(--lg-glass)',
+              border: '1px solid rgba(var(--lg-ink), 0.20)',
+              zIndex: 95
+            }}
+          >
+            ✕
+          </button>
+        </>
       )}
 
       {activeTab === 'shelf' &&
@@ -7703,51 +7778,18 @@ function MainShelfApp() {
                   zIndex: 1
                 }}
               >
-                <defs>
-                  <linearGradient id="pebbleArcGradDark" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#fffdf7" />
-                    <stop offset="52%" stopColor="#f6d598" />
-                    <stop offset="100%" stopColor="#e5a854" />
-                  </linearGradient>
-                  <linearGradient id="pebbleArcGradLight" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#356844" />
-                    <stop offset="55%" stopColor="#4f865e" />
-                    <stop offset="100%" stopColor="#b0792b" />
-                  </linearGradient>
-                </defs>
-
-                {/* Carved recessed stone groove outer shadow trench */}
                 <circle
                   cx={dialSize / 2}
                   cy={dialSize / 2}
                   r={dialRadius}
                   fill="none"
-                  stroke={isLight ? 'rgba(66, 50, 32, 0.16)' : 'rgba(6, 4, 2, 0.48)'}
-                  strokeWidth={dialStroke + 2.4}
+                  stroke={
+                    chronoMode === 'timer'
+                      ? 'rgba(var(--lg-ink), 0.12)'
+                      : 'rgba(var(--lg-ink), 0.16)'
+                  }
+                  strokeWidth={chronoMode === 'timer' ? dialStroke : 1.25}
                 />
-
-                {/* Carved recessed groove inner catchlight */}
-                <circle
-                  cx={dialSize / 2}
-                  cy={dialSize / 2}
-                  r={dialRadius}
-                  fill="none"
-                  stroke={isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 248, 236, 0.13)'}
-                  strokeWidth={dialStroke}
-                />
-
-                {chronoMode === 'stopwatch' && (
-                  <circle
-                    cx={dialSize / 2}
-                    cy={dialSize / 2}
-                    r={dialRadius}
-                    fill="none"
-                    stroke={isLight ? 'rgba(54, 42, 28, 0.28)' : 'rgba(248, 236, 216, 0.30)'}
-                    strokeWidth={2}
-                    strokeDasharray="2 14"
-                    strokeLinecap="round"
-                  />
-                )}
 
                 {chronoMode === 'timer' && (
                   <circle
@@ -7755,7 +7797,7 @@ function MainShelfApp() {
                     cy={dialSize / 2}
                     r={dialRadius}
                     fill="none"
-                    stroke={isLight ? 'url(#pebbleArcGradLight)' : 'url(#pebbleArcGradDark)'}
+                    stroke={isLight ? '#1e1915' : '#f7f1e6'}
                     strokeWidth={dialStroke}
                     strokeLinecap="round"
                     strokeDasharray={dialCircumference}
@@ -9915,7 +9957,7 @@ function MainShelfApp() {
               !bookReminderModalState.open &&
               settingsPopup === null
             }
-            activityKey={`${activeShelfId}:${books.length}:${theme}:${lampMood}:${lampPullSignal}:${selectedId ?? 'n'}:${isFlipped ? 1 : 0}:${isBookOpen ? 1 : 0}:${openPageIndex}:${pageTurnSignal}:${isBrowseMode ? browseFloat.toFixed(3) : 'nb'}:${effectiveHoveredId ?? 'nh'}:${highlightedBookId ?? 'nhl'}:${hoveredPlacement ? `${hoveredPlacement.row}-${hoveredPlacement.slot}` : 'np'}:${isFestiveSkin ? 'f' : 's'}:${tableStage}:${sameDayIsoPhase}`}
+            activityKey={`${activeShelfId}:${books.length}:${theme}:${lampMood}:${lampPullSignal}:${selectedId ?? 'n'}:${isFlipped ? 1 : 0}:${isBookOpen ? 1 : 0}:${openPageIndex}:${pageTurnSignal}:${isBrowseMode ? browseFloat.toFixed(3) : 'nb'}:${effectiveHoveredId ?? 'nh'}:${highlightedBookId ?? 'nhl'}:${hoveredPlacement ? `${hoveredPlacement.row}-${hoveredPlacement.slot}` : 'np'}:${isFestiveSkin ? 'f' : 's'}:${tableStage}:${overlayChoiceHighlight ?? 'nc'}:${sameDayIsoPhase}`}
             isMotionScene={
               isLoading ||
               isDeletingBook ||
@@ -10060,6 +10102,7 @@ function MainShelfApp() {
           <ReadingTableDirector
             session={tableSession}
             stage={isTableMinimized ? 'idle' : tableStage}
+            externalChoiceHighlight={overlayChoiceHighlight}
             deferPrewarm={
               isLoading ||
               isWelcomeRitualActive ||
