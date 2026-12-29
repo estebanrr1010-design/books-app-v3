@@ -148,6 +148,10 @@ import {
   savePersistedReadingSession
 } from './notifications/liveReadingActivity';
 import {
+  RepositionBookModal,
+  type ShelfTransferMode
+} from './components/RepositionBookModal';
+import {
   AppLogoBadge,
   SplashBooksLogo,
   HigCloseButton,
@@ -200,7 +204,7 @@ function formatChronometerDigits(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
-const APP_BUILD_VERSION = 'v3.6.7';
+const APP_BUILD_VERSION = 'v3.6.8';
 
 const USER_SETTING_KEYS = {
   theme: 'books_v3_theme',
@@ -2041,23 +2045,17 @@ function MainShelfApp() {
         setActiveTab('shelf');
         setTableStage('confirm-stop');
 
-        if (notifPrefs.timerAlarmEnabled) {
-          audioManager.playTimerCompleteChime();
-          const minsLabel = Math.max(1, Math.round(timerGoalSeconds / 60));
-          const bookLabel = tableSession?.book.title || 'your book';
-          showFloatingAlert(
-            {
-              title: "Time's Up",
-              subtitle: `${minsLabel}m read in "${bookLabel}" — save below or add +5m / +10m.`,
-              tone: 'alarm'
-            },
-            9000
-          );
-          void fireLocalSystemNotification(
-            "Time's Up",
-            `${minsLabel}m read in "${bookLabel}". Tap to save or extend.`,
-            'books-app-v3-timer-complete'
-          );
+        if (notifPrefs.timerAlarmEnabled !== false) {
+          audioManager.startTimerAlarm();
+          if (typeof document !== 'undefined' && document.hidden) {
+            const minsLabel = Math.max(1, Math.round(timerGoalSeconds / 60));
+            const bookLabel = tableSession?.book.title || 'your book';
+            void fireLocalSystemNotification(
+              "Time's Up",
+              `${minsLabel}m read in "${bookLabel}". Tap to save or extend.`,
+              'books-app-v3-timer-complete'
+            );
+          }
         } else {
           audioManager.playButtonHum();
         }
@@ -2091,8 +2089,21 @@ function MainShelfApp() {
   ]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [repositionModalBook, setRepositionModalBook] = useState<SavedBook | null>(null);
   const [editingBook, setEditingBook] = useState<SavedBook | null>(null);
   const [hoveredPlacement, setHoveredPlacement] = useState<{ row: number; slot: number } | null>(null);
+
+  const isTimerAlarmRinging = useSyncExternalStore(
+    audioManager.subscribeTimerAlarm,
+    () => audioManager.isTimerAlarmRinging(),
+    () => false
+  );
+
+  useEffect(() => {
+    if (tableStage !== 'confirm-stop') {
+      audioManager.stopTimerAlarm();
+    }
+  }, [tableStage]);
   const [placementMode, setPlacementMode] = useState<'glide' | 'dpad'>(() => {
     if (typeof window === 'undefined') return 'glide';
     try {
@@ -3661,6 +3672,205 @@ function MainShelfApp() {
     [handleSelectShelfCollection]
   );
 
+  const handleCreateShelfInlineForTransfer = useCallback(async (name: string): Promise<number> => {
+    const newShelfId = await db.shelves.add({
+      name,
+      createdAt: Date.now()
+    });
+    return newShelfId;
+  }, []);
+
+  const bookCountByShelfMap = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const s of shelves) {
+      if (s.id !== undefined) map.set(s.id, 0);
+    }
+    for (const b of allBooks) {
+      if (b.id !== undefined && pendingDeletedIds.includes(b.id)) continue;
+      const sid = b.shelfCollectionId ?? defaultShelfId;
+      map.set(sid, (map.get(sid) ?? 0) + 1);
+    }
+    return map;
+  }, [shelves, allBooks, defaultShelfId, pendingDeletedIds]);
+
+  const repositionBookSessionStats = useMemo(() => {
+    if (!repositionModalBook || repositionModalBook.id === undefined) {
+      return { count: 0, totalSeconds: 0 };
+    }
+    let count = 0;
+    let totalSeconds = 0;
+    for (const s of allSessions) {
+      if (s.bookId === repositionModalBook.id && s.durationSeconds > 0) {
+        count += 1;
+        totalSeconds += s.durationSeconds;
+      }
+    }
+    return { count, totalSeconds };
+  }, [repositionModalBook, allSessions]);
+
+  const handleTransferBookToShelf = useCallback(
+    async ({
+      book: srcBook,
+      mode,
+      targetShelfId,
+      includeTimestamps
+    }: {
+      book: SavedBook;
+      mode: ShelfTransferMode;
+      targetShelfId: number;
+      includeTimestamps: boolean;
+    }) => {
+      const dbBooks = await db.books.toArray();
+      const destBooks = dbBooks.filter(
+        (b) =>
+          (b.shelfCollectionId ?? defaultShelfId) === targetShelfId &&
+          (mode === 'duplicate' || b.id !== srcBook.id)
+      );
+      const destTotalShelves = Math.max(3, Math.ceil((destBooks.length + 1) / BOOKS_PER_SHELF));
+      const destCenterRow = Math.floor(destTotalShelves / 2);
+      const destRowBooks = destBooks
+        .filter((b) => (b.shelfRow ?? 0) === destCenterRow)
+        .sort((a, b) => (a.shelfIndex ?? 0) - (b.shelfIndex ?? 0));
+      const destCenterSlot =
+        destRowBooks.length === 1 ? 1 : Math.floor(destRowBooks.length / 2);
+      const targetShelfName =
+        shelves.find((s) => s.id === targetShelfId)?.name || 'Selected Shelf';
+
+      if (mode === 'move') {
+        if (srcBook.id === undefined) return;
+        const movingId = srcBook.id;
+        const oldShelfId = srcBook.shelfCollectionId ?? defaultShelfId;
+        const oldRow = srcBook.shelfRow ?? 0;
+
+        await db.transaction('rw', db.books, db.sessions, async () => {
+          const orderedDest = [...destRowBooks];
+          orderedDest.splice(destCenterSlot, 0, srcBook);
+          for (let i = 0; i < orderedDest.length; i++) {
+            const b = orderedDest[i];
+            if (b.id === movingId) {
+              await db.books.update(movingId, {
+                shelfCollectionId: targetShelfId,
+                shelfRow: destCenterRow,
+                shelfIndex: i
+              });
+            } else if (b.id !== undefined && b.shelfIndex !== i) {
+              await db.books.update(b.id, { shelfIndex: i });
+            }
+          }
+
+          if (oldShelfId !== targetShelfId || oldRow !== destCenterRow) {
+            const oldRowBooks = dbBooks
+              .filter(
+                (b) =>
+                  b.id !== movingId &&
+                  (b.shelfCollectionId ?? defaultShelfId) === oldShelfId &&
+                  (b.shelfRow ?? 0) === oldRow
+              )
+              .sort((a, b) => (a.shelfIndex ?? 0) - (b.shelfIndex ?? 0));
+            for (let i = 0; i < oldRowBooks.length; i++) {
+              if (oldRowBooks[i].id !== undefined && oldRowBooks[i].shelfIndex !== i) {
+                await db.books.update(oldRowBooks[i].id!, { shelfIndex: i });
+              }
+            }
+          }
+
+          if (!includeTimestamps) {
+            await db.sessions.where('bookId').equals(movingId).delete();
+          }
+        });
+
+        const movedBook = await db.books.get(movingId);
+        setRepositionModalBook(null);
+        handleSelectShelfCollection(targetShelfId);
+        if (movedBook) {
+          startPlacingBook(movedBook, { row: destCenterRow, slot: destCenterSlot });
+        }
+        showFloatingAlert(
+          {
+            title: `Moved to "${targetShelfName}"`,
+            subtitle: includeTimestamps
+              ? 'Reading timestamps preserved · Choose a spot on shelf.'
+              : 'Reading timestamps cleared · Choose a spot on shelf.',
+            tone: 'milestone'
+          },
+          4200
+        );
+        return;
+      }
+
+      // Duplicate mode: mint fresh SavedBook (without id/syncId so cloudSyncManager assigns a new syncId!)
+      const clonedBook: SavedBook = {
+        ...srcBook,
+        shelfCollectionId: targetShelfId,
+        shelfRow: destCenterRow,
+        shelfIndex: destCenterSlot,
+        dateAdded: Date.now()
+      };
+      delete clonedBook.id;
+      delete clonedBook.syncId;
+      delete clonedBook.updatedAt;
+
+      let createdBookId = 0;
+      await db.transaction('rw', db.books, db.entries, db.sessions, async () => {
+        createdBookId = await db.books.add(clonedBook);
+        for (let i = 0; i < destRowBooks.length; i++) {
+          const desiredIdx = i >= destCenterSlot ? i + 1 : i;
+          if (destRowBooks[i].id !== undefined && destRowBooks[i].shelfIndex !== desiredIdx) {
+            await db.books.update(destRowBooks[i].id!, { shelfIndex: desiredIdx });
+          }
+        }
+
+        if (srcBook.id !== undefined) {
+          const srcEntries = await db.entries.where('bookId').equals(srcBook.id).toArray();
+          for (const entry of srcEntries) {
+            const clonedEntry = { ...entry, bookId: createdBookId };
+            delete clonedEntry.id;
+            delete clonedEntry.syncId;
+            delete clonedEntry.updatedAt;
+            await db.entries.add(clonedEntry);
+          }
+
+          if (includeTimestamps) {
+            const srcSessions = await db.sessions.where('bookId').equals(srcBook.id).toArray();
+            for (const sess of srcSessions) {
+              await db.sessions.add({
+                bookId: createdBookId,
+                durationSeconds: sess.durationSeconds,
+                dateKey: sess.dateKey,
+                mode: sess.mode,
+                createdAt: sess.createdAt
+              });
+            }
+          }
+        }
+      });
+
+      const duplicatedBook = await db.books.get(createdBookId);
+      setRepositionModalBook(null);
+      handleSelectShelfCollection(targetShelfId);
+      if (duplicatedBook) {
+        startPlacingBook(duplicatedBook, { row: destCenterRow, slot: destCenterSlot });
+      }
+      showFloatingAlert(
+        {
+          title: `Duplicated to "${targetShelfName}"`,
+          subtitle: includeTimestamps
+            ? 'Copied with reading timestamps · Choose a spot on shelf.'
+            : 'Copied without reading timestamps · Choose a spot on shelf.',
+          tone: 'milestone'
+        },
+        4200
+      );
+    },
+    [
+      defaultShelfId,
+      shelves,
+      handleSelectShelfCollection,
+      startPlacingBook,
+      showFloatingAlert
+    ]
+  );
+
   const handleRenameShelfCollection = useCallback(async (shelfId: number, newName: string) => {
     await db.shelves.update(shelfId, { name: newName });
   }, []);
@@ -4045,7 +4255,9 @@ function MainShelfApp() {
 
   const handleExtendReadingTimer = useCallback(
     (extraMinutes: number) => {
+      audioManager.stopTimerAlarm();
       audioManager.playButtonHum();
+      audioManager.primeTimerAlarmFromGesture();
       liveReadingActivity.unlockFromUserGesture(notifPrefs.liveActivityEnabled !== false);
       setTimerGoalSeconds((prev) => prev + extraMinutes * 60);
       setTimerAlarmTriggered(false);
@@ -4121,6 +4333,7 @@ function MainShelfApp() {
   );
 
   const handleConfirmFinishReading = useCallback(async () => {
+    audioManager.stopTimerAlarm();
     const bookId = tableSession?.book.id;
     const loggedSec = Math.round(elapsedSecondsRef.current || elapsedSeconds);
     const trimmedPage = finishPageDraft.trim();
@@ -4273,9 +4486,10 @@ function MainShelfApp() {
     chronoMode === 'timer' && isPickingTimerDuration ? timerGoalSeconds : displayChronoSeconds;
   const hasChronoHours = activeDisplaySeconds >= 3600;
 
-  const dialSize = isMobile ? 166 : 242;
-  const dialStroke = isMobile ? 3.0 : 3.2;
-  const dialRadius = (dialSize - dialStroke * 2 - 4) / 2;
+  const dialSize = isMobile ? 172 : 246;
+  const dialStroke = isMobile ? 4.2 : 4.6;
+  const pebbleShoulderInset = isMobile ? 11 : 15;
+  const dialRadius = (dialSize - pebbleShoulderInset * 2) / 2;
   const dialCircumference = 2 * Math.PI * dialRadius;
 
   // Liquid Glass tab bar: a glass "droplet" glides, stretches & can be thumb-scrubbed across segments
@@ -5116,6 +5330,9 @@ function MainShelfApp() {
                 e.stopPropagation();
                 audioManager.playButtonHum();
                 if (!isChronoRunning) {
+                  if (chronoMode === 'timer') {
+                    audioManager.primeTimerAlarmFromGesture();
+                  }
                   liveReadingActivity.unlockFromUserGesture(
                     notifPrefs.liveActivityEnabled !== false
                   );
@@ -6260,6 +6477,27 @@ function MainShelfApp() {
                 </svg>
               </button>
 
+              {!isOnboardingOpen && editingBook && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioManager.playButtonHum();
+                    setRepositionModalBook(editingBook);
+                  }}
+                  title="Move or Duplicate to Another Shelf"
+                  aria-label="Move or Duplicate to Another Shelf"
+                  className="lg-glass-btn"
+                  style={{
+                    ...glossyRoundBtnStyle,
+                    background: uiPillBg,
+                    border: uiPillBorder,
+                    boxShadow: uiPillShadow
+                  }}
+                >
+                  <IconShelvesStack size={19} />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -6886,15 +7124,13 @@ function MainShelfApp() {
                   </button>
 
                   <button
+                    type="button"
+                    data-action="reposition-book"
                     onClick={() => {
                       audioManager.playButtonHum();
-                      const bToEdit = activeBook;
-                      setSelectedId(null);
-                      setIsFlipped(false);
-                      setIsBookOpen(false);
-                      setShowDetailsSheet(false);
                       setIsActionMenuOpen(false);
-                      startPlacingBook(bToEdit);
+                      setShowDetailsSheet(false);
+                      setRepositionModalBook(activeBook);
                     }}
                     style={{
                       display: 'flex',
@@ -6929,7 +7165,7 @@ function MainShelfApp() {
                     >
                       <IconMovePosition size={15} />
                     </span>
-                    <span>Change Position</span>
+                    <span>Reposition</span>
                   </button>
 
                   <button
@@ -7355,19 +7591,18 @@ function MainShelfApp() {
                   }}
                   title="Expand timer"
                   aria-label="Expand timer"
+                  className="chrono-pebble-mini lg-fresnel"
                   style={{
                     position: 'absolute',
                     top: 'calc(env(safe-area-inset-top, 0px) + 14px)',
                     left: '50%',
                     transform: 'translateX(-50%)',
-                    height: 30,
-                    padding: '0 12px',
+                    height: 32,
+                    padding: '0 13px',
                     borderRadius: 999,
-                    background: 'var(--lg-glass)',
                     backdropFilter: 'var(--lg-backdrop-strong)',
                     WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
-                    border: '1px solid rgba(var(--lg-ink), 0.28)',
-                    boxShadow: 'var(--lg-shadow-float)',
+                    border: '1px solid rgba(var(--lg-ink), 0.26)',
                     color: 'var(--lg-label)',
                     display: 'flex',
                     alignItems: 'center',
@@ -7428,13 +7663,20 @@ function MainShelfApp() {
                 </button>
               )}
 
-            {/* TOP FLOATING CIRCULAR TIMER / CHRONOMETER (Hidden cleanly when minimized to the tiny top bubble!) */}
+            {/* TOP FLOATING SCULPTED 3D ROUND PEBBLE TIMER / STOPWATCH */}
             {!(
               isSceneChronoMinimized &&
               tableStage === 'reading-active' &&
               !(chronoMode === 'timer' && isPickingTimerDuration)
             ) && (
             <div
+              data-chrono-pebble="1"
+              className={`chrono-pebble${isTimerAlarmRinging ? ' chrono-pebble-ringing' : ''}`}
+              onClick={() => {
+                if (isTimerAlarmRinging) {
+                  audioManager.stopTimerAlarm();
+                }
+              }}
               style={{
                 position: 'absolute',
                 top: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 42px)' : '8.5%',
@@ -7442,11 +7684,6 @@ function MainShelfApp() {
                 transform: 'translateX(-50%)',
                 width: dialSize,
                 height: dialSize,
-                borderRadius: '50%',
-                background: 'var(--lg-glass-clear)',
-                backdropFilter: 'var(--lg-backdrop-strong)',
-                WebkitBackdropFilter: 'var(--lg-backdrop-strong)',
-                boxShadow: 'var(--lg-shadow-float)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -7462,21 +7699,55 @@ function MainShelfApp() {
                 style={{
                   position: 'absolute',
                   inset: 0,
-                  pointerEvents: 'none'
+                  pointerEvents: 'none',
+                  zIndex: 1
                 }}
               >
+                <defs>
+                  <linearGradient id="pebbleArcGradDark" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#fffdf7" />
+                    <stop offset="52%" stopColor="#f6d598" />
+                    <stop offset="100%" stopColor="#e5a854" />
+                  </linearGradient>
+                  <linearGradient id="pebbleArcGradLight" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#356844" />
+                    <stop offset="55%" stopColor="#4f865e" />
+                    <stop offset="100%" stopColor="#b0792b" />
+                  </linearGradient>
+                </defs>
+
+                {/* Carved recessed stone groove outer shadow trench */}
                 <circle
                   cx={dialSize / 2}
                   cy={dialSize / 2}
                   r={dialRadius}
                   fill="none"
-                  stroke={
-                    chronoMode === 'timer'
-                      ? 'rgba(var(--lg-ink), 0.13)'
-                      : 'rgba(var(--lg-ink), 0.26)'
-                  }
-                  strokeWidth={chronoMode === 'timer' ? dialStroke : 1.75}
+                  stroke={isLight ? 'rgba(66, 50, 32, 0.16)' : 'rgba(6, 4, 2, 0.48)'}
+                  strokeWidth={dialStroke + 2.4}
                 />
+
+                {/* Carved recessed groove inner catchlight */}
+                <circle
+                  cx={dialSize / 2}
+                  cy={dialSize / 2}
+                  r={dialRadius}
+                  fill="none"
+                  stroke={isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 248, 236, 0.13)'}
+                  strokeWidth={dialStroke}
+                />
+
+                {chronoMode === 'stopwatch' && (
+                  <circle
+                    cx={dialSize / 2}
+                    cy={dialSize / 2}
+                    r={dialRadius}
+                    fill="none"
+                    stroke={isLight ? 'rgba(54, 42, 28, 0.28)' : 'rgba(248, 236, 216, 0.30)'}
+                    strokeWidth={2}
+                    strokeDasharray="2 14"
+                    strokeLinecap="round"
+                  />
+                )}
 
                 {chronoMode === 'timer' && (
                   <circle
@@ -7484,7 +7755,7 @@ function MainShelfApp() {
                     cy={dialSize / 2}
                     r={dialRadius}
                     fill="none"
-                    stroke="#f7f1e6"
+                    stroke={isLight ? 'url(#pebbleArcGradLight)' : 'url(#pebbleArcGradDark)'}
                     strokeWidth={dialStroke}
                     strokeLinecap="round"
                     strokeDasharray={dialCircumference}
@@ -7497,9 +7768,11 @@ function MainShelfApp() {
               </svg>
 
               {isMobile ? (
-                /* PHONE VIEW: In-scene minimize button directly above the clean time readout inside the circle */
+                /* PHONE VIEW: In-scene minimize button directly above the clean time readout inside the pebble */
                 <div
                   style={{
+                    position: 'relative',
+                    zIndex: 2,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -7569,6 +7842,8 @@ function MainShelfApp() {
                 chronoMode === 'timer' && isPickingTimerDuration ? (
                   <div
                     style={{
+                      position: 'relative',
+                      zIndex: 2,
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
@@ -7725,6 +8000,7 @@ function MainShelfApp() {
                       <button
                         onClick={() => {
                           audioManager.playButtonHum();
+                          audioManager.primeTimerAlarmFromGesture();
                           liveReadingActivity.unlockFromUserGesture(
                             notifPrefs.liveActivityEnabled !== false
                           );
@@ -7756,7 +8032,15 @@ function MainShelfApp() {
                     </div>
                   </div>
                 ) : (
-                  <>
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 2,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center'
+                    }}
+                  >
                     <button
                       onClick={() => {
                         audioManager.playButtonHum();
@@ -7812,6 +8096,9 @@ function MainShelfApp() {
                         onClick={() => {
                           audioManager.playButtonHum();
                           if (!isChronoRunning) {
+                            if (chronoMode === 'timer') {
+                              audioManager.primeTimerAlarmFromGesture();
+                            }
                             liveReadingActivity.unlockFromUserGesture(
                               notifPrefs.liveActivityEnabled !== false
                             );
@@ -7913,17 +8200,19 @@ function MainShelfApp() {
                         </svg>
                       </button>
                     </div>
-                  </>
+                  </div>
                 )
               ) : (
                 <div
                   style={{
+                    position: 'relative',
+                    zIndex: 2,
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     padding: '0 18px',
                     textAlign: 'center',
-                    gap: 11
+                    gap: 9
                   }}
                 >
                   <div
@@ -7931,16 +8220,48 @@ function MainShelfApp() {
                       fontSize: 13,
                       fontWeight: 600,
                       color: 'var(--lg-label)',
-                      lineHeight: 1.3
+                      lineHeight: 1.3,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6
                     }}
                   >
-                    {timerAlarmTriggered && chronoMode === 'timer'
-                      ? '🔔 Time is up!'
-                      : 'Stopped reading?'}
+                    {timerAlarmTriggered && chronoMode === 'timer' ? (
+                      <>
+                        <span className={isTimerAlarmRinging ? 'alarm-bell-ring' : undefined}>
+                          <IconBell size={14} />
+                        </span>
+                        <span>Time is up!</span>
+                      </>
+                    ) : (
+                      'Stopped reading?'
+                    )}
                   </div>
 
                   {timerAlarmTriggered && chronoMode === 'timer' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center', gap: 6 }}>
+                      {isTimerAlarmRinging && (
+                        <button
+                          type="button"
+                          data-stop-alarm="1"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            audioManager.stopTimerAlarm();
+                          }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(246, 194, 118, 0.58)',
+                            background: 'rgba(246, 189, 114, 0.24)',
+                            color: 'var(--lg-warm-label)',
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Stop Alarm
+                        </button>
+                      )}
                       <button
                         onClick={() => handleExtendReadingTimer(5)}
                         style={{
@@ -8012,6 +8333,7 @@ function MainShelfApp() {
                           max={tableSession.book.pageCount || 9999}
                           placeholder="-"
                           value={finishPageDraft}
+                          onFocus={() => audioManager.stopTimerAlarm()}
                           onChange={(e) => setFinishPageDraft(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
@@ -8306,6 +8628,7 @@ function MainShelfApp() {
                         <button
                           onClick={() => {
                             audioManager.playButtonHum();
+                            audioManager.primeTimerAlarmFromGesture();
                             liveReadingActivity.unlockFromUserGesture(
                               notifPrefs.liveActivityEnabled !== false
                             );
@@ -8338,6 +8661,9 @@ function MainShelfApp() {
                         onClick={() => {
                           audioManager.playButtonHum();
                           if (!isChronoRunning) {
+                            if (chronoMode === 'timer') {
+                              audioManager.primeTimerAlarmFromGesture();
+                            }
                             liveReadingActivity.unlockFromUserGesture(
                               notifPrefs.liveActivityEnabled !== false
                             );
@@ -8456,7 +8782,9 @@ function MainShelfApp() {
                       >
                         {timerAlarmTriggered && chronoMode === 'timer' ? (
                           <>
-                            <IconBell size={14} />
+                            <span className={isTimerAlarmRinging ? 'alarm-bell-ring' : undefined}>
+                              <IconBell size={14} />
+                            </span>
                             <span>Time is up!</span>
                           </>
                         ) : (
@@ -8464,9 +8792,30 @@ function MainShelfApp() {
                         )}
                       </span>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {timerAlarmTriggered && chronoMode === 'timer' ? (
                           <>
+                            {isTimerAlarmRinging && (
+                              <button
+                                type="button"
+                                data-stop-alarm="1"
+                                onClick={() => audioManager.stopTimerAlarm()}
+                                title="Stop Alarm"
+                                style={{
+                                  height: 36,
+                                  padding: '0 10px',
+                                  borderRadius: 999,
+                                  border: '1px solid rgba(246, 194, 118, 0.58)',
+                                  background: 'rgba(246, 189, 114, 0.24)',
+                                  color: 'var(--lg-warm-label)',
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Stop Alarm
+                              </button>
+                            )}
                             <button
                               onClick={() => handleExtendReadingTimer(5)}
                               title="Add 5 minutes"
@@ -8635,6 +8984,7 @@ function MainShelfApp() {
                               max={tableSession.book.pageCount || 9999}
                               placeholder="-"
                               value={finishPageDraft}
+                              onFocus={() => audioManager.stopTimerAlarm()}
                               onChange={(e) => setFinishPageDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
@@ -9442,6 +9792,7 @@ function MainShelfApp() {
             !isDocHidden &&
             !isModalOpen &&
             modalEditingBook === null &&
+            repositionModalBook === null &&
             !isAccountModalOpen &&
             !bookReminderModalState.open &&
             settingsPopup === null
@@ -9559,6 +9910,7 @@ function MainShelfApp() {
               !isDocHidden &&
               !isModalOpen &&
               modalEditingBook === null &&
+              repositionModalBook === null &&
               !isAccountModalOpen &&
               !bookReminderModalState.open &&
               settingsPopup === null
@@ -9897,6 +10249,32 @@ function MainShelfApp() {
           handleUpdateNotifPrefs({ reminderTime: nextTime });
         }}
         onCompleteOnboarding={handleCompleteOnboarding}
+      />
+
+      {/* REPOSITION, MOVE OR DUPLICATE BOOK ACROSS SHELVES (WITH OR WITHOUT TIMESTAMPS) */}
+      <RepositionBookModal
+        isOpen={repositionModalBook !== null}
+        book={repositionModalBook}
+        shelves={shelves}
+        currentShelfId={activeShelfId}
+        bookCountByShelf={bookCountByShelfMap}
+        sessionCount={repositionBookSessionStats.count}
+        totalSessionSeconds={repositionBookSessionStats.totalSeconds}
+        isLight={isLight}
+        isMobile={isMobile}
+        uiPillBorder={uiPillBorder}
+        onClose={() => setRepositionModalBook(null)}
+        onRepositionOnCurrentShelf={(targetBook) => {
+          setRepositionModalBook(null);
+          setSelectedId(null);
+          setIsFlipped(false);
+          setIsBookOpen(false);
+          setShowDetailsSheet(false);
+          setIsActionMenuOpen(false);
+          startPlacingBook(targetBook);
+        }}
+        onCreateNewShelfInline={handleCreateShelfInlineForTransfer}
+        onTransferBookToShelf={handleTransferBookToShelf}
       />
 
       {/* OPTIONAL USER ACCOUNT, PROFILE IMAGE & CLOUD SYNC MODAL */}

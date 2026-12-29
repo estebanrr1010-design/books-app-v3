@@ -139,6 +139,75 @@ function resolveAudioAssetUrl(fileName: string): string {
 }
 
 let cachedSilentUnlockWavUrl: string | null = null;
+let cachedTimerAlarmWavUrl: string | null = null;
+
+/**
+ * Synthesizes a warm, unmistakable 2.20s repeating acoustic brass-bell & celesta alarm WAV
+ * (4-strike bedside chime cadence: A5 -> A5 -> C#6 -> E6 with natural bronze-bell overtones)
+ * so an HTMLAudioElement loop can ring reliably even if WebAudio timers are throttled when
+ * the mobile screen dims or backgrounds.
+ */
+function getOrCreateTimerAlarmWavUrl(): string {
+  if (cachedTimerAlarmWavUrl) return cachedTimerAlarmWavUrl;
+  const sampleRate = 24000;
+  const durationSec = 2.2;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const strikes: Array<{ onset: number; freq: number; amp: number; decay: number }> = [
+    { onset: 0.02, freq: 880.0, amp: 0.42, decay: 5.8 },
+    { onset: 0.21, freq: 880.0, amp: 0.40, decay: 5.8 },
+    { onset: 0.40, freq: 1108.73, amp: 0.44, decay: 5.4 },
+    { onset: 0.61, freq: 1318.51, amp: 0.48, decay: 3.9 }
+  ];
+
+  const twoPi = Math.PI * 2;
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sample = 0;
+    for (let s = 0; s < strikes.length; s++) {
+      const st = strikes[s];
+      const dt = t - st.onset;
+      if (dt < 0 || dt > 1.55) continue;
+      const attack = dt < 0.004 ? 0.5 - 0.5 * Math.cos((dt / 0.004) * Math.PI) : 1.0;
+      const body = Math.sin(twoPi * st.freq * dt) * Math.exp(-dt * st.decay);
+      const oct = Math.sin(twoPi * st.freq * 2.0 * dt) * 0.38 * Math.exp(-dt * (st.decay * 1.55));
+      const chime = Math.sin(twoPi * st.freq * 2.996 * dt) * 0.16 * Math.exp(-dt * (st.decay * 2.3));
+      const shimmer = Math.sin(twoPi * st.freq * 4.18 * dt) * 0.08 * Math.exp(-dt * 22.0);
+      sample += st.amp * attack * (body + oct + chime + shimmer);
+    }
+    // Smooth loop-end micro-fade so 2.20s wrap is 100% click-free
+    if (t > durationSec - 0.03) {
+      sample *= Math.max(0, (durationSec - t) / 0.03);
+    }
+    const clamped = Math.max(-0.96, Math.min(0.96, sample));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  cachedTimerAlarmWavUrl = URL.createObjectURL(blob);
+  return cachedTimerAlarmWavUrl;
+}
 /**
  * Builds a tiny 0.25s zero-amplitude PCM WAV Blob URL used by a foreground-only
  * <audio playsinline loop> bridge so iOS Safari & Home Screen PWAs promote the
@@ -216,9 +285,17 @@ export class SoundSystem {
   private masterGain: GainNode | null = null;
   private bgMasterGain: GainNode | null = null;
   private sfxMasterGain: GainNode | null = null;
+  private alarmBusGain: GainNode | null = null;
   private darkGain: GainNode | null = null;
   private lightGain: GainNode | null = null;
   private fireplaceGain: GainNode | null = null;
+
+  private alarmAudioEl: HTMLAudioElement | null = null;
+  private alarmPrimed = false;
+  private alarmRinging = false;
+  private alarmRepeatTimer: number | null = null;
+  private alarmAutoStopTimer: number | null = null;
+  private alarmListeners = new Set<(ringing: boolean) => void>();
 
   private sfxBuffers = new Map<SfxKey, AudioBuffer>();
   private sfxInFlight = new Map<SfxKey, Promise<AudioBuffer | null>>();
@@ -509,6 +586,10 @@ export class SoundSystem {
       this.sfxMasterGain = this.ctx.createGain();
       this.sfxMasterGain.gain.value = this.sfxEnabled ? this.toPerceptualGain(this.sfxVolume) : 0;
       this.sfxMasterGain.connect(this.masterGain);
+
+      this.alarmBusGain = this.ctx.createGain();
+      this.alarmBusGain.gain.value = 0.92;
+      this.alarmBusGain.connect(this.masterGain);
 
       this.darkGain = this.ctx.createGain();
       this.darkGain.gain.value = this.currentTheme === 'dark' ? 1.0 : 0.0;
@@ -911,9 +992,13 @@ export class SoundSystem {
     if (!this.ctx || !this.bgMasterGain) return;
     const now = this.ctx.currentTime;
     if (this.bgEnabled) {
+      const duckFactor = this.alarmRinging ? 0.22 : 1.0;
       this.bgMasterGain.gain.cancelScheduledValues(now);
       this.bgMasterGain.gain.setValueAtTime(this.bgMasterGain.gain.value, now);
-      this.bgMasterGain.gain.linearRampToValueAtTime(this.toPerceptualGain(clamped), now + 0.05);
+      this.bgMasterGain.gain.linearRampToValueAtTime(
+        this.toPerceptualGain(clamped) * duckFactor,
+        now + 0.05
+      );
     }
   }
 
@@ -1034,6 +1119,221 @@ export class SoundSystem {
     });
   }
 
+  private ensureAlarmAudioElement(): HTMLAudioElement | null {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (this.alarmAudioEl) return this.alarmAudioEl;
+
+    const el = document.createElement('audio');
+    el.src = getOrCreateTimerAlarmWavUrl();
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 0.88;
+    el.setAttribute('playsinline', 'true');
+    el.setAttribute('webkit-playsinline', 'true');
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    this.alarmAudioEl = el;
+    return el;
+  }
+
+  /**
+   * Called synchronously inside Start / Resume Timer user gesture so iOS Safari & Android
+   * allow the alarm <audio> element to ring out loud when the countdown reaches 00:00.
+   */
+  public primeTimerAlarmFromGesture() {
+    this.isGestureUnlocked = true;
+    this.unlockIOSPlaybackSessionFromGesture();
+    this.resume();
+    void this.loadSfxBuffer('timerBell');
+    const el = this.ensureAlarmAudioElement();
+    if (!el || this.alarmPrimed || this.alarmRinging) return;
+    const prevMuted = el.muted;
+    el.muted = true;
+    const p = el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        if (!this.alarmRinging) {
+          el.pause();
+          el.currentTime = 0;
+        }
+        el.muted = prevMuted;
+        this.alarmPrimed = true;
+      }).catch(() => {
+        el.muted = prevMuted;
+      });
+    } else {
+      el.pause();
+      el.muted = prevMuted;
+      this.alarmPrimed = true;
+    }
+  }
+
+  private emitAlarmState() {
+    for (const listener of this.alarmListeners) {
+      try {
+        listener(this.alarmRinging);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public isTimerAlarmRinging(): boolean {
+    return this.alarmRinging;
+  }
+
+  public subscribeTimerAlarm = (listener: (ringing: boolean) => void): (() => void) => {
+    this.alarmListeners.add(listener);
+    return () => {
+      this.alarmListeners.delete(listener);
+    };
+  };
+
+  private playWebAudioAlarmPhrase() {
+    if (!this.ctx || !this.alarmBusGain || this.ctx.state !== 'running') return;
+    const bellBuf = this.sfxBuffers.get('timerBell');
+    const effectiveLevel = this.sfxVolume > 0.05 ? Math.max(0.55, this.sfxVolume) : 0.78;
+    if (bellBuf) {
+      const pattern = [
+        { delay: 0.0, rate: 1.12, gain: 0.56 * effectiveLevel },
+        { delay: 0.20, rate: 1.12, gain: 0.52 * effectiveLevel },
+        { delay: 0.40, rate: 1.26, gain: 0.60 * effectiveLevel },
+        { delay: 0.61, rate: 1.41, gain: 0.68 * effectiveLevel }
+      ];
+      for (const strike of pattern) {
+        const startAt = this.ctx.currentTime + strike.delay;
+        const src = this.ctx.createBufferSource();
+        src.buffer = bellBuf;
+        src.playbackRate.setValueAtTime(strike.rate, startAt);
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(240, startAt);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(strike.gain, startAt);
+        g.gain.exponentialRampToValueAtTime(0.001, startAt + 1.35);
+        src.connect(hp);
+        hp.connect(g);
+        g.connect(this.alarmBusGain);
+        src.onended = () => {
+          src.disconnect();
+          hp.disconnect();
+          g.disconnect();
+        };
+        try {
+          src.start(startAt);
+          src.stop(startAt + 1.4);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public startTimerAlarm() {
+    if (this.alarmRinging) return;
+    this.alarmRinging = true;
+    this.emitAlarmState();
+
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      try {
+        if (nav.audioSession) nav.audioSession.type = 'playback';
+      } catch {
+        // ignore
+      }
+    }
+
+    this.resume();
+
+    // Gently duck background piano / study / fireplace loops so the alarm rings clearly
+    if (this.ctx && this.bgMasterGain && this.bgEnabled) {
+      const now = this.ctx.currentTime;
+      this.bgMasterGain.gain.cancelScheduledValues(now);
+      this.bgMasterGain.gain.setValueAtTime(this.bgMasterGain.gain.value, now);
+      this.bgMasterGain.gain.linearRampToValueAtTime(
+        this.toPerceptualGain(this.bgVolume) * 0.22,
+        now + 0.18
+      );
+    }
+
+    // Ring the acoustic bell-chime WAV loop (continues reliably even if mobile tab throttles JS timers)
+    const el = this.ensureAlarmAudioElement();
+    if (el) {
+      el.muted = false;
+      el.volume = this.sfxVolume > 0.05 ? Math.max(0.65, Math.min(1, this.sfxVolume * 1.1)) : 0.85;
+      try {
+        el.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      el.play().catch(() => {});
+    }
+
+    // Layer rich studio acoustic bell strikes + haptic pulse every 2.2s
+    const ringCycle = () => {
+      if (!this.alarmRinging) return;
+      this.playWebAudioAlarmPhrase();
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([200, 100, 200, 100, 280]);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    ringCycle();
+    if (typeof window !== 'undefined') {
+      this.alarmRepeatTimer = window.setInterval(ringCycle, 2200);
+      this.alarmAutoStopTimer = window.setTimeout(() => {
+        this.stopTimerAlarm();
+      }, 35200);
+    }
+  }
+
+  public stopTimerAlarm() {
+    if (!this.alarmRinging && this.alarmRepeatTimer === null) return;
+    this.alarmRinging = false;
+
+    if (this.alarmRepeatTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.alarmRepeatTimer);
+      this.alarmRepeatTimer = null;
+    }
+    if (this.alarmAutoStopTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.alarmAutoStopTimer);
+      this.alarmAutoStopTimer = null;
+    }
+
+    if (this.alarmAudioEl) {
+      try {
+        this.alarmAudioEl.pause();
+        this.alarmAudioEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Smoothly restore background music / ambience volume
+    if (this.ctx && this.bgMasterGain) {
+      const now = this.ctx.currentTime;
+      this.bgMasterGain.gain.cancelScheduledValues(now);
+      this.bgMasterGain.gain.setValueAtTime(this.bgMasterGain.gain.value, now);
+      this.bgMasterGain.gain.linearRampToValueAtTime(
+        this.bgEnabled ? this.toPerceptualGain(this.bgVolume) : 0,
+        now + 0.55
+      );
+    }
+
+    this.emitAlarmState();
+  }
+
   public playMilestoneChime() {
     this.triggerSfx('milestoneChime', {
       gain: 0.78,
@@ -1061,6 +1361,7 @@ export class SoundSystem {
   }
 
   public dispose() {
+    this.stopTimerAlarm();
     if (this.ambientRustleTimer !== null) {
       window.clearInterval(this.ambientRustleTimer);
       this.ambientRustleTimer = null;

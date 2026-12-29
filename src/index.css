@@ -1141,3 +1141,210 @@ button.hig-grouped-row:active:not(:disabled) {
   font-weight: 500;
   opacity: 1;
 }
+
+/* ============================================================================
+   SCULPTED 3D ROUND PEBBLE TIMER & STOPWATCH
+   ----------------------------------------------------------------------------
+   Replaces the flat 2D circular disc with a domed, weighty 3D glass/stone
+   pebble: convex upper-left crown sheen, spherical core-to-rim curvature,
+   thick multi-inset stone bevels, warm hearth underside bounce, and an active
+   amber resonance pulse when the countdown alarm rings.
+   ============================================================================ */
+.chrono-pebble {
+  position: relative;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 248, 236, 0.20);
+  background:
+    radial-gradient(
+      62% 50% at 30% 18%,
+      rgba(255, 251, 243, 0.28) 0%,
+      rgba(255, 247, 234, 0.09) 50%,
+      rgba(255, 245, 230, 0) 100%
+    ),
+    radial-gradient(
+      72% 46% at 64% 91%,
+      rgba(246, 190, 112, 0.22) 0%,
+      rgba(246, 190, 112, 0) 74%
+    ),
+    radial-gradient(
+      96% 96% at 46% 42%,
+      rgba(68, 55, 44, 0.36) 0%,
+      rgba(30, 24, 19, 0.58) 66%,
+      rgba(15, 11, 9, 0.78) 100%
+    ),
+    linear-gradient(
+      164deg,
+      rgba(86, 70, 56, 0.42) 0%,
+      rgba(36, 28, 22, 0.56) 52%,
+      rgba(18, 14, 11, 0.76) 100%
+    );
+  backdrop-filter: var(--lg-backdrop-strong);
+  -webkit-backdrop-filter: var(--lg-backdrop-strong);
+  box-shadow:
+    inset 0 2.5px 3.5px rgba(255, 252, 244, 0.44),
+    inset 3px 11px 22px rgba(255, 248, 236, 0.14),
+    inset -4px -12px 24px rgba(6, 4, 2, 0.64),
+    inset 0 -2px 4px rgba(246, 198, 126, 0.25),
+    0 26px 52px -10px rgba(0, 0, 0, 0.70),
+    0 10px 22px -4px rgba(0, 0, 0, 0.46);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Soft curved upper-left cabochon dome glint */
+.chrono-pebble::before {
+  content: '';
+  position: absolute;
+  top: 7%;
+  left: 15%;
+  width: 48%;
+  height: 24%;
+  border-radius: 50%;
+  transform: rotate(-16deg);
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side at 50% 48%,
+    rgba(255, 253, 248, 0.24) 0%,
+    rgba(255, 250, 242, 0.08) 54%,
+    rgba(255, 250, 242, 0) 100%
+  );
+}
+
+/* Subtle recessed inner dial basin for depth behind the time digits */
+.chrono-pebble::after {
+  content: '';
+  position: absolute;
+  inset: 14.5%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 54% 58%,
+    rgba(255, 248, 236, 0.04) 0%,
+    rgba(10, 7, 5, 0.18) 100%
+  );
+  box-shadow:
+    inset 0 2px 5px rgba(6, 4, 2, 0.36),
+    inset 0 -1px 2px rgba(255, 250, 240, 0.14);
+}
+
+:root[data-lg-theme='light'] .chrono-pebble {
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  background:
+    radial-gradient(
+      62% 50% at 30% 18%,
+      rgba(255, 255, 255, 0.94) 0%,
+      rgba(255, 253, 249, 0.46) 52%,
+      rgba(255, 252, 246, 0) 100%
+    ),
+    radial-gradient(
+      72% 46% at 64% 91%,
+      rgba(228, 194, 146, 0.30) 0%,
+      rgba(228, 194, 146, 0) 74%
+    ),
+    radial-gradient(
+      96% 96% at 46% 42%,
+      rgba(255, 253, 249, 0.76) 0%,
+      rgba(242, 234, 222, 0.84) 68%,
+      rgba(224, 212, 196, 0.92) 100%
+    ),
+    linear-gradient(
+      164deg,
+      rgba(255, 254, 251, 0.82) 0%,
+      rgba(241, 233, 221, 0.85) 55%,
+      rgba(223, 211, 194, 0.93) 100%
+    );
+  box-shadow:
+    inset 0 2.5px 4px rgba(255, 255, 255, 0.96),
+    inset 3px 11px 22px rgba(255, 255, 255, 0.68),
+    inset -4px -12px 22px rgba(132, 108, 82, 0.26),
+    inset 0 -2px 3.5px rgba(255, 249, 238, 0.72),
+    0 24px 48px -10px rgba(48, 34, 20, 0.28),
+    0 8px 18px -4px rgba(48, 34, 20, 0.16);
+}
+
+:root[data-lg-theme='light'] .chrono-pebble::before {
+  background: radial-gradient(
+    closest-side at 50% 48%,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.22) 56%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+:root[data-lg-theme='light'] .chrono-pebble::after {
+  background: radial-gradient(
+    circle at 54% 58%,
+    rgba(255, 255, 255, 0.35) 0%,
+    rgba(156, 134, 108, 0.12) 100%
+  );
+  box-shadow:
+    inset 0 2px 4px rgba(124, 102, 78, 0.16),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.78);
+}
+
+/* Fast Mode: keep full 3D pebble shading & bevel volume with opaque base & zero GPU backdrop-blur */
+:root[data-lg-low='1'] .chrono-pebble,
+:root[data-lg-reduce-transparency='1'] .chrono-pebble {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: #211a15;
+}
+
+:root[data-lg-low='1'][data-lg-theme='light'] .chrono-pebble,
+:root[data-lg-reduce-transparency='1'][data-lg-theme='light'] .chrono-pebble {
+  background-color: #efe7dc;
+}
+
+.chrono-pebble-mini {
+  background:
+    radial-gradient(
+      90% 95% at 30% 16%,
+      rgba(255, 252, 245, 0.24) 0%,
+      rgba(255, 248, 236, 0) 68%
+    ),
+    var(--lg-gloss-pill);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 252, 244, 0.42),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.32),
+    var(--lg-shadow-float);
+}
+
+@keyframes pebbleAlarmPulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 2.5px 3.5px rgba(255, 252, 244, 0.5),
+      inset 3px 11px 22px rgba(246, 196, 118, 0.22),
+      inset -4px -12px 24px rgba(6, 4, 2, 0.62),
+      0 0 0 0 rgba(246, 189, 114, 0.38),
+      0 26px 52px -10px rgba(0, 0, 0, 0.70);
+  }
+  50% {
+    box-shadow:
+      inset 0 2.5px 4px rgba(255, 252, 244, 0.68),
+      inset 3px 11px 24px rgba(246, 196, 118, 0.36),
+      inset -4px -12px 24px rgba(6, 4, 2, 0.56),
+      0 0 0 11px rgba(246, 189, 114, 0),
+      0 26px 52px -10px rgba(0, 0, 0, 0.70);
+  }
+}
+
+.chrono-pebble-ringing {
+  border-color: rgba(246, 198, 122, 0.58) !important;
+  animation: pebbleAlarmPulse 1.1s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+
+@keyframes alarmBellWiggle {
+  0%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(15deg); }
+  30% { transform: rotate(-14deg); }
+  45% { transform: rotate(11deg); }
+  60% { transform: rotate(-8deg); }
+  75% { transform: rotate(4deg); }
+}
+
+.alarm-bell-ring {
+  display: inline-flex;
+  transform-origin: 50% 15%;
+  animation: alarmBellWiggle 1.1s ease-in-out infinite;
+}
